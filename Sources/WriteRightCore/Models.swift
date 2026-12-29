@@ -1,0 +1,362 @@
+import Foundation
+import Combine
+
+public enum GrammarEngineMode: String, CaseIterable, Identifiable, Sendable {
+    case localGGUF = "localGGUF"
+    case appleIntelligence = "appleIntelligence"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .localGGUF:
+            return "WriteRight Local Model (Default · ~44 ms)"
+        case .appleIntelligence:
+            return "Apple Intelligence (Optional · Built-in 0 MB)"
+        }
+    }
+}
+
+public struct DiffSegment: Equatable, Identifiable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case unchanged
+        case removed
+        case added
+    }
+
+    public let id: UUID
+    public let kind: Kind
+    public let text: String
+
+    public init(id: UUID = UUID(), kind: Kind, text: String) {
+        self.id = id
+        self.kind = kind
+        self.text = text
+    }
+}
+
+public struct IssueSpan: Equatable, Sendable {
+    public let rangeInSentence: NSRange
+    public let originalText: String
+    public let replacementText: String
+
+    public init(rangeInSentence: NSRange, originalText: String, replacementText: String) {
+        self.rangeInSentence = rangeInSentence
+        self.originalText = originalText
+        self.replacementText = replacementText
+    }
+}
+
+public struct GrammarSuggestion: Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let original: String
+    public let corrected: String
+    public let diffs: [DiffSegment]
+    public let issueSpans: [IssueSpan]
+    public let sentenceRangeInField: NSRange?
+    public let sourceAppBundleId: String?
+    public let isTerminalBuffer: Bool
+    public let latencyMs: Int
+    public let createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        original: String,
+        corrected: String,
+        diffs: [DiffSegment],
+        issueSpans: [IssueSpan] = [],
+        sentenceRangeInField: NSRange? = nil,
+        sourceAppBundleId: String?,
+        isTerminalBuffer: Bool,
+        latencyMs: Int,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.original = original
+        self.corrected = corrected
+        self.diffs = diffs
+        self.issueSpans = issueSpans
+        self.sentenceRangeInField = sentenceRangeInField
+        self.sourceAppBundleId = sourceAppBundleId
+        self.isTerminalBuffer = isTerminalBuffer
+        self.latencyMs = latencyMs
+        self.createdAt = createdAt
+    }
+}
+
+public enum CorrectionKind: String, Equatable, Sendable {
+    case liveTypo = "Typo"
+    case grammarFix = "Grammar"
+}
+
+public struct CorrectionRecord: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let timestamp: Date
+    public let original: String
+    public let corrected: String
+    public let kind: CorrectionKind
+    public let appName: String
+
+    public init(
+        id: UUID = UUID(),
+        timestamp: Date = Date(),
+        original: String,
+        corrected: String,
+        kind: CorrectionKind,
+        appName: String
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.original = original
+        self.corrected = corrected
+        self.kind = kind
+        self.appName = appName
+    }
+}
+
+public enum LlamaServerState: Equatable, Sendable {
+    case stopped
+    case downloading(progress: Double, detail: String)
+    case starting
+    case ready(modelName: String)
+    case failed(String)
+
+    public var statusText: String {
+        switch self {
+        case .stopped:
+            return "Local AI Stopped"
+        case .downloading(_, let detail):
+            return detail
+        case .starting:
+            return "Starting Local AI..."
+        case .ready(let modelName):
+            return "Ready (\(modelName))"
+        case .failed(let reason):
+            return "Local AI Error: \(reason)"
+        }
+    }
+
+    public var isReady: Bool {
+        if case .ready = self { return true }
+        return false
+    }
+}
+
+public final class AppSettings: ObservableObject {
+    public static let appAttribution = "Designed and built by Yaniv Erel"
+
+    public static var appSupportModelsDirectory: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/WriteRight/models")
+    }
+
+    public static let defaultServerPort = 18495
+
+    /// Looks for a bundled fine-tuned WriteRight GGUF inside `WriteRight.app/Contents/Resources/`.
+    public static func bundledModelPath() -> String? {
+        guard let resURL = Bundle.main.resourceURL else { return nil }
+        let fm = FileManager.default
+        guard let entries = try? fm.contentsOfDirectory(atPath: resURL.path) else { return nil }
+        let preferred = entries
+            .filter { $0.hasSuffix(".gguf") && !($0.hasPrefix("mmproj-") || $0.hasPrefix("mtp-") || $0.contains("-lora")) }
+            .sorted { lhs, rhs in
+                let lPref = lhs.localizedCaseInsensitiveContains("writeright") ? 0 : 1
+                let rPref = rhs.localizedCaseInsensitiveContains("writeright") ? 0 : 1
+                return lPref < rPref
+            }
+        guard let first = preferred.first else { return nil }
+        return resURL.appendingPathComponent(first).path
+    }
+
+    /// Resolves the best default GGUF model path:
+    /// 1) Bundled WriteRight fine-tuned 270M GGUF inside `.app/Contents/Resources/`
+    /// 2) Fine-tuned `writeright-gemma3-270m-gec` in `~/Library/Application Support/WriteRight/models`
+    /// 3) Downloaded `gemma-3-1b-it-Q4_K_M.gguf` in `~/Library/Application Support/WriteRight/models`
+    public static var defaultModelPath: String {
+        if let bundled = bundledModelPath(), FileManager.default.fileExists(atPath: bundled) {
+            return bundled
+        }
+        let all = availableModels()
+        if let fineTuned = all.first(where: { $0.localizedCaseInsensitiveContains("writeright-gemma3-270m") && FileManager.default.fileExists(atPath: $0) }) {
+            return fineTuned
+        }
+        if let gemma1B = all.first(where: { $0.localizedCaseInsensitiveContains("gemma-3-1b") && FileManager.default.fileExists(atPath: $0) }) {
+            return gemma1B
+        }
+        if let existing = all.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+            return existing
+        }
+        return (appSupportModelsDirectory as NSString).appendingPathComponent(ModelDownloader.defaultLiteModel.filename)
+    }
+
+    public static let defaultPersonalDictionary: Set<String> = [
+        "writeright", "antigravity", "agy", "codex", "claude",
+        "ollama", "gemma", "qwen", "mlx", "gguf", "llamacpp", "magsafe"
+    ]
+
+    private enum Keys {
+        static let isEnabled = "wr.isEnabled"
+        static let liveTypoAutoCorrect = "wr.liveTypoAutoCorrect"
+        static let floatingGrammarPill = "wr.floatingGrammarPill"
+        static let smartTerminalCommandGuard = "wr.smartTerminalCommandGuard"
+        static let engineMode = "wr.engineMode"
+        static let localServerPort = "wr.localServerPort"
+        static let modelPath = "wr.modelPath"
+        static let ignoredApps = "wr.ignoredApps"
+        static let personalDictionary = "wr.personalDictionary"
+    }
+
+    private let defaults: UserDefaults
+
+    @Published public var isEnabled: Bool {
+        didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
+    }
+
+    @Published public var liveTypoAutoCorrect: Bool {
+        didSet { defaults.set(liveTypoAutoCorrect, forKey: Keys.liveTypoAutoCorrect) }
+    }
+
+    @Published public var floatingGrammarPill: Bool {
+        didSet { defaults.set(floatingGrammarPill, forKey: Keys.floatingGrammarPill) }
+    }
+
+    @Published public var smartTerminalCommandGuard: Bool {
+        didSet { defaults.set(smartTerminalCommandGuard, forKey: Keys.smartTerminalCommandGuard) }
+    }
+
+    @Published public var engineMode: GrammarEngineMode {
+        didSet { defaults.set(engineMode.rawValue, forKey: Keys.engineMode) }
+    }
+
+    @Published public var localServerPort: Int {
+        didSet { defaults.set(localServerPort, forKey: Keys.localServerPort) }
+    }
+
+    @Published public var modelPath: String {
+        didSet { defaults.set(modelPath, forKey: Keys.modelPath) }
+    }
+
+    @Published public var ignoredApps: Set<String> {
+        didSet { defaults.set(Array(ignoredApps).sorted(), forKey: Keys.ignoredApps) }
+    }
+
+    @Published public var personalDictionary: Set<String> {
+        didSet { defaults.set(Array(personalDictionary).sorted(), forKey: Keys.personalDictionary) }
+    }
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
+        self.liveTypoAutoCorrect = defaults.object(forKey: Keys.liveTypoAutoCorrect) as? Bool ?? true
+        self.floatingGrammarPill = defaults.object(forKey: Keys.floatingGrammarPill) as? Bool ?? true
+        self.smartTerminalCommandGuard = defaults.object(forKey: Keys.smartTerminalCommandGuard) as? Bool ?? true
+        let rawMode = defaults.string(forKey: Keys.engineMode) ?? GrammarEngineMode.localGGUF.rawValue
+        self.engineMode = GrammarEngineMode(rawValue: rawMode) ?? .localGGUF
+        self.localServerPort = defaults.object(forKey: Keys.localServerPort) as? Int ?? Self.defaultServerPort
+
+        let allowedModels = Set(Self.availableModels())
+        if let storedPath = defaults.string(forKey: Keys.modelPath),
+           (storedPath.hasPrefix(Self.appSupportModelsDirectory) || (Bundle.main.resourceURL.map { storedPath.hasPrefix($0.path) } ?? false)),
+           FileManager.default.fileExists(atPath: storedPath),
+           (allowedModels.isEmpty || allowedModels.contains(storedPath))
+        {
+            self.modelPath = storedPath
+        } else {
+            self.modelPath = Self.defaultModelPath
+        }
+
+        let storedIgnored = defaults.stringArray(forKey: Keys.ignoredApps) ?? []
+        self.ignoredApps = Set(storedIgnored)
+
+        if let storedDict = defaults.stringArray(forKey: Keys.personalDictionary) {
+            self.personalDictionary = Set(storedDict.map { $0.lowercased() })
+        } else {
+            self.personalDictionary = Self.defaultPersonalDictionary
+        }
+    }
+
+    public func isAppIgnored(_ bundleId: String?) -> Bool {
+        guard let bundleId, !bundleId.isEmpty else { return false }
+        return ignoredApps.contains(bundleId)
+    }
+
+    public func toggleIgnoredApp(_ bundleId: String) {
+        if ignoredApps.contains(bundleId) {
+            ignoredApps.remove(bundleId)
+        } else {
+            ignoredApps.insert(bundleId)
+        }
+    }
+
+    public func addPersonalWord(_ word: String) {
+        let cleaned = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !cleaned.isEmpty else { return }
+        personalDictionary.insert(cleaned)
+    }
+
+    public func removePersonalWord(_ word: String) {
+        personalDictionary.remove(word.lowercased())
+    }
+
+    public static func availableModels(in directory: String? = nil) -> [String] {
+        let fm = FileManager.default
+        var dirs: [String] = []
+        if let directory {
+            dirs.append(directory)
+        } else {
+            if let resDir = Bundle.main.resourceURL?.path {
+                dirs.append(resDir)
+            }
+            dirs.append(appSupportModelsDirectory)
+        }
+
+        var seenFilenames: Set<String> = []
+        var found: [String] = []
+        for dir in dirs {
+            guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            for name in entries.sorted() {
+                guard name.hasSuffix(".gguf"),
+                      !name.hasPrefix("mmproj-"),
+                      !name.hasPrefix("mtp-"),
+                      !name.contains("-lora"),
+                      !seenFilenames.contains(name)
+                else { continue }
+                seenFilenames.insert(name)
+                found.append((dir as NSString).appendingPathComponent(name))
+            }
+        }
+
+        // Prioritize fine-tuned WriteRight 270M first, then Gemma 3 1B, then others
+        found.sort { a, b in
+            func rank(_ p: String) -> Int {
+                let low = p.lowercased()
+                if low.contains("writeright-gemma3-270m") { return 0 }
+                if low.contains("gemma-3-1b") { return 1 }
+                if low.contains("gemma-4-e4b") { return 2 }
+                return 3
+            }
+            let ra = rank(a), rb = rank(b)
+            return ra != rb ? ra < rb : a < b
+        }
+
+        return found
+    }
+
+    public static func displayName(forModelPath path: String) -> String {
+        let file = (path as NSString).lastPathComponent
+        let low = file.lowercased()
+        if low.contains("writeright-gemma3-270m") {
+            let quant = low.contains("q8_0") ? "278 MB" : "241 MB"
+            return "WriteRight Gemma 3 270M GEC (\(quant))"
+        }
+        if low.contains("gemma-3-1b") {
+            return "Gemma 3 1B (769 MB)"
+        }
+        if low.contains("gemma-4-e4b") {
+            return "Gemma 4 E4B (4.6 GB)"
+        }
+        if low.contains("gemma-4-26b") {
+            return "Gemma 4 26B (13 GB)"
+        }
+        return file.replacingOccurrences(of: ".gguf", with: "")
+    }
+}

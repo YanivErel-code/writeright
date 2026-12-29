@@ -1,0 +1,479 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_NAME="WriteRight"
+BUNDLE_ID="com.yaniverel.writeright"
+INSTALL_PATH="/Applications/${APP_NAME}.app"
+DIST_DIR="${ROOT_DIR}/dist"
+STAGE_DIR="${ROOT_DIR}/.build/dmg_stage"
+ICON_BUILD_DIR="${ROOT_DIR}/.build/icon_gen"
+ICONSET_DIR="${ICON_BUILD_DIR}/AppIcon.iconset"
+ICNS_PATH="${ICON_BUILD_DIR}/AppIcon.icns"
+
+# Public DMG signing: use Developer ID Application if available (notarization-ready), otherwise ad-hoc (-)
+# so personal Apple Development email addresses are never embedded in distributed DMGs.
+DEV_ID_CERT="$(security find-identity -v -p codesigning | awk '/Developer ID Application:/ {print $2; exit}')"
+APPLE_DEV_CERT="$(security find-identity -v -p codesigning | awk '/Apple Development:/ {print $2; exit}')"
+DIST_SIGN_ID="${WRITERIGHT_SIGN_ID:-${DEV_ID_CERT:--}}"
+LOCAL_SIGN_ID="${WRITERIGHT_LOCAL_SIGN_ID:-${WRITERIGHT_SIGN_ID:-${DEV_ID_CERT:-${APPLE_DEV_CERT:--}}}}"
+
+sign_one() {
+  local IDENTITY="$1"
+  local TARGET="$2"
+  if [[ "$IDENTITY" != "-" && -n "$DEV_ID_CERT" && "$IDENTITY" == "$DEV_ID_CERT" ]]; then
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$TARGET"
+  else
+    codesign --force --sign "$IDENTITY" "$TARGET"
+  fi
+}
+
+sign_app_bundle() {
+  local APP_TARGET="$1"
+  local IDENTITY="$2"
+  echo "    Signing ${APP_TARGET} inside-out with ${IDENTITY}..."
+  for f in "${APP_TARGET}/Contents/Runtime/"*.so "${APP_TARGET}/Contents/Runtime/lib/"*.dylib "${APP_TARGET}/Contents/Runtime/llama-server"; do
+    sign_one "$IDENTITY" "$f"
+  done
+  sign_one "$IDENTITY" "${APP_TARGET}/Contents/MacOS/${APP_NAME}"
+  sign_one "$IDENTITY" "$APP_TARGET"
+  codesign --verify --deep --strict --verbose=2 "$APP_TARGET"
+}
+
+# Locate fine-tuned 270M GEC GGUF to bundle in the All-in-One offline DMG
+BUNDLE_MODEL="${1:-${WRITERIGHT_BUNDLE_MODEL:-}}"
+if [[ -z "$BUNDLE_MODEL" ]]; then
+  for candidate in \
+    "$HOME/Library/Application Support/WriteRight/models/writeright-gemma3-270m-gec-Q4_K_M.gguf" \
+    "$HOME/Library/Application Support/WriteRight/models/writeright-gemma3-270m-gec-Q8_0.gguf"; do
+    if [[ -f "$candidate" ]]; then
+      BUNDLE_MODEL="$candidate"
+      break
+    fi
+  done
+fi
+
+cd "$ROOT_DIR"
+
+echo "==> Building ${APP_NAME} (Release)..."
+swift build -c release
+BIN_PATH="${ROOT_DIR}/.build/release/${APP_NAME}"
+if [[ ! -x "$BIN_PATH" ]]; then
+  echo "ERROR: Built binary not found at $BIN_PATH" >&2
+  exit 1
+fi
+
+echo "==> Generating AppIcon.icns..."
+rm -rf "$ICON_BUILD_DIR"
+mkdir -p "$ICONSET_DIR"
+
+swift - "$ICONSET_DIR" <<'SWIFT'
+import AppKit
+import CoreGraphics
+
+let outDir = CommandLine.arguments[1]
+
+func drawIcon(pixelSize: Int) -> NSBitmapImageRep {
+    let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: pixelSize,
+        pixelsHigh: pixelSize,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    )!
+    rep.size = NSSize(width: pixelSize, height: pixelSize)
+
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    let ctx = NSGraphicsContext.current!.cgContext
+
+    let s = CGFloat(pixelSize)
+    let inset = s * 0.06
+    let rect = CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2)
+    let radius = s * 0.22
+    let squircle = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+
+    ctx.saveGState()
+    ctx.addPath(squircle)
+    ctx.clip()
+    let colors = [
+        CGColor(red: 0.04, green: 0.56, blue: 0.36, alpha: 1.0),
+        CGColor(red: 0.09, green: 0.78, blue: 0.50, alpha: 1.0)
+    ] as CFArray
+    let space = CGColorSpaceCreateDeviceRGB()
+    if let grad = CGGradient(colorsSpace: space, colors: colors, locations: [0.0, 1.0]) {
+        ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: 0), end: CGPoint(x: s, y: s), options: [])
+    }
+    ctx.restoreGState()
+
+    ctx.saveGState()
+    ctx.addPath(squircle)
+    ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.22))
+    ctx.setLineWidth(max(1, s * 0.014))
+    ctx.strokePath()
+    ctx.restoreGState()
+
+    ctx.saveGState()
+    ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.98))
+    ctx.setLineCap(.round)
+    ctx.setLineJoin(.round)
+    ctx.setLineWidth(s * 0.095)
+    ctx.beginPath()
+    ctx.move(to: CGPoint(x: s * 0.27, y: s * 0.49))
+    ctx.addLine(to: CGPoint(x: s * 0.44, y: s * 0.32))
+    ctx.addLine(to: CGPoint(x: s * 0.74, y: s * 0.66))
+    ctx.strokePath()
+
+    ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.9))
+    let dotR = s * 0.055
+    ctx.fillEllipse(in: CGRect(x: s * 0.28 - dotR, y: s * 0.72 - dotR, width: dotR * 2, height: dotR * 2))
+    ctx.restoreGState()
+
+    NSGraphicsContext.restoreGraphicsState()
+    return rep
+}
+
+let entries: [(String, Int)] = [
+    ("icon_16x16.png", 16),
+    ("icon_16x16@2x.png", 32),
+    ("icon_32x32.png", 32),
+    ("icon_32x32@2x.png", 64),
+    ("icon_128x128.png", 128),
+    ("icon_128x128@2x.png", 256),
+    ("icon_256x256.png", 256),
+    ("icon_256x256@2x.png", 512),
+    ("icon_512x512.png", 512),
+    ("icon_512x512@2x.png", 1024)
+]
+
+for (name, px) in entries {
+    let rep = drawIcon(pixelSize: px)
+    let data = rep.representation(using: .png, properties: [:])!
+    let url = URL(fileURLWithPath: outDir).appendingPathComponent(name)
+    try! data.write(to: url)
+}
+SWIFT
+
+iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
+
+assemble_app() {
+  local APP_OUT="$1"
+  local MODEL_TO_EMBED="${2:-}"
+
+  rm -rf "$APP_OUT"
+  mkdir -p "${APP_OUT}/Contents/MacOS" \
+           "${APP_OUT}/Contents/Resources" \
+           "${APP_OUT}/Contents/Runtime/lib"
+
+  cp "$BIN_PATH" "${APP_OUT}/Contents/MacOS/${APP_NAME}"
+  chmod +x "${APP_OUT}/Contents/MacOS/${APP_NAME}"
+  cp "$ICNS_PATH" "${APP_OUT}/Contents/Resources/AppIcon.icns"
+  [[ -f "${ROOT_DIR}/LICENSE" ]] && cp "${ROOT_DIR}/LICENSE" "${APP_OUT}/Contents/Resources/LICENSE"
+  [[ -f "${ROOT_DIR}/NOTICE" ]] && cp "${ROOT_DIR}/NOTICE" "${APP_OUT}/Contents/Resources/NOTICE"
+
+  if [[ -n "$MODEL_TO_EMBED" && -f "$MODEL_TO_EMBED" ]]; then
+    echo "    Embedding model $(basename "$MODEL_TO_EMBED")..."
+    cp "$MODEL_TO_EMBED" "${APP_OUT}/Contents/Resources/$(basename "$MODEL_TO_EMBED")"
+  fi
+
+  cat > "${APP_OUT}/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundleExecutable</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>${BUNDLE_ID}</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>${APP_NAME}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>2</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>15.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Designed and built by Yaniv Erel</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>WriteRight needs Accessibility access to fix typos and grammar across your apps and Terminal.</string>
+</dict>
+</plist>
+PLIST
+
+  echo "    Bundling self-contained llama-server + Metal/CPU backends (zero Homebrew deps)..."
+  python3 - "$APP_OUT" <<'PY'
+import os, re, shutil, subprocess, sys
+from pathlib import Path
+
+app_out = Path(sys.argv[1])
+runtime_dir = app_out / "Contents" / "Runtime"
+lib_dir = runtime_dir / "lib"
+
+llama_bin_src = Path(os.path.realpath("/opt/homebrew/bin/llama-server"))
+llama_lib_dir = llama_bin_src.parent.parent / "lib"
+ggml_libexec = Path(os.path.realpath("/opt/homebrew/opt/ggml/libexec"))
+search_dirs = [
+    llama_lib_dir,
+    Path("/opt/homebrew/opt/ggml/lib"),
+    Path("/opt/homebrew/opt/libomp/lib"),
+    Path("/opt/homebrew/opt/openssl@4/lib"),
+    Path("/opt/homebrew/lib"),
+]
+
+llama_dst = runtime_dir / "llama-server"
+shutil.copy2(llama_bin_src, llama_dst)
+os.chmod(llama_dst, 0o755)
+
+backend_files = []
+for so in sorted(ggml_libexec.glob("*.so")):
+    dst = runtime_dir / so.name
+    shutil.copy2(so.resolve(), dst)
+    os.chmod(dst, 0o755)
+    backend_files.append(dst)
+
+def otool_deps(path: Path) -> list[str]:
+    out = subprocess.check_output(["otool", "-L", str(path)], text=True)
+    deps = []
+    for line in out.splitlines()[1:]:
+        dep = line.strip().split(" ", 1)[0]
+        if dep:
+            deps.append(dep)
+    return deps
+
+def is_system(dep: str) -> bool:
+    return dep.startswith("/System/") or dep.startswith("/usr/lib/")
+
+def find_source_dylib(dep: str) -> Path:
+    if os.path.isabs(dep) and os.path.exists(dep):
+        return Path(os.path.realpath(dep))
+    base = os.path.basename(dep)
+    for d in search_dirs:
+        cand = d / base
+        if cand.exists():
+            return Path(os.path.realpath(cand))
+    raise FileNotFoundError(f"Could not locate dylib {dep} in {search_dirs}")
+
+# Recursively copy all non-system dylibs into Contents/Runtime/lib/
+copied_libs: dict[str, Path] = {}
+queue: list[Path] = [llama_dst] + backend_files
+
+while queue:
+    cur = queue.pop(0)
+    for dep in otool_deps(cur):
+        if is_system(dep):
+            continue
+        base = os.path.basename(dep)
+        if base == cur.name:
+            continue
+        if base not in copied_libs:
+            src = find_source_dylib(dep)
+            dst = lib_dir / base
+            shutil.copy2(src, dst)
+            os.chmod(dst, 0o755)
+            copied_libs[base] = dst
+            queue.append(dst)
+
+def get_rpaths(path: Path) -> list[str]:
+    out = subprocess.check_output(["otool", "-l", str(path)], text=True)
+    rpaths = []
+    lines = out.splitlines()
+    for i, ln in enumerate(lines):
+        if "cmd LC_RPATH" in ln and i + 2 < len(lines):
+            m = lines[i + 2].strip()
+            if m.startswith("path "):
+                rpaths.append(m.split(" ")[1])
+    return rpaths
+
+def rewrite_macho(path: Path, is_dylib: bool, desired_rpaths: list[str]):
+    # Strip any Homebrew rpaths first
+    for rp in get_rpaths(path):
+        if "/opt/homebrew" in rp or "/usr/local" in rp:
+            subprocess.run(["install_name_tool", "-delete_rpath", rp, str(path)], check=False, stderr=subprocess.DEVNULL)
+    existing = set(get_rpaths(path))
+    for rp in desired_rpaths:
+        if rp not in existing:
+            subprocess.run(["install_name_tool", "-add_rpath", rp, str(path)], check=True)
+    if is_dylib:
+        subprocess.run(["install_name_tool", "-id", f"@rpath/{path.name}", str(path)], check=True)
+    for dep in otool_deps(path):
+        if is_system(dep):
+            continue
+        base = os.path.basename(dep)
+        if base == path.name:
+            continue
+        target = f"@rpath/{base}"
+        if dep != target:
+            subprocess.run(["install_name_tool", "-change", dep, target, str(path)], check=True)
+
+rewrite_macho(llama_dst, is_dylib=False, desired_rpaths=["@executable_path/lib"])
+for lib_path in copied_libs.values():
+    rewrite_macho(lib_path, is_dylib=True, desired_rpaths=["@loader_path"])
+for so_path in backend_files:
+    rewrite_macho(so_path, is_dylib=True, desired_rpaths=["@loader_path/lib", "@loader_path"])
+
+# Neutralize any compiled-in Homebrew GGML_BACKEND_DIR cstring in libggml*.dylib so
+# Hardened Runtime never attempts to dlopen unsigned Homebrew backends on developer Macs.
+for ggml_lib in sorted(lib_dir.glob("libggml*.dylib")):
+    raw = ggml_lib.read_bytes()
+    patched = re.sub(
+        rb"/(?:opt/homebrew|usr/local)/Cellar/ggml/[^/\x00]+/libexec",
+        lambda m: (b"/var/empty/ggml-bundled" + b"_" * 64)[:len(m.group(0))],
+        raw,
+    )
+    if patched != raw:
+        ggml_lib.write_bytes(patched)
+    assert b"/opt/homebrew" not in ggml_lib.read_bytes(), f"Leaked /opt/homebrew string in {ggml_lib}"
+
+# Strict verification: ZERO /opt/homebrew or /usr/local paths anywhere in Runtime/
+all_binaries = [llama_dst] + list(copied_libs.values()) + backend_files
+for b in all_binaries:
+    for dep in otool_deps(b):
+        assert "/opt/homebrew" not in dep and "/usr/local" not in dep, f"Leaked non-portable dep in {b}: {dep}"
+    for rp in get_rpaths(b):
+        assert "/opt/homebrew" not in rp and "/usr/local" not in rp, f"Leaked non-portable rpath in {b}: {rp}"
+
+print(f"    Verified {len(all_binaries)} runtime binaries/libs/backends — ZERO Homebrew dependencies!")
+PY
+
+  sign_app_bundle "$APP_OUT" "$DIST_SIGN_ID"
+}
+
+notarize_and_staple_dmg() {
+  local DMG_OUT="$1"
+  if [[ "$DIST_SIGN_ID" == "-" || -z "$DEV_ID_CERT" || "$DIST_SIGN_ID" != "$DEV_ID_CERT" ]]; then
+    return 0
+  fi
+
+  echo "    Signing ${DMG_OUT} with Developer ID Application..."
+  codesign --force --timestamp --sign "$DEV_ID_CERT" "$DMG_OUT"
+
+  if [[ "${WRITERIGHT_SKIP_NOTARIZE:-0}" == "1" ]]; then
+    echo "    Skipping notarization (WRITERIGHT_SKIP_NOTARIZE=1)."
+    return 0
+  fi
+
+  local NOTARY_PROFILE="${WRITERIGHT_NOTARY_PROFILE:-WriteRightNotary}"
+  local NOTARIZED=0
+
+  if [[ -n "${WRITERIGHT_ASC_KEY_PATH:-}" && -n "${WRITERIGHT_ASC_KEY_ID:-}" && -n "${WRITERIGHT_ASC_ISSUER_ID:-}" ]]; then
+    echo "    Submitting ${DMG_OUT} to Apple notarytool (App Store Connect API Key)..."
+    xcrun notarytool submit "$DMG_OUT" \
+      --key "$WRITERIGHT_ASC_KEY_PATH" \
+      --key-id "$WRITERIGHT_ASC_KEY_ID" \
+      --issuer "$WRITERIGHT_ASC_ISSUER_ID" \
+      --wait
+    NOTARIZED=1
+  elif xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" >/dev/null 2>&1; then
+    echo "    Submitting ${DMG_OUT} to Apple notarytool (keychain profile: ${NOTARY_PROFILE})..."
+    xcrun notarytool submit "$DMG_OUT" \
+      --keychain-profile "$NOTARY_PROFILE" \
+      --wait
+    NOTARIZED=1
+  else
+    echo "    Note: Developer ID signed, but no notarytool credentials found."
+    echo "          Store credentials once with:"
+    echo "          xcrun notarytool store-credentials \"${NOTARY_PROFILE}\" --key <path/to/AuthKey.p8> --key-id <KEY_ID> --issuer <ISSUER_ID>"
+    return 0
+  fi
+
+  if [[ "$NOTARIZED" == "1" ]]; then
+    echo "    Stapling & validating notarization ticket on ${DMG_OUT}..."
+    xcrun stapler staple "$DMG_OUT"
+    xcrun stapler validate "$DMG_OUT"
+    spctl -a -t open --context context:primary-signature -vv "$DMG_OUT" || true
+  fi
+}
+
+create_dmg() {
+  local APP_SRC="$1"
+  local DMG_OUT="$2"
+  local VOL_NAME="$3"
+  local TMP_STAGE="${STAGE_DIR}/${VOL_NAME}"
+
+  rm -rf "$TMP_STAGE" "$DMG_OUT"
+  mkdir -p "$TMP_STAGE" "$DIST_DIR"
+  cp -R "$APP_SRC" "${TMP_STAGE}/${APP_NAME}.app"
+  ln -s /Applications "${TMP_STAGE}/Applications"
+
+  hdiutil create \
+    -volname "$VOL_NAME" \
+    -srcfolder "$TMP_STAGE" \
+    -ov \
+    -format UDZO \
+    "$DMG_OUT" >/dev/null
+
+  hdiutil verify "$DMG_OUT" >/dev/null
+  notarize_and_staple_dmg "$DMG_OUT"
+  ls -lh "$DMG_OUT"
+}
+
+rm -rf "$STAGE_DIR" "$DIST_DIR"
+mkdir -p "$STAGE_DIR" "$DIST_DIR"
+
+echo "==> 1) Building Lite standalone app & dist/WriteRight-Lite.dmg (~15-20 MB)..."
+LITE_APP="${STAGE_DIR}/Lite/${APP_NAME}.app"
+mkdir -p "$(dirname "$LITE_APP")"
+assemble_app "$LITE_APP" ""
+create_dmg "$LITE_APP" "${DIST_DIR}/WriteRight-Lite.dmg" "WriteRight-Lite"
+
+if [[ -n "$BUNDLE_MODEL" && -f "$BUNDLE_MODEL" ]]; then
+  echo "==> 2) Building All-in-One Offline app & dist/WriteRight.dmg (bundling $(basename "$BUNDLE_MODEL"))..."
+  FULL_APP="${STAGE_DIR}/Full/${APP_NAME}.app"
+  mkdir -p "$(dirname "$FULL_APP")"
+  assemble_app "$FULL_APP" "$BUNDLE_MODEL"
+  create_dmg "$FULL_APP" "${DIST_DIR}/WriteRight.dmg" "WriteRight"
+  APP_TO_INSTALL="$FULL_APP"
+else
+  echo "==> Note: No fine-tuned 270M GGUF found yet; skipping offline bundle DMG and installing Lite app."
+  APP_TO_INSTALL="$LITE_APP"
+fi
+
+echo "==> 3) Installing ${APP_NAME}.app to ${INSTALL_PATH}..."
+if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
+  pkill -TERM -x "$APP_NAME" || true
+  for _ in {1..20}; do
+    pgrep -x "$APP_NAME" >/dev/null 2>&1 || break
+    sleep 0.15
+  done
+  pkill -KILL -x "$APP_NAME" 2>/dev/null || true
+fi
+
+# Stop any stale WriteRight llama-server strictly on port 18495 so the bundled runtime starts fresh
+for pid in $(lsof -t -iTCP:18495 -sTCP:LISTEN 2>/dev/null || true); do
+  kill -TERM "$pid" 2>/dev/null || true
+done
+sleep 0.5
+
+rm -rf "$INSTALL_PATH"
+cp -R "$APP_TO_INSTALL" "$INSTALL_PATH"
+if [[ "$LOCAL_SIGN_ID" != "$DIST_SIGN_ID" ]]; then
+  sign_app_bundle "$INSTALL_PATH" "$LOCAL_SIGN_ID"
+else
+  codesign --verify --deep --strict --verbose=2 "$INSTALL_PATH"
+fi
+
+echo "==> Launching ${INSTALL_PATH}..."
+open "$INSTALL_PATH"
+echo "==> Done! Standalone DMGs in ${DIST_DIR}/ and installed at ${INSTALL_PATH}."

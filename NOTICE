@@ -1,0 +1,25 @@
+WriteRight — Third-Party Software & Model Notices
+=================================================
+
+WriteRight
+----------
+Designed and built by Yaniv Erel.
+WriteRight source code is licensed under the MIT License (see LICENSE).
+
+llama.cpp & ggml
+----------------
+WriteRight bundles prebuilt llama.cpp / ggml runtime binaries and libraries
+(https://github.com/ggml-org/llama.cpp).
+Copyright (c) 2023-2026 Georgi Gerganov and contributors.
+Licensed under the MIT License.
+
+Google Gemma 3 Model Weights
+----------------------------
+Gemma is provided under and subject to the Gemma Terms of Use found at
+https://ai.google.dev/gemma/terms
+
+WriteRight.dmg bundles `writeright-gemma3-270m-gec-Q4_K_M.gguf`, a fine-tuned
+grammar-correction derivative of Google's `google/gemma-3-270m-it` model, and
+optional in-app downloads use `gemma-3-1b-it`. While WriteRight's Swift source
+code is licensed under the MIT License, the bundled and downloaded Gemma model
+weights are governed by the Gemma Terms of Use.

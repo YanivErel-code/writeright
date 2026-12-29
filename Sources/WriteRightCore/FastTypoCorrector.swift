@@ -1,0 +1,1020 @@
+import AppKit
+import Foundation
+
+public final class FastTypoCorrector {
+    public var sessionIgnoredWords: Set<String> = []
+    private let spellDocumentTag: Int
+
+    public static let developerLexicon: Set<String> = [
+        "git", "gh", "ssh", "scp", "rsync", "zsh", "bash", "brew",
+        "npm", "npx", "pnpm", "yarn", "bun", "pip", "uv", "pytest",
+        "python", "swift", "swiftc", "xcodebuild", "xcrun", "simctl",
+        "devicectl", "lsof", "pkill", "chmod", "chown", "mkdir",
+        "grep", "rg", "awk", "sed", "jq", "curl", "wget", "docker",
+        "kubectl", "tmux", "nvim", "vim", "sudo", "codesign",
+        "toml", "json", "yaml", "gguf", "onnx", "mlx", "lora",
+        "subagent", "subagents", "worktree", "worktrees", "repo",
+        "repos", "config", "configs", "env", "envs", "auth", "async",
+        "init", "impl", "struct", "enum", "func", "var", "let",
+        "const", "bool", "int", "str", "dict", "args", "kwargs",
+        "stdin", "stdout", "stderr", "localhost", "wifi", "ble",
+        "ota", "tts", "stt", "llm", "llms", "gpu", "cpu", "ram",
+        "api", "apis", "ui", "ux", "cli", "tui", "sdk", "ide",
+        "pr", "prs", "xcode", "macos", "ios", "ipados", "swiftui",
+        "appkit", "tcc", "plist", "icns", "dmg", "pkg", "daemon",
+        "localhost", "http", "https", "tcp", "udp", "dns", "mdns",
+        "bonjour", "arp", "lan", "wan", "vpn", "subnet", "usb",
+        "usbc", "thunderbolt", "popover", "hotkey", "hotkeys",
+        "spellcheck", "spellchecker", "autocorrect", "untracked",
+        "rebase", "squash", "changelog", "readme", "dockerfile",
+        "sqlite", "postgres", "redis", "nginx", "caddy", "cloudflare"
+    ]
+
+    /// High-frequency fast-typing transpositions, omissions, and QWERTY neighbor slips.
+    /// Values containing uppercase letters (e.g., "MagSafe", "I'm") keep exact brand/pronoun casing.
+    public static let curatedSlips: [String: String] = [
+        // Pronouns & contractions
+        "i": "I",
+        "im": "I'm",
+        "ive": "I've",
+        "id'": "I'd",
+        "dont": "don't",
+        "cant": "can't",
+        "wont": "won't",
+        "didnt": "didn't",
+        "doesnt": "doesn't",
+        "isnt": "isn't",
+        "arent": "aren't",
+        "wasnt": "wasn't",
+        "werent": "weren't",
+        "havent": "haven't",
+        "hasnt": "hasn't",
+        "hadnt": "hadn't",
+        "wouldnt": "wouldn't",
+        "shouldnt": "shouldn't",
+        "couldnt": "couldn't",
+        "coudnt": "couldn't",
+        "coudn't": "couldn't",
+        "shoudnt": "shouldn't",
+        "woudnt": "wouldn't",
+        "youre": "you're",
+        "theyre": "they're",
+        "thats": "that's",
+        "whats": "what's",
+        "heres": "here's",
+        "theres": "there's",
+        "wheres": "where's",
+
+        // Common short-word & QWERTY neighbor slips
+        "omn": "on",
+        "tej": "the",
+        "teh": "the",
+        "hte": "the",
+        "tge": "the",
+        "oyu": "you",
+        "yuo": "you",
+        "yoru": "your",
+        "yuor": "your",
+        "adn": "and",
+        "nad": "and",
+        "taht": "that",
+        "thta": "that",
+        "htat": "that",
+        "waht": "what",
+        "whta": "what",
+        "hwat": "what",
+        "wiht": "with",
+        "iwth": "with",
+        "wtih": "with",
+        "thier": "their",
+        "theri": "their",
+        "thsi": "this",
+        "htis": "this",
+        "tiem": "time",
+        "tmei": "time",
+        "fomr": "from",
+        "form": "from", // wait: skip valid words! handled below via exclusion check if needed
+        "woudl": "would",
+        "shoudl": "should",
+        "coudl": "could",
+        "jsut": "just",
+        "jstu": "just",
+        "liek": "like",
+        "lkie": "like",
+        "knwo": "know",
+        "konw": "know",
+        "nto": "not",
+        "ont": "not",
+        "ahve": "have",
+        "hvae": "have",
+        "hsa": "has",
+        "abotu": "about",
+        "baout": "about",
+        "mkae": "make",
+        "maek": "make",
+        "tkae": "take",
+        "taek": "take",
+        "wrok": "work",
+        "owrk": "work",
+        "owrks": "works",
+        "wroks": "works",
+        "wroking": "working",
+        "owrking": "working",
+        "geting": "getting",
+        "gettign": "getting",
+        "goign": "going",
+        "doign": "doing",
+        "beign": "being",
+        "havign": "having",
+        "makign": "making",
+        "takign": "taking",
+        "runnign": "running",
+        "runing": "running",
+        "typign": "typing",
+        "sayign": "saying",
+        "talkign": "talking",
+        "lookign": "looking",
+        "speka": "speak",
+        "spkeak": "speak",
+        "speach": "speech",
+
+        // Specific high-frequency slips & tech/brand words
+        "grammer": "grammar",
+        "coreect": "correct",
+        "corerct": "correct",
+        "corect": "correct",
+        "corrrect": "correct",
+        "tetst": "test",
+        "tets": "test",
+        "tset": "test",
+        "defualt": "default",
+        "deafult": "default",
+        "defautl": "default",
+        "moel": "model",
+        "mdoel": "model",
+        "modle": "model",
+        "backgournd": "background",
+        "backgorund": "background",
+        "ackgorund": "background",
+        "bvackground": "background",
+        "magsapce": "MagSafe",
+        "magsfe": "MagSafe",
+        "mac": "Mac",
+        "ipad": "iPad",
+        "iphone": "iPhone",
+        "becuase": "because",
+        "beacuse": "because",
+        "becasue": "because",
+        "chaneg": "change",
+        "chnage": "change",
+        "chagne": "change",
+        "nothign": "nothing",
+        "notihng": "nothing",
+        "somethign": "something",
+        "soemthing": "something",
+        "anythign": "anything",
+        "antyhign": "anything",
+        "everythign": "everything",
+        "evreything": "everything",
+        "plite": "polite",
+        "plitily": "politely",
+        "britness": "brightness",
+        "brithness": "brightness",
+        "recoginse": "recognize",
+        "recoginze": "recognize",
+        "regonize": "recognize",
+        "regiginze": "recognize",
+        "recogize": "recognize",
+        "recogrnise": "recognize",
+        "remeber": "remember",
+        "rememeber": "remember",
+        "reemeber": "remember",
+        "presisitent": "persistent",
+        "persistant": "persistent",
+        "locaiton": "location",
+        "lcoation": "location",
+        "wehatehr": "weather",
+        "wheather": "weather",
+        "weahter": "weather",
+        "qustion": "question",
+        "quesiton": "question",
+        "qeustion": "question",
+        "ansewr": "answer",
+        "ansered": "answered",
+        "diffrent": "different",
+        "diffrint": "different",
+        "diiffrintiate": "differentiate",
+        "simultor": "simulator",
+        "simualtor": "simulator",
+        "conneting": "connecting",
+        "connecing": "connecting",
+        "conecting": "connecting",
+        "beckend": "backend",
+        "bakcend": "backend",
+        "humen": "human",
+        "hmuman": "human",
+        "memeory": "memory",
+        "meomry": "memory",
+        "repeaet": "repeat",
+        "usaly": "usually",
+        "usualy": "usually",
+        "perosn": "person",
+        "persno": "person",
+        "repling": "replying",
+        "replries": "replies",
+        "poeple": "people",
+        "peple": "people",
+        "peopel": "people",
+        "naem": "name",
+        "voce": "voice",
+        "ovice": "voice",
+        "alwyas": "always",
+        "alwasy": "always",
+        "instal": "install",
+        "isntall": "install",
+        "instlal": "install",
+        "upadte": "update",
+        "udpate": "update",
+        "updte": "update",
+        "mesage": "message",
+        "messge": "message",
+        "probem": "problem",
+        "probelm": "problem",
+        "porblem": "problem",
+        "seperate": "separate",
+        "definately": "definitely",
+        "defintely": "definitely",
+        "recieve": "receive",
+        "acheive": "achieve",
+        "occured": "occurred",
+        "untill": "until",
+        "beleive": "believe",
+        "freind": "friend",
+        "wierd": "weird",
+        "tommorow": "tomorrow",
+        "tomorow": "tomorrow",
+        "calender": "calendar",
+        "enviroment": "environment",
+        "enviornment": "environment",
+        "goverment": "government",
+        "managment": "management",
+        "independant": "independent",
+        "immediatly": "immediately",
+        "accomodate": "accommodate",
+        "neccessary": "necessary",
+        "necesary": "necessary",
+        "sucessful": "successful",
+        "occurence": "occurrence",
+        "begining": "beginning",
+        "refering": "referencing",
+        "performace": "performance",
+        "preformance": "performance",
+        "responce": "response",
+        "resposne": "response",
+        "fucntion": "function",
+        "funciton": "function",
+        "varible": "variable",
+        "varaible": "variable",
+        "docuemnt": "document",
+        "documnet": "document",
+        "serach": "search",
+        "saerch": "search",
+        "reuslt": "result",
+        "reslut": "result",
+        "buton": "button",
+        "buttton": "button",
+        "windwo": "window",
+        "widnow": "window",
+        "screne": "screen",
+        "scren": "screen",
+        "keybaord": "keyboard",
+        "keyborad": "keyboard",
+        "passowrd": "password",
+        "pasword": "password",
+        "setings": "settings",
+        "settigns": "settings",
+        "opitons": "options",
+        "optinos": "options",
+        "feautre": "feature",
+        "featuer": "feature",
+        "versoin": "version",
+        "verison": "version",
+        "conect": "connect",
+        "conenct": "connect",
+        "conection": "connection",
+        "connetion": "connection",
+        "interent": "internet",
+        "intenet": "internet",
+        "netowrk": "network",
+        "netwrok": "network",
+        "servre": "server",
+        "sevrer": "server",
+        "clinet": "client",
+        "cleint": "client",
+        "proejct": "project",
+        "porject": "project",
+        "systme": "system",
+        "sytem": "system",
+        "languge": "language",
+        "langauge": "language",
+        "sentance": "sentence",
+        "sentnece": "sentence",
+        "mistkae": "mistake",
+        "misatke": "mistake",
+        "mistkaes": "mistakes",
+        "checkking": "checking",
+        "cheking": "checking",
+        "speling": "spelling",
+        "speeling": "spelling",
+        "writting": "writing",
+        "writign": "writing",
+        "exmaple": "example",
+        "exampel": "example",
+        "pacakge": "package",
+        "pakcage": "package",
+        "buildign": "building",
+        "runnning": "running",
+        "strating": "starting",
+        "satrting": "starting",
+        "stoping": "stopping",
+        "stoppign": "stopping",
+        "enabel": "enable",
+        "enabeld": "enabled",
+        "disabel": "disable",
+        "disabeld": "disabled",
+        "imporve": "improve",
+        "impove": "improve",
+        "improtant": "important",
+        "importnat": "important",
+        "diffficult": "difficult",
+        "easly": "easily",
+        "qucik": "quick",
+        "quikc": "quick",
+        "qick": "quick",
+        "fatser": "faster",
+        "fsater": "faster",
+        "slower": "slower",
+        "betetr": "better",
+        "btter": "better",
+        "beter": "better",
+        "wrose": "worse",
+        "agani": "again",
+        "agin": "again",
+        "agian": "again",
+        "soem": "some",
+        "smoe": "some",
+        "mroe": "more",
+        "moer": "more",
+        "olny": "only",
+        "onyl": "only",
+        "alsready": "already",
+        "alredy": "already",
+        "alraedy": "already",
+        "stll": "still",
+        "sitll": "still",
+        "realy": "really",
+        "relaly": "really",
+        "raelly": "really",
+        "acutally": "actually",
+        "actualy": "actually",
+        "actully": "actually",
+        "probaly": "probably",
+        "probabaly": "probably",
+        "porbably": "probably",
+        "mayeb": "maybe",
+        "mabye": "maybe",
+        "beofre": "before",
+        "befroe": "before",
+        "atfer": "after",
+        "afetr": "after",
+        "thnk": "think",
+        "thnik": "think",
+        "htink": "think",
+        "tihnk": "think",
+        "wnat": "want",
+        "watn": "want",
+        "nede": "need",
+        "ened": "need",
+        "shoud": "should",
+        "woud": "would",
+        "coud": "could",
+        "plesae": "please",
+        "pealse": "please",
+        "plase": "please",
+        "thansk": "thanks",
+        "thnaks": "thanks",
+        "tahnsk": "thanks",
+        "sorrry": "sorry",
+        "sory": "sorry",
+        "helo": "hello",
+        "hlel": "hello",
+        "wha": "what",
+        "undderstand": "understand",
+        "underssad": "understand",
+        "understadn": "understand",
+        "understnad": "understand",
+        "udnerstand": "understand",
+        "unerstand": "understand"
+    ]
+
+    /// Remove any accidental valid English words from curatedSlips at runtime lookup.
+    private static let safeSlips: [String: String] = {
+        var dict = curatedSlips
+        dict.removeValue(forKey: "form")
+        dict.removeValue(forKey: "slower")
+        dict.removeValue(forKey: "id'")
+        return dict
+    }()
+
+    public static let preservedAcronyms: Set<String> = [
+        "AI", "UI", "UX", "OS", "IP", "ID", "OK", "PR", "QA", "CI", "CD", "DB", "VM", "IO", "TV", "PC",
+        "US", "UK", "EU", "UN", "NY", "LA", "SF", "CA", "TX", "FL", "IL",
+        "API", "SDK", "CLI", "GUI", "TUI", "IDE", "URL", "URI", "SSH", "SSL", "TLS", "TCP", "UDP", "DNS", "VPN",
+        "HTTP", "HTTPS", "HTML", "CSS", "JSON", "YAML", "TOML", "XML", "CSV", "SQL", "JWT", "OIDC", "SAML",
+        "CPU", "GPU", "NPU", "ANE", "RAM", "ROM", "SSD", "HDD", "USB", "LAN", "WAN", "WIFI", "BLE", "NFC",
+        "LLM", "NLP", "GEC", "MLX", "GGUF", "LORA", "RAG", "TTS", "STT", "ASR", "OCR", "FPS", "DPI", "RGB",
+        "PDF", "PNG", "JPG", "JPEG", "GIF", "SVG", "MP3", "MP4", "WAV", "ZIP", "TAR", "DMG", "PKG", "APP",
+        "MAC", "IOS", "AWS", "GCP", "NAS", "RAID", "UPS", "LED", "LCD", "OLED", "HDR",
+        "MB", "GB", "TB", "KB", "MS", "HZ", "GHZ", "MHZ", "KW", "MW", "WH", "KWH",
+        "AM", "PM", "EST", "PST", "PDT", "EDT", "UTC", "GMT",
+        "CEO", "CTO", "CFO", "COO", "VP", "FAQ", "FYI", "ASAP", "ETA", "TBD", "WIP"
+    ]
+
+    public static let invertedCaseBrands: Set<String> = [
+        "iOS", "iPadOS", "macOS", "tvOS", "watchOS", "visionOS",
+        "iCloud", "iPhone", "iPad", "iMac", "iTunes", "iMessage",
+        "eBay", "eSIM", "eBook", "mRNA", "cURL", "pH", "dB", "mW", "kW", "mAh"
+    ]
+
+    private var capsLockStreakActive: Bool = false
+
+    public init() {
+        self.spellDocumentTag = NSSpellChecker.uniqueSpellDocumentTag()
+    }
+
+    deinit {
+        NSSpellChecker.shared.closeSpellDocument(withTag: spellDocumentTag)
+    }
+
+    public func resetCapsLockStreak() {
+        capsLockStreakActive = false
+    }
+
+    public func ignoreForSession(_ word: String) {
+        capsLockStreakActive = false
+        for part in word.lowercased().split(whereSeparator: { $0.isWhitespace }) {
+            sessionIgnoredWords.insert(String(part))
+        }
+    }
+
+    public func correctWord(
+        _ word: String,
+        inSentence sentenceContext: String = "",
+        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
+    ) -> String? {
+        guard !word.isEmpty else { return nil }
+
+        // Standalone lowercase "i" -> "I"
+        if word == "i" {
+            return "I"
+        }
+
+        // Skip single-character tokens
+        guard word.count >= 2 else { return nil }
+
+        // Hard skip guards: only ASCII letters and apostrophes
+        for scalar in word.unicodeScalars {
+            let v = scalar.value
+            let isUpper = (v >= 65 && v <= 90)
+            let isLower = (v >= 97 && v <= 122)
+            let isApostrophe = (v == 39)
+            if !isUpper && !isLower && !isApostrophe {
+                return nil
+            }
+        }
+
+        // Skip leading/trailing apostrophe weirdness
+        if word.hasPrefix("'") || word.hasSuffix("'") {
+            return nil
+        }
+
+        let lower = word.lowercased()
+
+        // Skip ALLCAPS acronyms (length >= 2)
+        let lettersOnly = word.filter { $0.isLetter }
+        if lettersOnly.count >= 2 && lettersOnly.allSatisfy({ $0.isUppercase }) {
+            return nil
+        }
+
+        // Skip camelCase / PascalCase with internal uppercase (e.g., macOS, iPad, camelCase, WriteRight)
+        if word.count >= 2 {
+            let tail = word.dropFirst()
+            if tail.contains(where: { $0.isUppercase }) {
+                return nil
+            }
+        }
+
+        // Skip personal dictionary, session-ignored words, and developer/CLI lexicon
+        if personalDictionary.contains(lower)
+            || sessionIgnoredWords.contains(lower)
+            || Self.developerLexicon.contains(lower)
+        {
+            return nil
+        }
+
+        // 1. Curated high-confidence slip table
+        if let mapped = Self.safeSlips[lower] {
+            let styled = applyCaseStyle(from: word, to: mapped)
+            return styled == word ? nil : styled
+        }
+
+        // 2. Contextual NSSpellChecker fallback for words >= 3 characters
+        guard word.count >= 3 else { return nil }
+
+        let contextString: String
+        let wordNSRange: NSRange
+        if !sentenceContext.isEmpty && sentenceContext.hasSuffix(word) {
+            contextString = sentenceContext
+            let fullLen = (contextString as NSString).length
+            let wordLen = (word as NSString).length
+            wordNSRange = NSRange(location: fullLen - wordLen, length: wordLen)
+        } else if !sentenceContext.isEmpty {
+            contextString = sentenceContext + " " + word
+            let fullLen = (contextString as NSString).length
+            let wordLen = (word as NSString).length
+            wordNSRange = NSRange(location: fullLen - wordLen, length: wordLen)
+        } else {
+            contextString = word
+            wordNSRange = NSRange(location: 0, length: (word as NSString).length)
+        }
+
+        let sc = NSSpellChecker.shared
+        let checkResults = sc.check(
+            contextString,
+            range: wordNSRange,
+            types: NSTextCheckingResult.CheckingType.spelling.rawValue,
+            options: nil,
+            inSpellDocumentWithTag: spellDocumentTag,
+            orthography: nil,
+            wordCount: nil
+        )
+
+        // Confirm the word itself is actually flagged as misspelled
+        let isMisspelled = checkResults.contains { result in
+            result.resultType == .spelling && NSEqualRanges(result.range, wordNSRange)
+        }
+        guard isMisspelled else { return nil }
+
+        let rawCorrection = sc.correction(
+            forWordRange: wordNSRange,
+            in: contextString,
+            language: "en_US",
+            inSpellDocumentWithTag: spellDocumentTag
+        )
+        let guesses = sc.guesses(
+            forWordRange: wordNSRange,
+            in: contextString,
+            language: "en_US",
+            inSpellDocumentWithTag: spellDocumentTag
+        ) ?? []
+
+        let inputIsAllLower = word.allSatisfy { !$0.isUppercase }
+        let maxDist = 1
+
+        var chosen: String?
+        if let exactCaseFix = guesses.first(where: { $0.lowercased() == lower && $0 != word }) {
+            // Exact same letters, capitalization-only fix (e.g. "france" -> "France", "english" -> "English")
+            chosen = exactCaseFix
+        } else if let corr = rawCorrection, !corr.contains(" ") {
+            let corrLower = corr.lowercased()
+            let corrDist = Self.damerauLevenshteinDistance(lower, corrLower)
+            let corrStartsUpper = corr.first?.isUppercase == true
+            let unambiguousLongTwoEdit = (
+                word.count >= 7
+                && !corrStartsUpper
+                && corrDist == 2
+                && guesses.count == 1
+                && corrLower.first == lower.first
+            )
+            if inputIsAllLower && corrStartsUpper {
+                if corrLower == lower {
+                    chosen = corr
+                } else {
+                    // Different-word proper noun (e.g. "moel" -> "Joel"): reject proper noun and pick lowercase guess
+                    chosen = guesses.first { candidate in
+                        guard !candidate.contains(" "),
+                              candidate.first?.isUppercase == false
+                        else { return false }
+                        return Self.damerauLevenshteinDistance(lower, candidate.lowercased()) <= maxDist
+                    }
+                }
+            } else if corrDist <= maxDist || unambiguousLongTwoEdit {
+                chosen = corr
+            } else {
+                chosen = nil
+            }
+        } else {
+            // If NSSpellChecker.correction returned nil, only take a high-confidence single-word guess
+            // within tight edit distance (1 for <= 4 chars, 2 for >= 7 chars when unambiguous).
+            let matchingGuesses = guesses.filter { candidate in
+                guard !candidate.contains(" ") else { return false }
+                if inputIsAllLower && candidate.first?.isUppercase == true { return false }
+                let d = Self.damerauLevenshteinDistance(lower, candidate.lowercased())
+                return d <= maxDist || (word.count >= 7 && guesses.count == 1 && d == 2)
+            }
+            if let first = matchingGuesses.first,
+               Self.damerauLevenshteinDistance(lower, first.lowercased()) == 1
+                || (word.count >= 6 && matchingGuesses.count == 1)
+            {
+                chosen = first
+            } else {
+                chosen = nil
+            }
+        }
+
+        // QWERTY first-character neighbor rescue for >= 5-char slips (e.g., "waulity" -> "quality", "wuestion" -> "question", "srite" -> "write")
+        if chosen == nil, word.count >= 5, let rescued = qwertyFirstKeyRescue(lower) {
+            chosen = rescued
+        }
+
+        guard let candidate = chosen else { return nil }
+        let styled = applyCaseStyle(from: word, to: candidate)
+        return styled == word ? nil : styled
+    }
+
+    private static let qwertyNeighbors: [Character: [Character]] = [
+        "q": ["w", "a"], "w": ["q", "e", "s"], "e": ["w", "r", "d"], "r": ["e", "t", "f"], "t": ["r", "y", "g"],
+        "y": ["t", "u", "h"], "u": ["y", "i", "j"], "i": ["u", "o", "k"], "o": ["i", "p", "l"], "p": ["o", "l"],
+        "a": ["q", "s", "z"], "s": ["a", "w", "d", "x"], "d": ["s", "e", "f", "c"], "f": ["d", "r", "g", "v"],
+        "g": ["f", "t", "h", "b"], "h": ["g", "y", "j", "n"], "j": ["h", "u", "k", "m"], "k": ["j", "i", "l"],
+        "l": ["k", "o", "p"], "z": ["a", "s", "x"], "x": ["z", "s", "d", "c"], "c": ["x", "d", "f", "v"],
+        "v": ["c", "f", "g", "b"], "b": ["v", "g", "h", "n"], "n": ["b", "h", "j", "m"], "m": ["n", "j", "k"]
+    ]
+
+    private func qwertyFirstKeyRescue(_ lower: String) -> String? {
+        let chars = Array(lower)
+        guard chars.count >= 5, let neighbors = Self.qwertyNeighbors[chars[0]] else { return nil }
+        let sc = NSSpellChecker.shared
+        // 1) Direct exact dictionary match after 1 adjacent-key swap on char 0 (e.g. "wuestion" -> "question", "srite" -> "write")
+        for nb in neighbors {
+            var mod = chars
+            mod[0] = nb
+            let s = String(mod)
+            if sc.checkSpelling(of: s, startingAt: 0, language: "en_US", wrap: false, inSpellDocumentWithTag: spellDocumentTag, wordCount: nil).location == NSNotFound {
+                return s
+            }
+        }
+        // 2) Adjacent-key swap on char 0 + single-edit/transposition fix (e.g. "waulity" -> "qaulity" -> "quality")
+        if chars.count >= 6 {
+            for nb in neighbors {
+                var mod = chars
+                mod[0] = nb
+                let s = String(mod)
+                let r = NSRange(location: 0, length: s.utf16.count)
+                if let c = sc.correction(forWordRange: r, in: s, language: "en_US", inSpellDocumentWithTag: spellDocumentTag),
+                   !c.contains(" "),
+                   c.first == nb,
+                   Self.damerauLevenshteinDistance(s, c.lowercased()) == 1
+                {
+                    return c
+                }
+            }
+        }
+        return nil
+    }
+
+    private func isASCIIWordOrApostrophe(_ word: String) -> Bool {
+        guard !word.isEmpty, !word.hasPrefix("'"), !word.hasSuffix("'") else { return false }
+        for scalar in word.unicodeScalars {
+            let v = scalar.value
+            let isUpper = (v >= 65 && v <= 90)
+            let isLower = (v >= 97 && v <= 122)
+            let isApostrophe = (v == 39)
+            if !isUpper && !isLower && !isApostrophe {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func isAllCapsToken(_ word: String) -> Bool {
+        guard isASCIIWordOrApostrophe(word) else { return false }
+        let lettersOnly = word.filter { $0.isLetter }
+        return lettersOnly.count >= 2 && lettersOnly.allSatisfy { $0.isUppercase }
+    }
+
+    private func isInvertedCapsLockWord(_ word: String) -> Bool {
+        guard word.count >= 3,
+              isASCIIWordOrApostrophe(word),
+              !Self.invertedCaseBrands.contains(word),
+              let first = word.first,
+              first.isLowercase
+        else { return false }
+        let tailLetters = word.dropFirst().filter { $0.isLetter }
+        return tailLetters.count >= 2 && tailLetters.allSatisfy { $0.isUppercase }
+    }
+
+    private func isPlainEnglishCapsWord(_ word: String, personalDictionary: Set<String>) -> Bool {
+        guard isAllCapsToken(word) else { return false }
+        let lower = word.lowercased()
+        guard !Self.preservedAcronyms.contains(word),
+              !sessionIgnoredWords.contains(lower)
+        else { return false }
+
+        if Self.safeSlips[lower] != nil {
+            return true
+        }
+        if personalDictionary.contains(lower) {
+            return false
+        }
+        // Check if lowercased form is a valid spelled English word in macOS dictionary
+        let range = NSSpellChecker.shared.checkSpelling(
+            of: lower,
+            startingAt: 0,
+            language: "en_US",
+            wrap: false,
+            inSpellDocumentWithTag: spellDocumentTag,
+            wordCount: nil
+        )
+        return range.location == NSNotFound
+    }
+
+    private func isAtSentenceStart(prefixBeforeWord: String, allowFieldStart: Bool) -> Bool {
+        let trimmed = prefixBeforeWord.trimmingCharacters(in: CharacterSet(charactersIn: " \t([\"'"))
+        if trimmed.isEmpty {
+            return allowFieldStart
+        }
+        guard let last = trimmed.last else { return allowFieldStart }
+        if last == "\n" || last == "\r" {
+            return true
+        }
+        if last == "." || last == "?" || last == "!" {
+            let lowerTrimmed = trimmed.lowercased()
+            let abbreviations = ["e.g.", "i.e.", "etc.", "vs.", "mr.", "mrs.", "ms.", "dr."]
+            if abbreviations.contains(where: { lowerTrimmed.hasSuffix($0) }) {
+                return false
+            }
+            return true
+        }
+        return false
+    }
+
+    private func normalizeCapsWord(
+        _ word: String,
+        atSentenceStart: Bool,
+        personalDictionary: Set<String>
+    ) -> String {
+        let lower = word.lowercased()
+        var fixed: String
+        if lower == "i" {
+            fixed = "I"
+        } else if let slip = Self.safeSlips[lower] {
+            fixed = slip
+        } else if let corr = correctWord(lower, inSentence: lower, personalDictionary: personalDictionary) {
+            fixed = corr
+        } else {
+            fixed = lower
+        }
+        if atSentenceStart, let first = fixed.first, first.isLowercase {
+            fixed = fixed.prefix(1).uppercased() + fixed.dropFirst()
+        }
+        return fixed
+    }
+
+    /// Evaluates the trailing token (or 2-word accidental Caps-Lock pair) in `bufferText` right before a delimiter.
+    /// Fixes typos, inverted Caps Lock (`tHIS` -> `This`), accidental Caps-Lock streaks (`ARE YOU DONE OR` -> `Are you done or`,
+    /// `WHA IS THIS?` -> `What is this?`), and sentence-start capitalization (`? and` -> `? And`).
+    public func correctTrailingSpan(
+        in bufferText: String,
+        allowFieldStartCapitalization: Bool,
+        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
+    ) -> (oldLength: Int, original: String, replacement: String)? {
+        correctTrailingSpanInternal(
+            in: bufferText,
+            allowFieldStartCapitalization: allowFieldStartCapitalization,
+            personalDictionary: personalDictionary,
+            streakState: &capsLockStreakActive
+        )
+    }
+
+    private func correctTrailingSpanInternal(
+        in bufferText: String,
+        allowFieldStartCapitalization: Bool,
+        personalDictionary: Set<String>,
+        streakState: inout Bool
+    ) -> (oldLength: Int, original: String, replacement: String)? {
+        guard !bufferText.isEmpty, let lastCh = bufferText.last, !lastCh.isWhitespace else {
+            streakState = false
+            return nil
+        }
+
+        // Split trailing whitespace-delimited raw token
+        let tokenStartIdx: String.Index
+        if let lastSpace = bufferText.lastIndex(where: { $0.isWhitespace }) {
+            tokenStartIdx = bufferText.index(after: lastSpace)
+        } else {
+            tokenStartIdx = bufferText.startIndex
+        }
+        let prefixBeforeRaw = String(bufferText[..<tokenStartIdx])
+        let rawToken = String(bufferText[tokenStartIdx...])
+        let leadingPunct = String(rawToken.prefix { "([\"'".contains($0) })
+        let word = String(rawToken.dropFirst(leadingPunct.count))
+        guard !word.isEmpty else { return nil }
+
+        let prefixBeforeWord = prefixBeforeRaw + leadingPunct
+
+        // 1. Inverted Caps Lock (Shift held with Caps Lock on, e.g., "tHIS", "hELLO")
+        if isInvertedCapsLockWord(word) {
+            let atStart = isAtSentenceStart(prefixBeforeWord: prefixBeforeWord, allowFieldStart: true)
+            let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary)
+            streakState = true
+            return fixed == word ? nil : (word.count, word, fixed)
+        }
+
+        // 2. Accidental Caps Lock (ALL-CAPS typo like "WHA", active streak, or 2+ consecutive ALL-CAPS English words)
+        if isAllCapsToken(word) {
+            let lower = word.lowercased()
+            if !Self.preservedAcronyms.contains(word) && !sessionIgnoredWords.contains(lower) {
+                // 2a. Misspelled ALL-CAPS curated slip (e.g., "WHA" -> "What", "TEH" -> "The")
+                if Self.safeSlips[lower] != nil {
+                    let atStart = isAtSentenceStart(prefixBeforeWord: prefixBeforeWord, allowFieldStart: true)
+                    let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary)
+                    streakState = true
+                    return fixed == word ? nil : (word.count, word, fixed)
+                }
+
+                // 2b. Continuation of an active Caps-Lock streak ("DONE" -> "done", "OR" -> "or")
+                if streakState && isPlainEnglishCapsWord(word, personalDictionary: personalDictionary) {
+                    let atStart = isAtSentenceStart(prefixBeforeWord: prefixBeforeWord, allowFieldStart: true)
+                    let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary)
+                    return fixed == word ? nil : (word.count, word, fixed)
+                }
+
+                // 2c. Two consecutive ALL-CAPS plain English words ("ARE YOU" -> "Are you"), preserving single emphasized words ("Do NOT")
+                if leadingPunct.isEmpty,
+                   prefixBeforeRaw.hasSuffix(" "),
+                   !prefixBeforeRaw.hasSuffix("  "),
+                   isPlainEnglishCapsWord(word, personalDictionary: personalDictionary)
+                {
+                    let beforeSpace = String(prefixBeforeRaw.dropLast())
+                    let prevStartIdx: String.Index
+                    if let prevSpace = beforeSpace.lastIndex(where: { $0.isWhitespace }) {
+                        prevStartIdx = beforeSpace.index(after: prevSpace)
+                    } else {
+                        prevStartIdx = beforeSpace.startIndex
+                    }
+                    let prefixBeforePrevRaw = String(beforeSpace[..<prevStartIdx])
+                    let prevRaw = String(beforeSpace[prevStartIdx...])
+                    let prevPunct = String(prevRaw.prefix { "([\"'".contains($0) })
+                    let prevWord = String(prevRaw.dropFirst(prevPunct.count))
+
+                    if isPlainEnglishCapsWord(prevWord, personalDictionary: personalDictionary) {
+                        let prevAtStart = isAtSentenceStart(
+                            prefixBeforeWord: prefixBeforePrevRaw + prevPunct,
+                            allowFieldStart: true
+                        )
+                        let fixedPrev = normalizeCapsWord(
+                            prevWord,
+                            atSentenceStart: prevAtStart,
+                            personalDictionary: personalDictionary
+                        )
+                        let fixedCurr = normalizeCapsWord(
+                            word,
+                            atSentenceStart: false,
+                            personalDictionary: personalDictionary
+                        )
+                        streakState = true
+                        let origSpan = prevWord + " " + word
+                        let replSpan = fixedPrev + " " + fixedCurr
+                        return (origSpan.count, origSpan, replSpan)
+                    }
+                }
+            }
+            streakState = false
+            return nil
+        }
+
+        // 3. Space-shift rescue for "o t<word>" -> "to <word>" (e.g., "want o tpackge" -> "want to package")
+        if leadingPunct.isEmpty,
+           prefixBeforeRaw.hasSuffix(" "),
+           !prefixBeforeRaw.hasSuffix("  "),
+           word.count >= 4,
+           word.lowercased().hasPrefix("t")
+        {
+            let beforeSpace = String(prefixBeforeRaw.dropLast())
+            let prevStartIdx = beforeSpace.lastIndex(where: { $0.isWhitespace }).map { beforeSpace.index(after: $0) } ?? beforeSpace.startIndex
+            let prevWord = String(beforeSpace[prevStartIdx...])
+            if prevWord.lowercased() == "o" {
+                let tail = String(word.dropFirst())
+                let sc = NSSpellChecker.shared
+                let wordMisspelled = sc.checkSpelling(of: word.lowercased(), startingAt: 0, language: "en_US", wrap: false, inSpellDocumentWithTag: spellDocumentTag, wordCount: nil).location != NSNotFound
+                if wordMisspelled {
+                    let fixedTail: String?
+                    if sc.checkSpelling(of: tail.lowercased(), startingAt: 0, language: "en_US", wrap: false, inSpellDocumentWithTag: spellDocumentTag, wordCount: nil).location == NSNotFound {
+                        fixedTail = tail
+                    } else {
+                        fixedTail = correctWord(tail, inSentence: tail, personalDictionary: personalDictionary)
+                    }
+                    if let fixedTail {
+                        streakState = false
+                        let origSpan = prevWord + " " + word
+                        let toWord = prevWord == "O" ? "To" : "to"
+                        return (origSpan.count, origSpan, "\(toWord) \(fixedTail)")
+                    }
+                }
+            }
+        }
+
+        // 4. Standard spelling fix + sentence-start capitalization
+        streakState = false
+        let baseFix = correctWord(word, inSentence: bufferText, personalDictionary: personalDictionary)
+        var candidate = baseFix ?? word
+
+        let atStart = isAtSentenceStart(
+            prefixBeforeWord: prefixBeforeWord,
+            allowFieldStart: allowFieldStartCapitalization
+        )
+        if atStart,
+           let first = candidate.first,
+           first.isLowercase,
+           isASCIIWordOrApostrophe(candidate),
+           !candidate.dropFirst().contains(where: { $0.isUppercase }),
+           !Self.developerLexicon.contains(candidate.lowercased()),
+           !personalDictionary.contains(candidate.lowercased()),
+           !sessionIgnoredWords.contains(word.lowercased())
+        {
+            candidate = candidate.prefix(1).uppercased() + candidate.dropFirst()
+        }
+
+        return candidate == word ? nil : (word.count, word, candidate)
+    }
+
+    public func applyLiveCorrectionsToSentence(
+        _ sentence: String,
+        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
+    ) -> String {
+        var result = ""
+        var localStreak = false
+        let delimiters = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,?!;:"))
+
+        for ch in sentence {
+            let isDelim = ch.unicodeScalars.allSatisfy { delimiters.contains($0) }
+            if isDelim {
+                if let span = correctTrailingSpanInternal(
+                    in: result,
+                    allowFieldStartCapitalization: true,
+                    personalDictionary: personalDictionary,
+                    streakState: &localStreak
+                ) {
+                    result.removeLast(min(span.oldLength, result.count))
+                    result.append(span.replacement)
+                }
+                result.append(ch)
+            } else {
+                result.append(ch)
+            }
+        }
+        return result
+    }
+
+    private func applyCaseStyle(from original: String, to replacement: String) -> String {
+        // Preserve explicit capitalization built into replacement (e.g., MagSafe, iPad, I'm)
+        if replacement.contains(where: { $0.isUppercase }) {
+            return replacement
+        }
+        if let first = original.first, first.isUppercase {
+            return replacement.prefix(1).uppercased() + replacement.dropFirst()
+        }
+        return replacement
+    }
+
+    /// Optimal string alignment (Damerau-Levenshtein) distance between two strings.
+    public static func damerauLevenshteinDistance(_ lhs: String, _ rhs: String) -> Int {
+        let a = Array(lhs)
+        let b = Array(rhs)
+        let m = a.count
+        let n = b.count
+        if m == 0 { return n }
+        if n == 0 { return m }
+
+        var d = Array(repeating: Array(repeating: 0, count: n + 1), count: m + 1)
+        for i in 0...m { d[i][0] = i }
+        for j in 0...n { d[0][j] = j }
+
+        for i in 1...m {
+            for j in 1...n {
+                let cost = (a[i - 1] == b[j - 1]) ? 0 : 1
+                var best = min(
+                    d[i - 1][j] + 1,       // deletion
+                    d[i][j - 1] + 1,       // insertion
+                    d[i - 1][j - 1] + cost // substitution
+                )
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    best = min(best, d[i - 2][j - 2] + cost) // transposition
+                }
+                d[i][j] = best
+            }
+        }
+        return d[m][n]
+    }
+}

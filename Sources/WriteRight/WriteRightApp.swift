@@ -1,0 +1,316 @@
+import AppKit
+import Carbon
+import Combine
+import SwiftUI
+import WriteRightCore
+
+@main
+@MainActor
+final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    private let settings = AppSettings()
+    private let downloader = ModelDownloader()
+    private lazy var llamaManager = LlamaServerManager(
+        port: settings.localServerPort,
+        modelPath: settings.modelPath
+    )
+    private lazy var controller = EventTapController(
+        settings: settings,
+        llamaManager: llamaManager,
+        downloader: downloader
+    )
+
+    private var statusItem: NSStatusItem?
+    private var mainWindow: NSWindow?
+    private var cancellables: Set<AnyCancellable> = []
+
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let delegate = WriteRightAppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupStatusItem()
+        observeStatusChanges()
+
+        controller.start()
+        Task {
+            await llamaManager.ensureReady(
+                engineMode: settings.engineMode,
+                settings: settings,
+                downloader: downloader
+            )
+        }
+
+        // Open the Playground & Settings window on every manual launch so users immediately see
+        // WriteRight (even when Accessibility was already granted or the menu bar is crowded).
+        // Stay quietly in the menu bar only when macOS auto-starts WriteRight as a Login Item.
+        if !isLaunchedAsLoginItem() {
+            openPlaygroundWindow()
+        }
+    }
+
+    private func isLaunchedAsLoginItem() -> Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent else { return false }
+        return event.eventID == kAEOpenApplication
+            && event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if (notification.object as? NSWindow) === mainWindow {
+            NSApp.setActivationPolicy(.accessory)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openPlaygroundWindow()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        controller.stop()
+        llamaManager.stop()
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    private func setupStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+        self.statusItem = item
+        updateStatusIcon()
+    }
+
+    private func observeStatusChanges() {
+        Publishers.CombineLatest3(
+            settings.$isEnabled,
+            controller.$isAccessibilityGranted,
+            llamaManager.$state
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _, _ in
+            self?.updateStatusIcon()
+        }
+        .store(in: &cancellables)
+    }
+
+    private func updateStatusIcon() {
+        guard let button = statusItem?.button else { return }
+        let symbolName: String
+        if !settings.isEnabled {
+            symbolName = "pencil.slash"
+        } else if !controller.isAccessibilityGranted {
+            symbolName = "exclamationmark.bubble.fill"
+        } else {
+            symbolName = "checkmark.bubble.fill"
+        }
+
+        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "WriteRight") {
+            let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            let configured = image.withSymbolConfiguration(config) ?? image
+            configured.isTemplate = true
+            button.image = configured
+        } else {
+            button.title = "WR"
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let statusText: String
+        if !settings.isEnabled {
+            statusText = "Paused"
+        } else if !controller.isAccessibilityGranted {
+            statusText = "Needs Accessibility Permission"
+        } else {
+            statusText = "Active · \(llamaManager.state.statusText)"
+        }
+
+        let header = NSMenuItem(title: "WriteRight — \(statusText)", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+
+        let stats = NSMenuItem(
+            title: "Session: \(controller.typosFixedCount) typos · \(controller.grammarFixesCount) grammar fixes",
+            action: nil,
+            keyEquivalent: ""
+        )
+        stats.isEnabled = false
+        menu.addItem(stats)
+
+        if !controller.isAccessibilityGranted {
+            let grantItem = NSMenuItem(
+                title: "Grant Accessibility Permission...",
+                action: #selector(grantAccessibility),
+                keyEquivalent: ""
+            )
+            grantItem.target = self
+            menu.addItem(grantItem)
+        }
+
+        menu.addItem(.separator())
+
+        let enableItem = NSMenuItem(
+            title: "Enable WriteRight",
+            action: #selector(toggleEnabled),
+            keyEquivalent: ""
+        )
+        enableItem.target = self
+        enableItem.state = settings.isEnabled ? .on : .off
+        menu.addItem(enableItem)
+
+        let typoItem = NSMenuItem(
+            title: "Auto-Fix Typos While Typing",
+            action: #selector(toggleLiveTypo),
+            keyEquivalent: ""
+        )
+        typoItem.target = self
+        typoItem.state = settings.liveTypoAutoCorrect ? .on : .off
+        menu.addItem(typoItem)
+
+        let pillItem = NSMenuItem(
+            title: "Floating Grammar Pill",
+            action: #selector(toggleFloatingPill),
+            keyEquivalent: ""
+        )
+        pillItem.target = self
+        pillItem.state = settings.floatingGrammarPill ? .on : .off
+        menu.addItem(pillItem)
+
+        if !controller.frontmostBundleId.isEmpty {
+            let paused = settings.isAppIgnored(controller.frontmostBundleId)
+            let appItem = NSMenuItem(
+                title: paused ? "Resume in \(controller.frontmostAppName)" : "Pause in \(controller.frontmostAppName)",
+                action: #selector(toggleFrontmostAppPause),
+                keyEquivalent: ""
+            )
+            appItem.target = self
+            menu.addItem(appItem)
+        }
+
+        menu.addItem(.separator())
+
+        let fixNowItem = NSMenuItem(
+            title: "Fix Selected Text / Current Line (⌥⇧Space)",
+            action: #selector(fixNowAction),
+            keyEquivalent: ""
+        )
+        fixNowItem.target = self
+        menu.addItem(fixNowItem)
+
+        let openItem = NSMenuItem(
+            title: "Open Playground & Settings...",
+            action: #selector(openPlaygroundAction),
+            keyEquivalent: ","
+        )
+        openItem.target = self
+        menu.addItem(openItem)
+
+        let aboutItem = NSMenuItem(
+            title: "About WriteRight...",
+            action: #selector(aboutAction),
+            keyEquivalent: ""
+        )
+        aboutItem.target = self
+        menu.addItem(aboutItem)
+
+        menu.addItem(.separator())
+
+        let creditItem = NSMenuItem(title: AppSettings.appAttribution, action: nil, keyEquivalent: "")
+        creditItem.isEnabled = false
+        menu.addItem(creditItem)
+
+        let quitItem = NSMenuItem(
+            title: "Quit WriteRight",
+            action: #selector(quitAction),
+            keyEquivalent: "q"
+        )
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+
+    @objc private func grantAccessibility() {
+        AccessibilityContext.openAccessibilitySettings()
+    }
+
+    @objc private func toggleEnabled() {
+        settings.isEnabled.toggle()
+        if !settings.isEnabled {
+            controller.floatingPill.hideAll()
+        }
+    }
+
+    @objc private func toggleLiveTypo() {
+        settings.liveTypoAutoCorrect.toggle()
+    }
+
+    @objc private func toggleFloatingPill() {
+        settings.floatingGrammarPill.toggle()
+        if !settings.floatingGrammarPill {
+            controller.floatingPill.hideAll()
+        }
+    }
+
+    @objc private func toggleFrontmostAppPause() {
+        guard !controller.frontmostBundleId.isEmpty else { return }
+        settings.toggleIgnoredApp(controller.frontmostBundleId)
+    }
+
+    @objc private func fixNowAction() {
+        controller.triggerOnDemandGrammarFix()
+    }
+
+    @objc private func openPlaygroundAction() {
+        openPlaygroundWindow()
+    }
+
+    @objc private func aboutAction() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: NSAttributedString(
+                string: AppSettings.appAttribution,
+                attributes: [.font: NSFont.systemFont(ofSize: 12)]
+            )
+        ])
+    }
+
+    @objc private func quitAction() {
+        NSApp.terminate(nil)
+    }
+
+    private func openPlaygroundWindow() {
+        NSApp.setActivationPolicy(.regular)
+        if let existing = mainWindow {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+
+        let contentView = PlaygroundAndSettingsView(
+            settings: settings,
+            llamaManager: llamaManager,
+            controller: controller
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 580),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "WriteRight — Local Grammar & Typo Assistant"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.center()
+        window.contentView = NSHostingView(rootView: contentView)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        self.mainWindow = window
+    }
+}
