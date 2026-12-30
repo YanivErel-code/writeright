@@ -149,11 +149,11 @@ public final class AppleFoundationGrammarEngine {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             if isAvailable {
-                return "Available (0 MB built-in · ~310 ms prewarmed)"
+                return "Available (0 MB built-in · ~470 ms prewarmed)"
             }
             switch SystemLanguageModel.default.availability {
             case .available:
-                return "Available (0 MB built-in · ~310 ms prewarmed)"
+                return "Available (0 MB built-in · ~470 ms prewarmed)"
             case .unavailable(let reason):
                 switch reason {
                 case .appleIntelligenceNotEnabled:
