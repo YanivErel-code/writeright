@@ -2,6 +2,16 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.3
+
+**"Install automatically" now does what it says.**
+
+- **WriteRight looks for a new version once an hour.** It looked once a day, and every press of **Check for Updates** started that day again, so whoever checked by hand now and then never got an update by itself.
+- **A window left open or a half-typed terminal line no longer holds an update back for good.** WriteRight still waits until you have not typed for half a minute. With its window open, a suggestion showing or a terminal line half written it waits for ten minutes without a key press, and then installs. Text in the Playground is not kept.
+- **Check for Updates installs what it finds** when you have chosen *Install automatically*; there is no second button to press.
+
+The hourly check is the same request as before: the name of the app and its version, nothing about you or your Mac. *Tell me* uses the same hour, and *Only when I ask* still never connects by itself. To get this version, press **Update** once more; from then on it happens by itself.
+
 ## 1.3.2
 
 **Grammar suggestions are checked change by change before you see them.**

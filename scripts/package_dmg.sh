@@ -8,9 +8,9 @@ APP_NAME="WriteRight"
 # A test copy is packaged under a sub-identifier (com.yaniverel.writeright.<name>): it then keeps its
 # settings, models and server record apart from the installed app.
 BUNDLE_ID="${WRITERIGHT_BUNDLE_ID:-com.yaniverel.writeright}"
-APP_VERSION="${WRITERIGHT_VERSION:-1.3.2}"
+APP_VERSION="${WRITERIGHT_VERSION:-1.3.3}"
 # The build number is what the updater compares. It must go up with every release.
-APP_BUILD="${WRITERIGHT_BUILD:-8}"
+APP_BUILD="${WRITERIGHT_BUILD:-9}"
 
 # In-app updates. The two apps read different feeds, so each is updated with its own kind:
 #   WriteRight.dmg       -> ${UPDATE_FEED_BASE}/appcast.xml
@@ -279,7 +279,8 @@ PLIST
     # Nothing about the Mac is sent with a check. Whether and how often WriteRight looks for a new
     # version is asked in the app; there is no default that connects anywhere.
     plutil -insert SUEnableSystemProfiling -bool NO "$PLIST"
-    plutil -insert SUScheduledCheckInterval -integer 86400 "$PLIST"
+    # Once an hour, the shortest time Sparkle allows. A check by hand starts the hour again.
+    plutil -insert SUScheduledCheckInterval -integer 3600 "$PLIST"
     if [[ "${WRITERIGHT_ALLOW_LOCAL_FEED:-0}" == "1" ]]; then
       # Only for the update test, which serves a feed from this Mac.
       plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$PLIST"

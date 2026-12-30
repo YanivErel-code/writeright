@@ -261,7 +261,7 @@ struct UpdateNotice: View {
                 VStack(alignment: .leading, spacing: Design.lineSpacing) {
                     Text("Keep WriteRight up to date?")
                         .font(.subheadline.weight(.semibold))
-                    Caption("It can look for a new version on github.com once a day. Nothing about you or your typing is sent.")
+                    Caption("It can look for a new version on github.com once an hour. Nothing about you or your typing is sent.")
                 }
                 .accessibilityElement(children: .combine)
                 HStack(spacing: 8) {

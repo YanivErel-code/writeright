@@ -165,7 +165,7 @@ final class UpdateController: NSObject, ObservableObject {
         if newValue.installsByItself {
             startQuietInstallTimerIfNeeded()
         }
-        // Look right away, so the choice shows a result instead of doing nothing until tomorrow.
+        // Look right away, so the choice shows a result instead of doing nothing for an hour.
         if newValue.checksByItself, heldInstall == nil, updater.canCheckForUpdates {
             installRequested = false
             updater.checkForUpdatesInBackground()
@@ -189,7 +189,13 @@ final class UpdateController: NSObject, ObservableObject {
             if updater.sessionInProgress { phase = .checking }
             return
         }
-        installRequested = false
+        // Who has chosen "install automatically" does not have to press a second button for the
+        // version this check finds.
+        installRequested = preference.installsByItself
+        if heldInstall != nil, installRequested {
+            runHeldInstall(quiet: false)
+            return
+        }
         updater.checkForUpdates()
     }
 
@@ -296,7 +302,8 @@ extension UpdateController: SPUUserDriver {
         }
 
         guard installRequested else {
-            // Found by a check. Show it and wait for the Update button; nothing is downloaded.
+            // Found by a check, and the person wants to decide. Show it and wait for the Update
+            // button; nothing is downloaded.
             phase = (state.stage == .notDownloaded)
                 ? .available(version: shownVersion)
                 : .readyToInstall(version: shownVersion)

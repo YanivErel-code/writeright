@@ -135,11 +135,15 @@ extension UpdatePhase {
 /// When a downloaded update may be put in place by itself.
 ///
 /// Installing means WriteRight quits and reopens, which takes a second or two in which nothing is
-/// corrected. So it only happens while nobody is typing, WriteRight's own window is closed, no
-/// suggestion is waiting for an answer and no model is being downloaded.
+/// corrected. So it waits for a moment when nobody is typing, WriteRight's own window is closed, no
+/// suggestion is waiting for an answer and no terminal line is half typed. Any of these can last
+/// for days (a window left open, a line never finished), so after a long pause without a key press
+/// they no longer count. A model download is never cut off.
 public enum UpdateInstallPolicy {
     /// Seconds without a key press before an automatic install may start.
     public static let quietSeconds: TimeInterval = 30
+    /// After this long without a key press nobody is in the middle of anything.
+    public static let longPauseSeconds: TimeInterval = 600
 
     public static func mayInstallNow(
         secondsSinceLastKeyPress: TimeInterval,
@@ -149,10 +153,10 @@ public enum UpdateInstallPolicy {
         terminalLineOpen: Bool
     ) -> Bool {
         guard secondsSinceLastKeyPress.isFinite else { return false }
-        return secondsSinceLastKeyPress >= quietSeconds
-            && !ownWindowOpen
+        guard !modelDownloading, secondsSinceLastKeyPress >= quietSeconds else { return false }
+        if secondsSinceLastKeyPress >= longPauseSeconds { return true }
+        return !ownWindowOpen
             && !suggestionShowing
-            && !modelDownloading
             // A restart forgets how a half-typed terminal line began (a command? a password
             // prompt?), and what is typed next would be judged without it.
             && !terminalLineOpen
@@ -161,9 +165,9 @@ public enum UpdateInstallPolicy {
 
 /// What the user chose when asked how WriteRight should be kept up to date.
 public enum UpdatePreference: String, CaseIterable, Sendable {
-    /// Check once a day and install by itself.
+    /// Check once an hour and install by itself.
     case automatic
-    /// Check once a day and show an Update button.
+    /// Check once an hour and show an Update button.
     case notify
     /// Never connect; the user presses "Check for Updates".
     case manual

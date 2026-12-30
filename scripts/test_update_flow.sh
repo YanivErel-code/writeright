@@ -16,7 +16,9 @@
 #   8. A download that was changed after signing is refused.
 #   9. An older version is never installed over a newer one.
 #  10. A feed address that another program wrote into the settings is not used.
-#  11. The requests carry the app's name and version and nothing else about the Mac.
+#  11. The next look comes by itself, an hour after the last one, and the update installs.
+#  12. The Check button installs what it finds when updates install automatically.
+#  13. The requests carry the app's name and version and nothing else about the Mac.
 #
 # The test copy has the bundle identifier com.yaniverel.writeright.updatetest: its own settings, its
 # own data folder, and no Accessibility permission, so it never sees a key press. The installed
@@ -108,6 +110,9 @@ scenario() {
   fi
   if [[ -n "${PLANTED_FAILURE_DATE:-}" ]]; then
     defaults write "$TEST_ID" SUInitialFailedFeedSigningValidationDate -date "$PLANTED_FAILURE_DATE"
+  fi
+  if [[ -n "${PLANTED_LAST_CHECK:-}" ]]; then
+    defaults write "$TEST_ID" SULastCheckTime -date "$PLANTED_LAST_CHECK"
   fi
   # Somebody may be working at this Mac: the copy opens no window and asks no question by itself,
   # at this start and at every restart during the scenario. (Only a copy with a test identifier
@@ -340,8 +345,27 @@ wait_for 30 "available ${NEW_VERSION}" && pass "the check still used the app's o
 [[ "$(requests planted)" == 0 ]] && pass "the planted address was never asked" || fail "the planted address was asked $(requests planted) times"
 
 # 11 ------------------------------------------------------------------------------------------
+# The everyday case: the copy looked not long ago, a new version has come out since, and nobody
+# presses anything. An hour is not waited for: the last check is put 59 minutes back. Up to 1.3.2
+# the next look was a day away, which this test did not see.
+PLANTED_LAST_CHECK="$(date -u -v-59M '+%Y-%m-%d %H:%M:%S +0000')"
+scenario "11. The next look comes by itself, an hour after the last one" old 1 1
+PLANTED_LAST_CHECK=""
+sleep 15
+[[ "$(requests '')" == 0 ]] && pass "it does not look again before the hour is over" || fail "it looked before the hour was over"
+expect_updated 300
+update_log | grep -qF "quiet start, version ${NEW_VERSION}" \
+  && pass "found, installed and reopened without anybody pressing anything" || fail "not a quiet restart; log: $(update_log | tr '\n' ';')"
+
+# 12 ------------------------------------------------------------------------------------------
+PLANTED_LAST_CHECK="$(date -u '+%Y-%m-%d %H:%M:%S +0000')"
+scenario "12. The Check button when updates install automatically" old 1 1 check
+PLANTED_LAST_CHECK=""
+expect_updated 120
+
+# 13 ------------------------------------------------------------------------------------------
 say ""
-say "11. What the copy sent with its requests"
+say "13. What the copy sent with its requests"
 if grep -q ' GET /' "${WORK}/http.log" && ! grep ' GET /' "${WORK}/http.log" | grep -q ' GET /[^ ]*?'; then
   pass "no request carried a system profile or any other parameters"
 else

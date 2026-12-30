@@ -90,10 +90,15 @@ final class UpdateModelTests: XCTestCase {
         XCTAssertTrue(may(3600))
         XCTAssertFalse(may(UpdateInstallPolicy.quietSeconds - 0.1), "somebody is typing")
         XCTAssertFalse(may(0))
-        XCTAssertFalse(may(3600, window: true), "the WriteRight window is open")
-        XCTAssertFalse(may(3600, suggestion: true), "a suggestion is waiting for an answer")
-        XCTAssertFalse(may(3600, model: true), "a model download would be cut off")
-        XCTAssertFalse(may(3600, terminal: true), "a half-typed terminal line would lose its beginning")
+        for seconds in [UpdateInstallPolicy.quietSeconds, UpdateInstallPolicy.longPauseSeconds - 0.1] {
+            XCTAssertFalse(may(seconds, window: true), "the WriteRight window is open")
+            XCTAssertFalse(may(seconds, suggestion: true), "a suggestion is waiting for an answer")
+            XCTAssertFalse(may(seconds, terminal: true), "a half-typed terminal line would lose its beginning")
+        }
+        // None of the three may hold an update back for good
+        XCTAssertTrue(may(UpdateInstallPolicy.longPauseSeconds, window: true, suggestion: true, terminal: true))
+        XCTAssertFalse(may(UpdateInstallPolicy.quietSeconds, model: true), "a model download would be cut off")
+        XCTAssertFalse(may(86_400, model: true), "a model download would be cut off")
         XCTAssertFalse(may(.nan))
         XCTAssertFalse(may(.infinity))
     }
