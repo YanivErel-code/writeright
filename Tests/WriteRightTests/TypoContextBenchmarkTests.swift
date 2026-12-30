@@ -40,7 +40,9 @@ import XCTest
 ///
 /// `testLiveModelOnContextCases` (opt-in, `WRITERIGHT_LIVE_TESTS=1`) starts its own model server
 /// and runs the same cases through it, checking the share of wrong silent changes and how long a
-/// decision takes.
+/// decision takes. Run it with nothing else loading the Mac, no other test, build or model at work:
+/// under load answers come later than the app waits for them, words are then left as typed, and the
+/// test fails without a fault in the app.
 ///
 /// Environment:
 /// - `WRITERIGHT_TYPO_BENCH_CASES`: another file of cases. The bounds on the ambiguous cases and
