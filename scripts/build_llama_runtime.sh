@@ -14,11 +14,12 @@
 # HTTPS (the app talks plain HTTP to 127.0.0.1) and OpenMP.
 #
 # The result is kept in .build/llama-runtime/<key>/ and built once: the key is made of the two
-# versions, the minimum macOS and a hash of everything else that shapes the program (the build
-# options, the compiler, the SDK and cmake). In that folder:
+# versions, the minimum macOS and a hash of everything else that shapes the program (this script,
+# the build options, the compiler, the SDK and cmake). In that folder:
 #   Runtime/llama-server      the program
 #   licenses/                 the licences of what is in it, and THIRD_PARTY_VERSIONS.txt
-#   RUNTIME_INFO.txt          sources with their checksums, deployment target, tools used
+#   RUNTIME_INFO.txt          sources with their checksums, deployment target, tools used, and the
+#                             checksum of every other file in the folder
 #
 # Needs: Xcode, and cmake (from PATH, or WRITERIGHT_CMAKE=/path/to/cmake). The two archives are
 # fetched with curl on the first build; to build without a network, put them into
@@ -159,23 +160,43 @@ RECIPE="$(
   echo "compiler ${COMPILER_VERSION}"
   echo "sdk ${SDK_VERSION}"
   echo "cmake ${CMAKE_VERSION}"
+  # How the options are used (compiler flags, checks, what is copied) is written further down.
+  echo "script $(sha256_of "${BASH_SOURCE[0]}")"
   shared_options
   ggml_options
   llama_options
 )"
 RECIPE_HASH="$(printf '%s\n' "$RECIPE" | shasum -a 256 | cut -c1-12)"
 KEY="llama.cpp-${LLAMA_VERSION}_ggml-${GGML_VERSION}_macos-${MIN_MACOS}_${RECIPE_HASH}"
+# The folder's real name, without links or "..": the compiler reports files by that name, and the
+# mapping below, which keeps the build machine's folders out of the program, has to match it.
+mkdir -p "$CACHE_DIR"
+CACHE_DIR="$(cd "$CACHE_DIR" && pwd -P)"
 OUT_DIR="${CACHE_DIR}/${KEY}"
 DOWNLOADS_DIR="${CACHE_DIR}/downloads"
 
-# A finished build is one whose program still has the checksum that was written down for it.
-if [[ -f "${OUT_DIR}/RUNTIME_INFO.txt" && -x "${OUT_DIR}/Runtime/llama-server" ]]; then
-  RECORDED="$(sed -n 's/^llama-server sha256: //p' "${OUT_DIR}/RUNTIME_INFO.txt")"
-  if [[ -n "$RECORDED" && "$RECORDED" == "$(sha256_of "${OUT_DIR}/Runtime/llama-server")" ]]; then
-    echo "==> Model runtime for macOS ${MIN_MACOS} is already built: ${OUT_DIR}"
-    echo "$OUT_DIR" >&3
-    exit 0
-  fi
+# files_in <folder>: every file of a finished build except the record itself, one per line.
+files_in() {
+  (cd "$1" && find . ! -type d ! -path ./RUNTIME_INFO.txt | sed 's|^\./||' | LC_ALL=C sort)
+}
+
+# is_finished <folder>: true for a finished build in which every file, the licences included, still
+# has the checksum that was written down for it, with none missing and none added.
+is_finished() {
+  local DIR="$1" RECORD NAME
+  [[ -f "${DIR}/RUNTIME_INFO.txt" && -x "${DIR}/Runtime/llama-server" ]] || return 1
+  RECORD="$(sed -n 's/^file: //p' "${DIR}/RUNTIME_INFO.txt")"
+  [[ "$(sed 's/^[^ ]* //' <<< "$RECORD")" == "$(files_in "$DIR")" ]] || return 1
+  while IFS= read -r NAME; do
+    [[ "${NAME%% *}" == "$(sha256_of "${DIR}/${NAME#* }")" ]] || return 1
+  done <<< "$RECORD"
+}
+
+if is_finished "$OUT_DIR"; then
+  echo "==> Model runtime for macOS ${MIN_MACOS} is already built: ${OUT_DIR}"
+  echo "$OUT_DIR" >&3
+  exit 0
+elif [[ -d "$OUT_DIR" ]]; then
   echo "==> The model runtime in ${OUT_DIR} does not match its record; building it again."
 fi
 
@@ -209,13 +230,16 @@ echo "==> Building the model runtime for macOS ${MIN_MACOS} or later (llama.cpp 
 fetch "$LLAMA_ARCHIVE" "$LLAMA_URL" "$LLAMA_SHA256"
 fetch "$GGML_ARCHIVE" "$GGML_URL" "$GGML_SHA256"
 
-WORK_DIR="${CACHE_DIR}/work/${KEY}"
+# A work folder and a log of its own for each run: two at the same time do not disturb each other.
+WORK_DIR="${CACHE_DIR}/work/${KEY}-$$"
 if [[ "$WORK_DIR" =~ [[:space:]] ]]; then
   fail "the build folder ${WORK_DIR} has a space in its name, which the compiler options cannot carry: set WRITERIGHT_RUNTIME_CACHE to a folder without one."
 fi
 STAGE_DIR="${WORK_DIR}/out"
-LOG="${CACHE_DIR}/${KEY}.log"
-rm -rf "$WORK_DIR" "$OUT_DIR"
+LOG="${CACHE_DIR}/${KEY}-$$.log"
+trap 'rm -rf "$WORK_DIR"' EXIT
+trap 'exit 130' INT TERM
+rm -rf "$WORK_DIR"
 mkdir -p "${WORK_DIR}/src" "${STAGE_DIR}/Runtime" "${STAGE_DIR}/licenses"
 : > "$LOG"
 
@@ -340,11 +364,21 @@ cp "${GGML_SRC}/LICENSE" "${STAGE_DIR}/licenses/ggml-LICENSE.txt"
   echo "cmake: ${CMAKE_VERSION}"
   echo "recipe: ${RECIPE_HASH}"
   echo "llama-server sha256: $(sha256_of "$SERVER")"
-} > "${STAGE_DIR}/RUNTIME_INFO.txt"
+  files_in "$STAGE_DIR" | while IFS= read -r NAME; do
+    echo "file: $(sha256_of "${STAGE_DIR}/${NAME}") ${NAME}"
+  done
+} > "${WORK_DIR}/RUNTIME_INFO.txt"
+mv "${WORK_DIR}/RUNTIME_INFO.txt" "${STAGE_DIR}/RUNTIME_INFO.txt"
 
-mv "$STAGE_DIR" "$OUT_DIR"
+# Another run may have finished the same build in the meantime; its result is as good.
+if ! is_finished "$OUT_DIR"; then
+  rm -rf "$OUT_DIR"
+  mv "$STAGE_DIR" "$OUT_DIR"
+fi
+mv "$LOG" "${CACHE_DIR}/${KEY}.log"
 rm -rf "$WORK_DIR"
 rmdir "${CACHE_DIR}/work" 2>/dev/null || true
+is_finished "$OUT_DIR" || fail "the finished runtime in ${OUT_DIR} does not match its own record."
 
 echo "==> Model runtime built: ${OUT_DIR}/Runtime/llama-server ($(du -h "${OUT_DIR}/Runtime/llama-server" | awk '{print $1}'), macOS ${MIN_MACOS} or later)"
 echo "$OUT_DIR" >&3
