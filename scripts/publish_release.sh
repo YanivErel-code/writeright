@@ -196,7 +196,7 @@ From version 1.2.0 on, WriteRight updates itself: **Settings → Updates**, or *
 - \`WriteRight.dmg\`: \`${FULL_SHA}\`
 - \`WriteRight-Lite.dmg\`: \`${LITE_SHA}\`
 
-*Includes \`llama.cpp\` / \`ggml\` (MIT), Sparkle (MIT), OpenSSL and LLVM OpenMP (Apache-2.0), and fine-tuned Google Gemma 3 270M weights. Gemma is provided under and subject to the [Gemma Terms of Use](https://gemma.ai/resources/terms). Licence texts and component versions are inside the app under \`Contents/Resources/licenses/\`.*
+*Includes \`llama.cpp\` / \`ggml\` (MIT), Sparkle (MIT), and fine-tuned Google Gemma 3 270M weights. Gemma is provided under and subject to the [Gemma Terms of Use](https://gemma.ai/resources/terms). Licence texts and component versions are inside the app under \`Contents/Resources/licenses/\`.*
 EOF
 )"
 

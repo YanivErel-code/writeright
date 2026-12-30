@@ -47,21 +47,23 @@ sponsored by, or endorsed by Google.
 
 llama.cpp and ggml
 ------------------
-Distributed builds bundle the prebuilt llama.cpp server and ggml runtime
-libraries (https://github.com/ggml-org/llama.cpp).
+Distributed builds bundle the llama.cpp server, llama-server, with the ggml
+library inside it (https://github.com/ggml-org/llama.cpp,
+https://github.com/ggml-org/ggml).
 Copyright (c) 2023-2026 The ggml authors.
 Licensed under the MIT License. Full text: licenses/llama.cpp-LICENSE.txt and
 licenses/ggml-LICENSE.txt.
 
-The llama.cpp files contain third-party software of their own: C/C++ libraries
-(JSON for Modern C++, cpp-httplib, Wuffs, miniaudio, subprocess.h, xxHash and
-others) and the web interface that is compiled into llama-server, which
-WriteRight keeps switched off. Their notices are in
+The llama.cpp sources contain third-party software of their own: C/C++
+libraries (JSON for Modern C++, cpp-httplib, Wuffs, miniaudio, subprocess.h,
+xxHash and others). Their notices are in
 licenses/llama.cpp-THIRD-PARTY-NOTICES.txt.
 
-The bundled files are the Homebrew builds. WriteRight changes only what is
-needed to run them from inside the app: library names and search paths, the
-folder ggml looks in for its backends, and the code signature.
+llama-server is built for WriteRight from the unchanged release sources of
+llama.cpp and ggml (scripts/build_llama_runtime.sh names the two archives and
+their checksums). It is built as one program, without three parts the app
+does not use: llama.cpp's web interface, HTTPS support (OpenSSL) and OpenMP.
+Apart from that, only the code signature is WriteRight's.
 
 
 Sparkle
@@ -77,27 +79,6 @@ listed there under "External Licenses"): licenses/Sparkle-LICENSE.txt.
 The framework is the project's own prebuilt release, unchanged apart from
 leaving out the parts WriteRight does not use (its XPC services and header
 files) and the code signature.
-
-
-OpenSSL
--------
-Distributed builds bundle libssl and libcrypto from the OpenSSL Project
-(https://www.openssl.org), a dependency of the llama.cpp server.
-Copyright (c) The OpenSSL Project Authors.
-Licensed under the Apache License, Version 2.0.
-Full text: licenses/openssl@4-LICENSE.txt.
-The Homebrew build is used unchanged apart from library names, search paths
-and the code signature.
-
-
-LLVM OpenMP runtime
--------------------
-Distributed builds bundle libomp from the LLVM Project (https://llvm.org),
-a dependency of the ggml CPU backends.
-Licensed under the Apache License v2.0 with LLVM Exceptions.
-Full text: licenses/libomp-LICENSE.txt.
-The Homebrew build is used unchanged apart from library names, search paths
-and the code signature.
 
 
 Bundled versions
