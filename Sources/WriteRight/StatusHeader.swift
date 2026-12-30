@@ -66,13 +66,24 @@ struct StatusHeader: View {
         }
     }
 
+    /// The way to the first-run screen. It is the filled button of the card unless the update row
+    /// shows one: two filled buttons in one card would each claim to be the thing to press.
+    @ViewBuilder
+    private var setUpButton: some View {
+        let button = Button("Set Up…") { window.setupPostponed = false }
+            .accessibilityHint("Shows what the permission is for before System Settings opens")
+        if UpdateNotice.showsFilledButton(for: updates) {
+            button
+        } else {
+            button.buttonStyle(.borderedProminent)
+        }
+    }
+
     @ViewBuilder
     private func accessory(for tone: AppStatusHeadline.Tone) -> some View {
         switch tone {
         case .needsPermission:
-            Button("Set Up…") { window.setupPostponed = false }
-                .buttonStyle(.borderedProminent)
-                .accessibilityHint("Shows what the permission is for before System Settings opens")
+            setUpButton
         case .paused:
             Button("Turn On") { settings.isEnabled = true }
         case .active, .typingHidden:
@@ -86,13 +97,6 @@ struct SessionCount: View {
     let typos: Int
     let sentences: Int
 
-    static func text(typos: Int, sentences: Int) -> String {
-        if typos == 0 && sentences == 0 { return "No fixes yet" }
-        let typoPart = typos == 1 ? "1 typo" : "\(typos) typos"
-        let sentencePart = sentences == 1 ? "1 sentence" : "\(sentences) sentences"
-        return "\(typoPart) · \(sentencePart)"
-    }
-
     var body: some View {
         VStack(alignment: .trailing, spacing: Design.lineSpacing) {
             if typos == 0 && sentences == 0 {
@@ -100,7 +104,7 @@ struct SessionCount: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                Text(Self.text(typos: typos, sentences: sentences))
+                Text(SessionTally.text(typos: typos, sentences: sentences))
                     .font(.subheadline.weight(.medium))
                     .monospacedDigit()
                 Text("fixed this session")
@@ -110,11 +114,7 @@ struct SessionCount: View {
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            typos == 0 && sentences == 0
-                ? "No fixes yet this session"
-                : "\(typos) typos and \(sentences) sentences fixed this session"
-        )
+        .accessibilityLabel(SessionTally.spokenText(typos: typos, sentences: sentences))
     }
 }
 
@@ -169,10 +169,8 @@ struct ModelStatusRow: View {
                 Button("Start") { startModel() }
             case .failed(let message):
                 icon("exclamationmark.triangle.fill", color: .orange)
-                Text(message)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                // What the model's process said when it gave up can be many lines long.
+                LimitedText(message)
                 Spacer(minLength: 12)
                 Button("Retry") { startModel() }
             }
@@ -220,6 +218,16 @@ struct UpdateNotice: View {
         return nil
     }
 
+    /// True while this row shows a filled button ("Update Automatically", "Update to …"). The card
+    /// has room for one of those.
+    static func showsFilledButton(for updates: UpdateController) -> Bool {
+        switch kind(for: updates) {
+        case .question: return true
+        case .progress: return updates.phase.action != nil
+        case .failure, nil: return false
+        }
+    }
+
     var body: some View {
         switch Self.kind(for: updates) {
         case .question:
@@ -237,7 +245,7 @@ struct UpdateNotice: View {
         case .failure:
             HStack(alignment: .center, spacing: 10) {
                 icon("exclamationmark.triangle.fill", color: .orange)
-                UpdateProgressText(updates: updates)
+                UpdateProgressText(updates: updates, lineLimit: 3)
                 Spacer(minLength: 12)
                 Button("Try Again") { updates.performAction() }
             }
@@ -282,12 +290,19 @@ struct UpdateProgressText: View {
     @ObservedObject var updates: UpdateController
     /// The header is set a size smaller than a row of Settings.
     var font: Font = .subheadline
+    /// The header has little room: there a long failure text is cut and offers "Details". Settings
+    /// scroll and show all of it.
+    var lineLimit: Int?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(updates.phase.statusLine(currentVersion: updates.currentVersion))
-                .font(font)
-                .fixedSize(horizontal: false, vertical: true)
+            if let lineLimit {
+                LimitedText(updates.phase.statusLine(currentVersion: updates.currentVersion), lines: lineLimit, font: font)
+            } else {
+                Text(updates.phase.statusLine(currentVersion: updates.currentVersion))
+                    .font(font)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if updates.phase.isBusy {
                 if let progress = updates.phase.progress {
                     ProgressView(value: progress)

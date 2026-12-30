@@ -79,8 +79,9 @@ struct PlaygroundTab: View {
                         .accessibilityHidden(true)
                 }
             }
-            // Low enough that the pane still fits the smallest window when the status card is at its tallest.
-            .frame(minHeight: 84)
+            // Low enough that the pane still fits the smallest window when the status card is at
+            // its tallest: three rows of three lines, each with its "Details".
+            .frame(minHeight: 64)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -282,23 +283,23 @@ struct PlaygroundTab: View {
 struct ShortcutsCard: View {
     var body: some View {
         GroupBox {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+            // Four columns: keys, what they do, keys, what they do. The keys of a column share its
+            // width, so the texts of a column start at the same place.
+            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 8) {
                 GridRow {
-                    shortcut(["⌥", "⇥"], spoken: "Option Tab", does: "Apply the suggestion")
-                    shortcut(["⌥", "⇧", "Space"], spoken: "Option Shift Space", does: "Check the selection or the current line")
+                    keys(["⌥", "⇥"])
+                    action("Apply the suggestion", spokenKeys: "Option Tab")
+                    keys(["⌥", "⇧", "Space"])
+                    action("Check the selection or the current line", spokenKeys: "Option Shift Space", takesTheRest: true)
                 }
                 GridRow {
-                    shortcut(["⌫"], spoken: "Delete", does: "Undo a typo fix, right after it")
-                    HStack(spacing: 8) {
-                        Image(systemName: "cursorarrow.rays")
-                            .foregroundStyle(.secondary)
-                            .frame(minWidth: 22)
-                            .accessibilityHidden(true)
-                        Text("Point at an underline or the badge to see a correction")
-                            .font(.subheadline)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    keys(["⌫"])
+                    action("Undo a typo fix, right after it", spokenKeys: "Delete")
+                    Image(systemName: "cursorarrow.rays")
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 22, minHeight: 20)
+                        .accessibilityHidden(true)
+                    action("Point at an underline or the badge to see a correction", spokenKeys: nil, takesTheRest: true)
                 }
             }
             .padding(6)
@@ -309,14 +310,29 @@ struct ShortcutsCard: View {
         }
     }
 
-    private func shortcut(_ keys: [String], spoken: String, does: String) -> some View {
-        HStack(spacing: 8) {
-            KeyCombination(keys: keys, spokenName: spoken)
-            Text(does)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
+    /// The keys are a picture of what the text next to them says aloud.
+    private func keys(_ keys: [String]) -> some View {
+        HStack(spacing: 3) {
+            ForEach(keys, id: \.self) { Keycap($0) }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityHidden(true)
+    }
+
+    /// The first text column is as wide as its longer text, with some air after it; the second
+    /// takes what is left of the width, and wraps when that is not enough.
+    @ViewBuilder
+    private func action(_ text: String, spokenKeys: String?, takesTheRest: Bool = false) -> some View {
+        let label = Text(text)
+            .font(.subheadline)
+            .accessibilityLabel(spokenKeys.map { "\($0): \(text)" } ?? text)
+        if takesTheRest {
+            label
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            label
+                .fixedSize()
+                .padding(.trailing, 20)
+        }
     }
 }

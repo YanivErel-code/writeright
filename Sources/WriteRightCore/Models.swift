@@ -87,6 +87,14 @@ public struct GrammarSuggestion: Equatable, Identifiable, Sendable {
 public enum CorrectionKind: String, Equatable, Sendable {
     case liveTypo = "Typo"
     case grammarFix = "Grammar"
+
+    /// What History calls a fix of this kind: the words the session count uses ("4 typos · 2 sentences").
+    public var label: String {
+        switch self {
+        case .liveTypo: return "Typo"
+        case .grammarFix: return "Sentence"
+        }
+    }
 }
 
 public struct CorrectionRecord: Identifiable, Equatable, Sendable {
@@ -156,6 +164,53 @@ public enum LlamaServerState: Equatable, Sendable {
         case .failed(let reason):
             return reason
         }
+    }
+}
+
+/// Where the chosen model runs, for the row in Settings. A model that is not running runs nowhere,
+/// and the row says so.
+public enum ModelLocation {
+    public static let appleIntelligence = "On this Mac, by Apple Intelligence"
+    public static let notRunning = "Not running"
+
+    public static func text(state: LlamaServerState, usesAppleIntelligence: Bool, port: Int) -> String {
+        switch state {
+        case .ready:
+            return usesAppleIntelligence ? appleIntelligence : local(port: port)
+        case .starting:
+            // The address it is being started on.
+            return usesAppleIntelligence ? notRunning : local(port: port)
+        case .stopped, .downloading, .failed:
+            return notRunning
+        }
+    }
+
+    private static func local(port: Int) -> String {
+        "127.0.0.1:\(port) (this app only)"
+    }
+}
+
+/// How much was fixed since WriteRight was started, in the words the window, the menu and History
+/// share: a fix is a "typo" or a "sentence".
+public enum SessionTally {
+    public static let none = "No fixes yet"
+
+    private static func parts(typos: Int, sentences: Int) -> (typos: String, sentences: String) {
+        (typos == 1 ? "1 typo" : "\(typos) typos", sentences == 1 ? "1 sentence" : "\(sentences) sentences")
+    }
+
+    /// "4 typos · 2 sentences"
+    public static func text(typos: Int, sentences: Int) -> String {
+        if typos == 0 && sentences == 0 { return none }
+        let parts = parts(typos: typos, sentences: sentences)
+        return "\(parts.typos) · \(parts.sentences)"
+    }
+
+    /// The same figure as a phrase for VoiceOver: "1 typo and 1 sentence fixed this session".
+    public static func spokenText(typos: Int, sentences: Int) -> String {
+        if typos == 0 && sentences == 0 { return "\(none) this session" }
+        let parts = parts(typos: typos, sentences: sentences)
+        return "\(parts.typos) and \(parts.sentences) fixed this session"
     }
 }
 

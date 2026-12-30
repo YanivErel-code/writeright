@@ -54,29 +54,57 @@ struct PausedAppsRows: View {
                 row(for: app)
             }
             if !apps.others.isEmpty {
-                DisclosureGroup(isExpanded: $showsOthers) {
+                // A fold of its own making: the arrow stands in the column of the app icons, so
+                // its text starts where the app names start.
+                Button {
+                    showsOthers.toggle()
+                } label: {
+                    HStack(spacing: Self.iconGap) {
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(showsOthers ? 90 : 0))
+                            .frame(width: Self.iconSide, height: Self.iconSide)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: Design.lineSpacing) {
+                            Text(apps.others.count == 1 ? "1 app not on this Mac" : "\(apps.others.count) apps not on this Mac")
+                            Text("Paused in case you install them.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(showsOthers ? "Expanded" : "Collapsed")
+                .accessibilityHint(showsOthers ? "Hides these apps" : "Lists these apps")
+                if showsOthers {
                     ForEach(apps.others) { app in
                         row(for: app)
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: Design.lineSpacing) {
-                        Text(apps.others.count == 1 ? "1 app not on this Mac" : "\(apps.others.count) apps not on this Mac")
-                        Text("Paused in case you install them.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
                     }
                 }
             }
         }
     }
 
+    private static let iconSide: CGFloat = 22
+    private static let iconGap: CGFloat = 10
+
     private func row(for app: PausedApp) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Self.iconGap) {
             if let icon = app.icon {
                 Image(nsImage: icon)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 22, height: 22)
+                    .frame(width: Self.iconSide, height: Self.iconSide)
+                    .accessibilityHidden(true)
+            } else {
+                // No app, no icon: the outline of one keeps the column.
+                Image(systemName: "app.dashed")
+                    .font(.system(size: 17))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: Self.iconSide, height: Self.iconSide)
                     .accessibilityHidden(true)
             }
             if let name = app.name {

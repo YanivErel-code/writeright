@@ -213,7 +213,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         menu.addItem(header)
 
         let stats = NSMenuItem(
-            title: "This session: \(SessionCount.text(typos: controller.typosFixedCount, sentences: controller.grammarFixesCount))",
+            title: "This session: \(SessionTally.text(typos: controller.typosFixedCount, sentences: controller.grammarFixesCount))",
             action: nil,
             keyEquivalent: ""
         )
@@ -335,8 +335,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         menu.addItem(quitItem)
     }
 
-    /// Leads to the first-run screen, which says what the permission is for and what macOS is
-    /// about to show. System Settings is opened from there, not from here.
+    /// Leads to the first-run screen, which says what the permission is for and how far it
+    /// reaches. System Settings is opened from there, not from here.
     @objc private func grantAccessibility() {
         windowState.setupPostponed = false
         openPlaygroundWindow()

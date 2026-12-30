@@ -147,8 +147,11 @@ struct SettingsTab: View {
                     LabeledContent {
                         Button("Download Gemma 3 1B") { downloadLargerModel() }
                     } label: {
-                        Text("Larger model")
-                        Text("Higher accuracy. 769 MB from huggingface.co, checked before it is installed. Gemma is provided under the Gemma Terms of Use (gemma.ai/resources/terms).")
+                        // "Larger" only where there is a model to compare it with: a Lite copy
+                        // starts with none.
+                        Text(availableModels.isEmpty ? "Model" : "Larger model")
+                        Text((availableModels.isEmpty ? "" : "Higher accuracy. ")
+                             + "769 MB from huggingface.co, checked before it is installed. Gemma is provided under the Gemma Terms of Use (gemma.ai/resources/terms).")
                     }
                 }
             }
@@ -171,9 +174,11 @@ struct SettingsTab: View {
             }
 
             LabeledContent("Where it runs") {
-                Text(verbatim: llamaManager.isUsingAppleIntelligence || settings.engineMode == .appleIntelligence
-                     ? "Inside WriteRight (Apple FoundationModels)"
-                     : "127.0.0.1:\(llamaManager.port) (this app only)")
+                Text(verbatim: ModelLocation.text(
+                    state: llamaManager.state,
+                    usesAppleIntelligence: llamaManager.isUsingAppleIntelligence || settings.engineMode == .appleIntelligence,
+                    port: llamaManager.port
+                ))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                     .textSelection(.enabled)

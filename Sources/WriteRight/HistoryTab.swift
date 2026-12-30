@@ -95,7 +95,7 @@ private struct FixRow: View {
                             .fontWeight(.medium)
                     }
                 }
-                Text("\(record.kind.rawValue) · \(record.appName)")
+                Text("\(record.kind.label) · \(record.appName)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -107,7 +107,7 @@ private struct FixRow: View {
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(record.kind.rawValue) fix in \(record.appName): \(record.original) became \(record.corrected)")
+        .accessibilityLabel("\(record.kind.label) fixed in \(record.appName): \(record.original) became \(record.corrected)")
     }
 }
 

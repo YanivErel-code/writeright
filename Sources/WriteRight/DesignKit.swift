@@ -101,20 +101,6 @@ struct Keycap: View {
     }
 }
 
-/// A shortcut made of several keys, read by VoiceOver as one phrase.
-struct KeyCombination: View {
-    let keys: [String]
-    let spokenName: String
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(keys, id: \.self) { Keycap($0) }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenName)
-    }
-}
-
 /// A short explanation under a control or a heading.
 struct Caption: View {
     let text: String
@@ -128,5 +114,90 @@ struct Caption: View {
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A message of unknown length in a place with little room, such as what a failed process printed.
+/// It shows at most `lines` lines. When that is not all of it, a "Details" button opens the whole
+/// text, selectable, and the tooltip carries it too.
+struct LimitedText: View {
+    let text: String
+    var lines: Int = 3
+    var font: Font = .subheadline
+
+    @State private var isCut = false
+    @State private var showsAll = false
+
+    init(_ text: String, lines: Int = 3, font: Font = .subheadline) {
+        self.text = text
+        self.lines = lines
+        self.font = font
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(text)
+                .font(font)
+                .lineLimit(lines)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .help(text)
+                .background(measure)
+            if isCut {
+                Button("Details") { showsAll = true }
+                    .buttonStyle(.link)
+                    .font(.caption)
+                    .accessibilityLabel("Details of the message")
+                    .popover(isPresented: $showsAll, arrowEdge: .bottom) {
+                        FullMessage(text: text)
+                    }
+            }
+        }
+    }
+
+    /// The same text without a limit, laid out at the same width and never drawn: if it comes out
+    /// higher than the limited one, something was cut.
+    private var measure: some View {
+        GeometryReader { limited in
+            Text(text)
+                .font(font)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: limited.size.width, alignment: .leading)
+                .hidden()
+                .background(
+                    GeometryReader { whole in
+                        Color.clear.preference(key: IsCutKey.self, value: whole.size.height > limited.size.height + 1)
+                    }
+                )
+        }
+        .accessibilityHidden(true)
+        .onPreferenceChange(IsCutKey.self) { isCut = $0 }
+    }
+
+    private struct IsCutKey: PreferenceKey {
+        static let defaultValue = false
+        static func reduce(value: inout Bool, nextValue: () -> Bool) {
+            value = value || nextValue()
+        }
+    }
+}
+
+/// The whole of a long message, in a popover: selectable, and scrolling when it is very long.
+struct FullMessage: View {
+    let text: String
+
+    var body: some View {
+        ScrollView {
+            Text(text)
+                .font(.callout)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+        }
+        .frame(width: 400)
+        .frame(maxHeight: 260)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

@@ -272,6 +272,53 @@ final class FirstRunTests: XCTestCase {
         }
     }
 
+    /// The menu shows the download without figures (it is not redrawn while open), and names the
+    /// model as the window does: "language model", and the model without its size.
+    func testModelTextsInTheMenuUseTheWordsOfTheWindow() {
+        let line = ModelDownloader.startingLine(modelName: ModelDownloader.defaultLiteModel.displayName)
+        XCTAssertEqual(line, "Downloading Gemma 3 1B…")
+        XCTAssertEqual(LlamaServerState.downloading(progress: 0, detail: line).statusText, "Downloading Gemma 3 1B…")
+        XCTAssertEqual(ModelDownloader.nameWithoutSize("Test Model"), "Test Model")
+
+        let stopped = LlamaServerManager.stoppedUnexpectedlyMessage(exitStatus: 9)
+        XCTAssertEqual(stopped, "The language model stopped unexpectedly (exit 9).")
+        for text in [line, stopped, LlamaServerManager.noModelMessage, LlamaServerState.stopped.statusText,
+                     LlamaServerState.starting.statusText, LlamaServerState.failed(stopped).statusText] {
+            XCTAssertFalse(text.contains("Local AI"), text)
+            XCTAssertFalse(text.contains("..."), text)
+        }
+    }
+
+    /// The row "Where it runs" in Settings. A model that is not running runs nowhere, and Apple's
+    /// model is the system's, not something inside WriteRight.
+    func testWhereTheModelRunsIsOnlySaidWhileItRuns() {
+        let ready = LlamaServerState.ready(modelName: "m")
+        XCTAssertEqual(ModelLocation.text(state: ready, usesAppleIntelligence: false, port: 18495), "127.0.0.1:18495 (this app only)")
+        XCTAssertEqual(ModelLocation.text(state: .starting, usesAppleIntelligence: false, port: 18495), "127.0.0.1:18495 (this app only)")
+        XCTAssertEqual(ModelLocation.text(state: ready, usesAppleIntelligence: true, port: 18495), "On this Mac, by Apple Intelligence")
+        // Apple Intelligence chosen but switched off, no model installed, stopped, still downloading
+        let off = LlamaServerState.failed("Apple Intelligence is turned off in System Settings.")
+        XCTAssertEqual(ModelLocation.text(state: off, usesAppleIntelligence: true, port: 18495), "Not running")
+        for state in [LlamaServerState.failed(LlamaServerManager.noModelMessage), .stopped, .downloading(progress: 0.4, detail: "x")] {
+            XCTAssertEqual(ModelLocation.text(state: state, usesAppleIntelligence: false, port: 18495), "Not running", "\(state)")
+        }
+        XCTAssertFalse(ModelLocation.appleIntelligence.contains("WriteRight"))
+    }
+
+    /// The window, the menu and VoiceOver count the same things in the same words, also for one.
+    func testSessionCountIsWrittenAndSpokenAlike() {
+        XCTAssertEqual(SessionTally.text(typos: 0, sentences: 0), "No fixes yet")
+        XCTAssertEqual(SessionTally.text(typos: 4, sentences: 2), "4 typos · 2 sentences")
+        XCTAssertEqual(SessionTally.text(typos: 1, sentences: 1), "1 typo · 1 sentence")
+        XCTAssertEqual(SessionTally.spokenText(typos: 0, sentences: 0), "No fixes yet this session")
+        XCTAssertEqual(SessionTally.spokenText(typos: 1, sentences: 1), "1 typo and 1 sentence fixed this session")
+        XCTAssertEqual(SessionTally.spokenText(typos: 4, sentences: 1), "4 typos and 1 sentence fixed this session")
+        XCTAssertEqual(SessionTally.spokenText(typos: 0, sentences: 3), "0 typos and 3 sentences fixed this session")
+        // History captions a fix with the word the count uses.
+        XCTAssertEqual(CorrectionKind.liveTypo.label, "Typo")
+        XCTAssertEqual(CorrectionKind.grammarFix.label, "Sentence")
+    }
+
     // MARK: - Shortcuts in WriteRight's own window
 
     @MainActor

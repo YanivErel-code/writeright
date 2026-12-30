@@ -85,6 +85,19 @@ public final class ModelDownloader: NSObject, ObservableObject {
         )
     }
 
+    /// "Gemma 3 1B (769 MB)" as "Gemma 3 1B": a status line gives the size itself, or leaves it out.
+    nonisolated public static func nameWithoutSize(_ modelName: String) -> String {
+        if modelName.hasSuffix(")"), let open = modelName.range(of: " (", options: .backwards) {
+            return String(modelName[..<open.lowerBound])
+        }
+        return modelName
+    }
+
+    /// The line before the first figures arrive, and where no figures are shown (the menu).
+    nonisolated public static func startingLine(modelName: String) -> String {
+        "Downloading \(nameWithoutSize(modelName))…"
+    }
+
     /// The model's name is shown without its size in brackets, because the line gives the size.
     nonisolated public static func statusLine(
         modelName: String,
@@ -92,10 +105,7 @@ public final class ModelDownloader: NSObject, ObservableObject {
         totalMB: Double,
         isWaitingForNetwork: Bool
     ) -> String {
-        var name = modelName
-        if name.hasSuffix(")"), let open = name.range(of: " (", options: .backwards) {
-            name = String(name[..<open.lowerBound])
-        }
+        let name = nameWithoutSize(modelName)
         if isWaitingForNetwork {
             return "Waiting for a network connection to download \(name)…"
         }

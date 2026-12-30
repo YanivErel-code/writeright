@@ -34,6 +34,11 @@ public final class LlamaServerManager: ObservableObject {
 
     nonisolated public static let noModelMessage = "No language model installed. Download one in Settings, or switch to Apple Intelligence."
 
+    /// The model's process ended by itself while it was in use.
+    nonisolated public static func stoppedUnexpectedlyMessage(exitStatus: Int32) -> String {
+        "The language model stopped unexpectedly (exit \(exitStatus))."
+    }
+
     /// The model fetched when none is installed, and where installed models are looked for.
     private let liteModel: DownloadableModelSpec
     private let otherInstalledModels: @MainActor () -> [String]
@@ -143,7 +148,7 @@ public final class LlamaServerManager: ObservableObject {
             state = .failed(Self.noModelMessage)
             return
         }
-        state = .downloading(progress: 0, detail: "Downloading \(liteModel.displayName)...")
+        state = .downloading(progress: 0, detail: ModelDownloader.startingLine(modelName: liteModel.displayName))
         let downloadedPath = await downloader.download(liteModel)
 
         // The download takes minutes. If the user switched to Apple Intelligence meanwhile, that
@@ -360,7 +365,7 @@ public final class LlamaServerManager: ObservableObject {
         runningModelPath = nil
         apiKey = ""
         removePidFile()
-        state = .failed("Local AI stopped unexpectedly (exit \(finished.terminationStatus))")
+        state = .failed(Self.stoppedUnexpectedlyMessage(exitStatus: finished.terminationStatus))
     }
 
     public func isHealthy() async -> Bool {
