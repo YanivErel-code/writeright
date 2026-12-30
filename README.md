@@ -11,8 +11,8 @@
 **Requirements:** an Apple Silicon Mac with macOS 26 or later (from version 1.3.2 on; versions up to 1.3.1 need macOS 27). On an older system macOS says so when you open the app. Building from source works on macOS 15 or later with Xcode 26 or later; an app packaged that way is made for macOS 26 or later unless you choose another version (see [The bundled runtime](#the-bundled-runtime)).
 
 1. **Download:**
-   - **[WriteRight.dmg (246 MB — Recommended All-in-One Offline)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight.dmg)** — bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone `llama.cpp` runtime. No Homebrew and no internet connection needed.
-   - *(Optional)* **[WriteRight-Lite.dmg (17 MB)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight-Lite.dmg)** — standalone `llama.cpp` runtime without an embedded model. On first launch it asks before downloading Gemma 3 1B (769 MB, one fixed file from huggingface.co, checked against a SHA-256 built into the app); or switch to built-in Apple Intelligence (0 MB) in Settings.
+   - **[WriteRight.dmg (about 240 MB — Recommended All-in-One Offline)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight.dmg)** — bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone `llama.cpp` runtime. No Homebrew and no internet connection needed.
+   - *(Optional)* **[WriteRight-Lite.dmg (about 10 MB)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight-Lite.dmg)** — standalone `llama.cpp` runtime without an embedded model. On first launch it asks before downloading Gemma 3 1B (769 MB, one fixed file from huggingface.co, checked against a SHA-256 built into the app); or switch to built-in Apple Intelligence (0 MB) in Settings.
 2. **Install:** Open `WriteRight.dmg` and drag **WriteRight** into **Applications**.
 3. **Launch & Allow:** Open **WriteRight** from **Applications**. Its first window says what the one permission it needs is for, and opens **System Settings → Privacy & Security**, where you allow **WriteRight**. The list is called **Accessibility** up to macOS 26; macOS 27 renamed it, and the window names the list for your system.
 
@@ -96,14 +96,15 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 Requirements: Xcode 26 or later (the sources need Swift 6.2) on an Apple Silicon Mac. Packaging also needs `cmake`: the `llama.cpp` runtime inside the app is built from source for the oldest macOS the app supports (see [The bundled runtime](#the-bundled-runtime)).
 
 ```bash
-# Unit tests (no model, no network, nothing started)
+# Unit tests (no model, no network; a small script stands in for the model server)
 swift test --disable-keychain
 
 # Also run the live model tests: starts its own llama-server on a separate port.
 # Needs a llama-server (Homebrew's llama.cpp, or the one named by WRITERIGHT_LIVE_SERVER, such as
 # Contents/Runtime/llama-server of an app built below) and a model in
 # ~/Library/Application Support/WriteRight/models/
-# (the word-choice tests take another file of the fine-tuned model from WRITERIGHT_LIVE_MODEL)
+# (the word-choice tests take another file of the fine-tuned model from WRITERIGHT_LIVE_MODEL).
+# Run it while nothing else keeps the Mac busy: one test holds the model to the app's 80 ms.
 WRITERIGHT_LIVE_TESTS=1 swift test --disable-keychain
 
 # Build self-contained DMGs into dist/ (embeds llama-server with its Metal and CPU backends).
@@ -130,9 +131,10 @@ On first launch, WriteRight's window explains the one permission it needs and op
 The app proofreads with `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp). A prebuilt one (Homebrew's, for instance) only runs on the macOS it was made for or a newer one, so `scripts/build_llama_runtime.sh` builds it from source instead, and `scripts/package_dmg.sh` calls that script by itself.
 
 - **What is built:** llama.cpp 1.2.0 with ggml 1.3.0, from the two release archives on GitHub. The script names both with their SHA-256 and refuses an archive that differs. The result is one program with the Metal (GPU), CPU and Accelerate backends inside it; it loads nothing but macOS's own libraries. Left out, because the app never uses them: llama.cpp's web interface, HTTPS (the app talks plain HTTP to `127.0.0.1`) and OpenMP.
-- **For which macOS:** `WRITERIGHT_MIN_MACOS` (default `26.0`). The same number goes into the app's `Info.plist`, and packaging stops with the name of the file if anything inside the app (the executable, the runtime, the updater and its helpers) was built for a newer macOS. `scripts/check_min_macos.sh --table <app> 26.0` shows it for any app. The app's own code is written for macOS 15 or later, so the number can go down to `15.0`; releases are made for macOS 26, and nothing older has been tried.
-- **What it needs:** Xcode and `cmake` (on `PATH`, or `WRITERIGHT_CMAKE=/path/to/cmake`). One way to get cmake without installing anything system-wide: `python3 -m venv <folder> && <folder>/bin/pip install cmake`. Nothing is taken from Homebrew.
-- **Where it is kept:** `.build/llama-runtime/`, under a name made of the versions, the minimum macOS and a hash of the build options, compiler, SDK and cmake. It is built once and rebuilt when any of those change. Built twice on one Mac, in different folders, the program came out the same byte for byte. `Contents/Resources/BUILD_INFO.txt` inside the app records the archives' checksums, the macOS the runtime was built for and the SHA-256 of the program before it was signed.
+- **For which macOS:** `WRITERIGHT_MIN_MACOS` (default `26.0`). The same number goes into the app's `Info.plist`, and packaging stops with the name of the file if anything inside the app (the executable, the runtime, the updater and its helpers) was built for a newer macOS. `scripts/check_min_macos.sh --table <app> 26.0` shows it for any app. A link that leads out of the app and a static library stop it too. The app's own code is written for macOS 15 or later, so the number can go down to `15.0`; releases are made for macOS 26, which was tried as 26.6.2 in a virtual machine. Nothing older has been tried.
+- **What it needs:** Xcode and `cmake` (on `PATH`, or `WRITERIGHT_CMAKE=/path/to/cmake`). One way to get cmake without installing anything system-wide: `python3 -m venv <folder> && <folder>/bin/pip install cmake`. Choose a folder that stays: every packaging run asks cmake for its version, also when the runtime is already built. Nothing is taken from Homebrew.
+- **Where it is kept:** `.build/llama-runtime/`, under a name made of the versions, the minimum macOS and a hash of the build script, its options, the compiler, the SDK and cmake. It is built once and rebuilt when any of those change, or when a file in that folder is no longer the one that was built. Built twice on one Mac, in different folders, the program came out the same byte for byte. `Contents/Resources/BUILD_INFO.txt` inside the app records the archives' checksums, the macOS the runtime was built for and the SHA-256 of the program before it was signed.
+- **Where it computes:** on the graphics processor. If it does not start there, the app starts it once more on the main processor and says so under the model's name. The first start on a Mac takes longer, because macOS translates the graphics code for that Mac; the app waits up to two and a half minutes for it.
 
 ## Releasing
 
