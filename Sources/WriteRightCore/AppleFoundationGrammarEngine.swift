@@ -149,29 +149,29 @@ public final class AppleFoundationGrammarEngine {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             if isAvailable {
-                return "Available (0 MB built-in · ~470 ms prewarmed)"
+                return "Ready (about 470 ms a check once warmed up)"
             }
             switch SystemLanguageModel.default.availability {
             case .available:
-                return "Available (0 MB built-in · ~470 ms prewarmed)"
+                return "Ready (about 470 ms a check once warmed up)"
             case .unavailable(let reason):
                 switch reason {
                 case .appleIntelligenceNotEnabled:
-                    return "Apple Intelligence is turned off in System Settings. Turn it on, or choose the local model here."
+                    return "Apple Intelligence is turned off in System Settings. Turn it on, or choose the WriteRight model here."
                 case .deviceNotEligible:
-                    return "This Mac does not support Apple Intelligence. Choose the local model here."
+                    return "This Mac does not support Apple Intelligence. Choose the WriteRight model here."
                 case .modelNotReady:
                     if readCachedProbe() == nil {
-                        return "Checking Apple Intelligence..."
+                        return "Checking Apple Intelligence…"
                     }
-                    return "Apple Intelligence is not ready yet (macOS is still preparing its model). Try again later, or choose the local model here."
+                    return "Apple Intelligence is not ready yet: macOS is still preparing its model. Try again later, or choose the WriteRight model here."
                 @unknown default:
-                    return "Apple Intelligence is unavailable. Choose the local model here."
+                    return "Apple Intelligence is unavailable. Choose the WriteRight model here."
                 }
             }
         }
         #endif
-        return "Requires macOS 26+ with Apple Intelligence"
+        return "Apple Intelligence needs macOS 26 or later. Choose the WriteRight model here."
     }
 
     private let corrector = FastTypoCorrector()

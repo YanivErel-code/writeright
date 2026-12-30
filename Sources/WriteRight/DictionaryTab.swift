@@ -39,7 +39,7 @@ struct DictionaryTab: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Section(words.count == 1 ? "1 Word" : "\(words.count) Words") {
+            Section(words.isEmpty ? "Your Words" : (words.count == 1 ? "1 Word" : "\(words.count) Words")) {
                 if words.isEmpty {
                     Text("No words yet. Add the names and terms you do not want changed.")
                         .foregroundStyle(.secondary)

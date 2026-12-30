@@ -115,7 +115,7 @@ public final class LlamaServerManager: ObservableObject {
             if appleReady {
                 stop()
                 isUsingAppleIntelligence = true
-                state = .ready(modelName: "Apple Intelligence · Built-in 0 MB")
+                state = .ready(modelName: "Apple Intelligence (built into macOS)")
                 return
             } else {
                 stop()

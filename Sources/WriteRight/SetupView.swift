@@ -13,15 +13,15 @@ struct SetupView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
                     introduction
                     systemPrompt
                     promises
                 }
-                .frame(maxWidth: 560, alignment: .leading)
+                .frame(maxWidth: 580, alignment: .leading)
                 .padding(.horizontal, Design.margin)
-                .padding(.top, 22)
-                .padding(.bottom, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
                 .frame(maxWidth: .infinity)
             }
             Divider()
@@ -34,7 +34,7 @@ struct SetupView: View {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
                 .interpolation(.high)
-                .frame(width: 56, height: 56)
+                .frame(width: 52, height: 52)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(PermissionGuide.title)
@@ -57,7 +57,7 @@ struct SetupView: View {
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("What macOS will ask")
+                    Text("What macOS asks")
                         .font(.headline)
                     Text(PermissionGuide.systemPrompt(for: systemVersion))
                         .font(.subheadline)
@@ -73,7 +73,7 @@ struct SetupView: View {
 
     private var promises: some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
                 promiseList(
                     title: PermissionGuide.doesTitle,
                     items: PermissionGuide.does,
@@ -99,7 +99,7 @@ struct SetupView: View {
     }
 
     private func promiseList(title: String, items: [String], symbol: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(title)
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
@@ -134,6 +134,6 @@ struct SetupView: View {
         }
         .controlSize(.large)
         .padding(.horizontal, Design.margin)
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
     }
 }

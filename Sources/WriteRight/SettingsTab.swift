@@ -96,31 +96,29 @@ struct SettingsTab: View {
             }
 
             if settings.engineMode == .appleIntelligence {
-                LabeledContent("Apple Intelligence") {
-                    HStack(spacing: 8) {
-                        Text(appleIntelligenceStatus)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.trailing)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if !appleIntelligenceReady {
-                            Button("Check Again") {
-                                Task {
-                                    let ready = await AppleFoundationGrammarEngine.probeAvailability(forceRefresh: true)
-                                    appleIntelligenceReady = ready
-                                    appleIntelligenceStatus = AppleFoundationGrammarEngine.availabilityDescription
-                                    if ready && settings.engineMode == .appleIntelligence {
-                                        await llamaManager.ensureReady(
-                                            engineMode: settings.engineMode,
-                                            settings: settings,
-                                            downloader: downloader
-                                        )
-                                    }
+                HStack(alignment: .center, spacing: 10) {
+                    StatusSymbol(appleIntelligenceReady ? .working : .attention, size: 16)
+                    Text(appleIntelligenceStatus)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 12)
+                    if !appleIntelligenceReady {
+                        Button("Check Again") {
+                            Task {
+                                let ready = await AppleFoundationGrammarEngine.probeAvailability(forceRefresh: true)
+                                appleIntelligenceReady = ready
+                                appleIntelligenceStatus = AppleFoundationGrammarEngine.availabilityDescription
+                                if ready && settings.engineMode == .appleIntelligence {
+                                    await llamaManager.ensureReady(
+                                        engineMode: settings.engineMode,
+                                        settings: settings,
+                                        downloader: downloader
+                                    )
                                 }
                             }
-                            .controlSize(.small)
                         }
                     }
                 }
+                .accessibilityElement(children: .contain)
             }
 
             if settings.engineMode == .localGGUF {
@@ -157,22 +155,22 @@ struct SettingsTab: View {
             // Shown for either engine: a download keeps running after a switch to Apple
             // Intelligence, and must stay visible and cancellable.
             if downloader.isDownloading {
-                HStack(spacing: 10) {
-                    ProgressView(value: downloader.progress)
-                        .accessibilityLabel("Model download")
-                    Text(downloader.isWaitingForNetwork
-                         ? "Waiting for a network connection…"
-                         : "\(Int(downloader.downloadedMB)) of \(Int(downloader.totalMB)) MB")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .fixedSize()
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(downloader.statusLine)
+                            .monospacedDigit()
+                            .fixedSize(horizontal: false, vertical: true)
+                        ProgressView(value: downloader.progress)
+                            .frame(maxWidth: 280)
+                            .accessibilityLabel("Model download")
+                    }
+                    Spacer(minLength: 12)
                     Button("Cancel") { downloader.cancel() }
                 }
             }
 
             LabeledContent("Where it runs") {
-                Text(verbatim: llamaManager.isUsingAppleIntelligence
+                Text(verbatim: llamaManager.isUsingAppleIntelligence || settings.engineMode == .appleIntelligence
                      ? "Inside WriteRight (Apple FoundationModels)"
                      : "127.0.0.1:\(llamaManager.port) (this app only)")
                     .foregroundStyle(.secondary)

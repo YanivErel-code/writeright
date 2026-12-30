@@ -36,7 +36,7 @@ public enum PermissionGuide {
         if systemAsksWithCapabilityList(for: version) {
             return "In System Settings, under Privacy & Security › \(list), macOS asks you to confirm a list of "
                 + "everything an app with this access is able to do, such as seeing all that you type and "
-                + "controlling your Mac. That list describes the permission. What WriteRight does with it is below."
+                + "controlling your Mac. The list says what the permission makes possible. What WriteRight does with it is below."
         }
         return "In System Settings, under Privacy & Security › \(list), macOS asks you to switch WriteRight on. "
             + "The permission allows an app to see what you type and to control other apps. "

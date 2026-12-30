@@ -79,7 +79,8 @@ struct PlaygroundTab: View {
                         .accessibilityHidden(true)
                 }
             }
-            .frame(minHeight: 120)
+            // Low enough that the pane still fits the smallest window when the status card is at its tallest.
+            .frame(minHeight: 84)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
