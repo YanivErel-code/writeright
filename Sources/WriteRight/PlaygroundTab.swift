@@ -107,6 +107,10 @@ struct PlaygroundTab: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 12)
             Button("Clear") {
+                // A check that is still running is about the text that goes.
+                session.debounceTask?.cancel()
+                session.debounceTask = nil
+                session.isChecking = false
                 session.text = ""
                 session.suggestion = nil
                 controller.floatingPill.hideCardOnly()
@@ -223,6 +227,11 @@ struct PlaygroundTab: View {
               extracted.sentence.split(whereSeparator: { $0.isWhitespace }).count >= 3
         else {
             session.suggestion = nil
+            if session.isChecking {
+                // The check that was just called off leaves no line of its own.
+                session.isChecking = false
+                session.status = ""
+            }
             return
         }
         guard llamaManager.state.isReady else {
@@ -243,8 +252,9 @@ struct PlaygroundTab: View {
             defer { session.isChecking = false }
 
             do {
-                if let res = try await controller.proofreadText(sentence) {
-                    guard !Task.isCancelled else { return }
+                let result = try await controller.proofreadText(sentence)
+                guard !Task.isCancelled else { return }
+                if let res = result {
                     controller.lastLatencyMs = res.latencyMs
                     let localSpans = WordDiff.issueSpans(original: res.original, corrected: res.corrected)
                     let absSpans = localSpans.map {
@@ -277,6 +287,9 @@ struct PlaygroundTab: View {
                     session.status = answer.message
                 }
             } catch {
+                // Called off, by Clear or by the next key: nothing went wrong, and the line under
+                // the text already says something else.
+                guard !Task.isCancelled else { return }
                 session.status = "The check did not work: \(error.localizedDescription)"
             }
         }
