@@ -212,6 +212,17 @@ final class TestStateFolder {
     }
 }
 
+/// Which llama-server a live test starts. `WRITERIGHT_LIVE_SERVER` names one, for instance
+/// `Contents/Runtime/llama-server` inside a packaged app, to test the runtime that is shipped.
+/// Without it the server manager chooses as it does in a development build.
+enum LiveTestRuntime {
+    static let environmentKey = "WRITERIGHT_LIVE_SERVER"
+
+    static func binaryPath(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        environment[environmentKey].flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
 /// A model server of its own for a live test: the app's server manager, started with the app's own
 /// arguments on a port next to the app's, so a running WriteRight is never touched. Stopped when
 /// the test ends, however it ends, and its state folder is removed.
@@ -254,7 +265,12 @@ final class LiveModelServer {
         try XCTSkipUnless(portIsFree, "Port \(port) is in use")
         let stateFolder = TestStateFolder(named: "writeright-live-test")
         let manager = await MainActor.run {
-            LlamaServerManager(port: port, modelPath: modelPath, stateDirectory: stateFolder.path)
+            LlamaServerManager(
+                port: port,
+                modelPath: modelPath,
+                binaryPath: LiveTestRuntime.binaryPath(environment: environment),
+                stateDirectory: stateFolder.path
+            )
         }
         let binaryPath = await MainActor.run { manager.binaryPath }
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: binaryPath), "llama-server not found at \(binaryPath)")

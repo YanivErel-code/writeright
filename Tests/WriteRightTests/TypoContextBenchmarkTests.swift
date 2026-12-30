@@ -51,6 +51,8 @@ import XCTest
 /// - `WRITERIGHT_TYPO_BENCH_REPORT`: where the report goes (default
 ///   `.build/typo-context-benchmark.txt`; the live test adds `-live` to the name).
 /// - `WRITERIGHT_LIVE_MODEL`: the model file for the live tests (default: the installed model).
+/// - `WRITERIGHT_LIVE_SERVER`: the llama-server for the live tests (default: the one a development
+///   build uses).
 ///
 /// The spell checker's answers come from the macOS this runs on. The cases and the recording were
 /// made on macOS 27.3; on another version some questions differ and a few cases may too.

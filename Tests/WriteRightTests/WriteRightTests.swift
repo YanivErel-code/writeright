@@ -267,6 +267,7 @@ final class WriteRightTests: XCTestCase {
             LlamaServerManager(
                 port: livePort,
                 modelPath: AppSettings.defaultModelPath,
+                binaryPath: LiveTestRuntime.binaryPath(),
                 stateDirectory: stateFolder.path
             )
         }
