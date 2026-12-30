@@ -6,20 +6,72 @@ WriteRight
 Designed and built by Yaniv Erel.
 WriteRight source code is licensed under the MIT License (see LICENSE).
 
-llama.cpp & ggml
+The MIT License covers WriteRight's own source code only. It does not cover the
+model weights or the third-party libraries listed below, which keep their own
+terms. Full copies of those terms ship inside the app at
+WriteRight.app/Contents/Resources/licenses/ (and, for the Gemma Terms of Use,
+in this repository under licenses/).
+
+
+Google Gemma model weights
+--------------------------
+Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
+
+WriteRight.dmg bundles `writeright-gemma3-270m-gec-Q4_K_M.gguf`.
+
+  THIS FILE HAS BEEN MODIFIED. It is not Google's original model. It is a
+  version of Google's `google/gemma-3-270m-it` that the WriteRight author
+  fine-tuned for grammar correction and converted to quantized GGUF format.
+  It is a "Model Derivative" under the Gemma Terms of Use.
+
+WriteRight-Lite.dmg bundles no model. On request it downloads
+`gemma-3-1b-it-Q4_K_M.gguf`, a quantized GGUF conversion of Google's
+`google/gemma-3-1b-it` published by Unsloth
+(https://huggingface.co/unsloth/gemma-3-1b-it-GGUF).
+
+Your use of these model weights, whether bundled or downloaded, is subject to
+the use restrictions in Section 3.2 of the Gemma Terms of Use, including the
+Gemma Prohibited Use Policy (gemma.ai/resources/prohibited_use_policy). If you
+pass the weights on to anyone else, the same terms apply to them and you must
+give them a copy of the Gemma Terms of Use.
+
+A full copy of the Gemma Terms of Use is provided in
+licenses/GEMMA_TERMS_OF_USE.txt.
+
+Gemma is a trademark of Google LLC. WriteRight is not affiliated with,
+sponsored by, or endorsed by Google.
+
+
+llama.cpp and ggml
+------------------
+Distributed builds bundle the prebuilt llama.cpp server and ggml runtime
+libraries (https://github.com/ggml-org/llama.cpp).
+Copyright (c) 2023-2026 The ggml authors.
+Licensed under the MIT License. Full text: licenses/llama.cpp-LICENSE.txt and
+licenses/ggml-LICENSE.txt.
+
+llama.cpp itself includes third-party components under permissive licenses;
+they are listed in the `licenses/` directory of the llama.cpp repository.
+
+
+OpenSSL
+-------
+Distributed builds bundle libssl and libcrypto from the OpenSSL Project
+(https://www.openssl.org), a dependency of the llama.cpp server.
+Copyright (c) The OpenSSL Project Authors.
+Licensed under the Apache License, Version 2.0.
+Full text: licenses/openssl@4-LICENSE.txt.
+
+
+LLVM OpenMP runtime
+-------------------
+Distributed builds bundle libomp from the LLVM Project (https://llvm.org),
+a dependency of the ggml CPU backends.
+Licensed under the Apache License v2.0 with LLVM Exceptions.
+Full text: licenses/libomp-LICENSE.txt.
+
+
+Bundled versions
 ----------------
-WriteRight bundles prebuilt llama.cpp / ggml runtime binaries and libraries
-(https://github.com/ggml-org/llama.cpp).
-Copyright (c) 2023-2026 Georgi Gerganov and contributors.
-Licensed under the MIT License.
-
-Google Gemma 3 Model Weights
-----------------------------
-Gemma is provided under and subject to the Gemma Terms of Use found at
-https://ai.google.dev/gemma/terms
-
-WriteRight.dmg bundles `writeright-gemma3-270m-gec-Q4_K_M.gguf`, a fine-tuned
-grammar-correction derivative of Google's `google/gemma-3-270m-it` model, and
-optional in-app downloads use `gemma-3-1b-it`. While WriteRight's Swift source
-code is licensed under the MIT License, the bundled and downloaded Gemma model
-weights are governed by the Gemma Terms of Use.
+The exact versions of the bundled runtime components are recorded at build
+time in licenses/THIRD_PARTY_VERSIONS.txt inside the app.

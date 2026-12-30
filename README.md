@@ -4,36 +4,75 @@
 
 100% local, privacy-first macOS menu-bar and hover-to-pop writing assistant — instant live typo correction plus local AI grammar & sentence proofreading across browsers (Chrome/Gmail, Safari), Electron apps (Slack, WhatsApp, Claude, VS Code), native Mac apps (Notes, Mail, Messages), and Terminal/CLIs (`agy`, `codex`).
 
-## 1-Click Download & Install (macOS 15+, Apple Silicon)
+## 1-Click Download & Install (Apple Silicon)
+
+**Requirements:** an Apple Silicon Mac. The prebuilt DMGs bundle a `llama.cpp` runtime built for the macOS version of the release machine, so each release states its minimum macOS version (currently macOS 27); on an older system macOS says so when you open the app. Building from source works on macOS 15 or later.
 
 1. **Download:**
-   - **[WriteRight.dmg (245 MB — Recommended All-in-One Offline)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight.dmg)** — bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone `llama.cpp` runtime. Zero Homebrew or internet required.
-   - *(Optional)* **[WriteRight-Lite.dmg (15 MB)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight-Lite.dmg)** — standalone `llama.cpp` runtime without an embedded model (downloads Gemma 3 1B on first launch, or switch to built-in Apple Intelligence 0 MB in Settings).
+   - **[WriteRight.dmg (245 MB — Recommended All-in-One Offline)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight.dmg)** — bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone `llama.cpp` runtime. No Homebrew and no internet connection needed.
+   - *(Optional)* **[WriteRight-Lite.dmg (15 MB)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight-Lite.dmg)** — standalone `llama.cpp` runtime without an embedded model. On first launch it asks before downloading Gemma 3 1B (806 MB, one fixed file from huggingface.co, checked against a SHA-256 built into the app); or switch to built-in Apple Intelligence (0 MB) in Settings.
 2. **Install:** Open `WriteRight.dmg` and drag **WriteRight** into **Applications**.
 3. **Launch & Enable Accessibility:** Open **WriteRight** from **Applications** and enable **WriteRight** in **System Settings → Privacy & Security → Accessibility**.
 
 ## Features
 
-- **Tier 1 — Instant Live Typo Auto-Correct (<2 ms):** Fixes common typing slips and 1-edit misspellings on Space/punctuation while skipping shell commands, `/slash` commands, code identifiers, paths, password fields, and non-ASCII scripts (e.g. Hebrew). Press **`⌫` (Backspace)** right after an auto-fix to undo it and ignore the word for the session.
+- **Tier 1 — Instant Live Typo Auto-Correct (<2 ms):** Fixes common typing slips and 1-edit misspellings on Space/punctuation while skipping shell commands, `/slash` commands, code identifiers, paths, password fields, words typed with a capital letter (names), and non-ASCII scripts (e.g. Hebrew). It only changes a word when it can read that word back from the text field you are typing in; see [Privacy & safety](#privacy--safety) for exactly where it stays out. Press **`⌫` (Backspace)** right after an auto-fix to undo it and ignore the word for the session.
 - **Tier 2 — Inline Red Underlines + Hover-to-Pop Grammar Card (100% Local AI):**
-  - Defaults to our bundled standalone **`llama.cpp` Metal runtime** (zero Homebrew required!) running our fine-tuned **WriteRight Gemma 3 270M GEC v2 (`241 MB`, `44 ms` median, `424 MB` RAM, `16/17` Hybrid — beating built-in Apple Intelligence `14/17` at `10.7×` the speed)**, with an optional switch in Settings to **Apple Intelligence (`FoundationModels`, 0 MB, prewarmed `~470 ms`)** and an optional 1-click **`Gemma 3 1B` (`769 MB`)** download.
+  - Defaults to our bundled standalone **`llama.cpp` Metal runtime** (zero Homebrew required!) running our fine-tuned **WriteRight Gemma 3 270M GEC v2 (`241 MB`, `44 ms` median, `424 MB` RAM, `16/17` Hybrid vs. built-in Apple Intelligence `14/17` at `10.7×` the speed, on our own 17-sentence test set)**, with an optional switch in Settings to **Apple Intelligence (`FoundationModels`, 0 MB, prewarmed `~470 ms`)** and an optional 1-click **`Gemma 3 1B` (`769 MB`)** download.
   - Draws click-through red underlines + subtle pink sentence tint directly over mistakes (including Chromium/Gmail `contenteditable` fields via `AXStaticText` leaf bounds).
   - Shows a compact **`[✦ 1]`** badge alongside the active line/field.
   - Hovering any red-underlined word or the **`[✦ 1]`** badge pops open the `"Correct the sentence"` diff card — click the diff sentence (or press **`⌥Tab`**) to apply in place, or click **Dismiss**.
 - **Works Everywhere Including Terminal:** Uses minimal-suffix backspace + insertion for Terminal/CLI prompts (`agy`, `codex`) and Accessibility / verified-selection replacement for Chrome/Gmail and Cocoa apps.
 - **Built-in Live Playground & Settings:** Test live typo fixes and hover-to-pop cards directly inside the app, keep our fast bundled local model as the default or switch to Apple Intelligence (0 MB) in Settings, manage your personal dictionary, pause per app, and toggle Launch at Login.
 
+## Privacy & safety
+
+WriteRight needs the **Accessibility** permission because it reads the text field you are typing in and types corrections into it. That is a lot of trust, so this is exactly what it does with it.
+
+**What it reads.** While it is enabled and not paused for the frontmost app: the keys you type (to know the current word) and the text of the focused text field (to find the current sentence). Both are kept in memory only. Nothing you type is written to disk, logged or sent over the network. The only things stored are your settings, your personal dictionary and your list of paused apps.
+
+**Where your text goes.** Sentences are proofread by a model running on your Mac: either a `llama-server` process that WriteRight starts itself, bound to `127.0.0.1`, protected by a random key created at every start and never shared with another program, or Apple's on-device model. WriteRight never uses a server it did not start, and never sends these requests through a proxy.
+
+**The only network connection.** The Lite build downloads its model once, after asking you. The full build makes none.
+
+**Where it stays out.**
+
+- Password fields, and anywhere macOS Secure Input is on.
+- **Password managers, remote-desktop and virtual-machine apps: paused by default.** You can switch any app on or off from the menu bar while it is in front; the list is under Settings → Paused Apps.
+- Anything that is not an editable text field: canvases, lists, games, web pages you are only reading. A key pressed there is a command, not text.
+- **Code editors** (VS Code, Xcode, JetBrains, Zed...): no automatic typo fixing unless you turn it on in Settings. Grammar suggestions are still offered and applied only when you accept them.
+- **Terminals:** a line is left alone when it looks like a command, when it was changed by history recall, Tab completion or a paste, and when the terminal is not showing what you type (a `sudo` or `ssh` password prompt). Only Space ends a word there. This is a best effort: a command WriteRight does not recognise can still be "corrected" before you press Return. If you type secrets or precise commands in a terminal a lot, pause WriteRight for that app, and consider turning on **Secure Keyboard Entry** in your terminal's menu.
+- While an input method (Japanese, Chinese, Korean...) is active.
+
+**Applying a fix.** A live typo fix is typed as Backspaces plus the corrected word, and only after reading the word back from the field. An accepted grammar suggestion replaces only that sentence. When an app does not allow that through Accessibility, WriteRight pastes the sentence instead: your clipboard is restored right after, and the temporary entry is marked so clipboard managers skip it.
+
+**Paused means off.** While paused, WriteRight passes every key through untouched and reads nothing.
+
+Found a security problem? See [SECURITY.md](SECURITY.md).
+
 ## Build, Test & Standalone `.dmg` Packaging
 
-```bash
-# Run unit tests + live local grammar integration tests
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test
+Requirements: Xcode (Swift 6 toolchain) on an Apple Silicon Mac. Packaging also needs Homebrew's `llama.cpp` (`brew install llama.cpp`), which is copied into the app.
 
-# Build self-contained DMGs (embeds llama-server + Metal/CPU backends — zero Homebrew required!)
-# Produces dist/WriteRight.dmg (244 MB all-in-one offline) + dist/WriteRight-Lite.dmg (15 MB + auto-downloader)
-# and installs /Applications/WriteRight.app
+```bash
+# Unit tests (no model, no network, nothing started)
+swift test
+
+# Also run the live model tests: starts its own llama-server on a separate port.
+# Needs Homebrew llama.cpp and a model in ~/Library/Application Support/WriteRight/models/
+WRITERIGHT_LIVE_TESTS=1 swift test
+
+# Build self-contained DMGs into dist/ (embeds llama-server + Metal/CPU backends).
+# Always builds dist/WriteRight-Lite.dmg; also builds dist/WriteRight.dmg when the fine-tuned
+# model file is present (pass its path as the first argument, or set WRITERIGHT_BUNDLE_MODEL).
+# Writes dist/SHA256SUMS.txt and dist/BUILD_INFO.txt. Does not touch an installed copy.
 ./scripts/package_dmg.sh
+
+# Build, then replace /Applications/WriteRight.app with the new build and launch it
+WRITERIGHT_INSTALL=1 ./scripts/package_dmg.sh
 ```
+
+Without a **Developer ID Application** certificate the DMGs are ad-hoc signed: fine for your own Mac, not for distribution (Gatekeeper blocks them, and every update would need Accessibility to be granted again). With one in the keychain, the script signs everything with the hardened runtime, signs the DMG, and notarizes and staples it when notarytool credentials are stored (`WRITERIGHT_NOTARY_PROFILE`, default `WriteRightNotary`). `scripts/publish_release.sh` refuses to publish DMGs that are not notarized.
 
 On first launch, grant **Accessibility** permission in **System Settings → Privacy & Security → Accessibility** for **WriteRight**.
 
@@ -48,4 +87,4 @@ On first launch, grant **Accessibility** permission in **System Settings → Pri
 ## License & Third-Party Notices
 
 - WriteRight source code is licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 Yaniv Erel`).
-- Distributed binaries include **`llama.cpp` / `ggml`** (MIT License) and fine-tuned **Google Gemma 3** model weights governed by the **[Gemma Terms of Use](https://ai.google.dev/gemma/terms)** — see **[NOTICE](NOTICE)** for full details.
+- Distributed binaries include **`llama.cpp` / `ggml`** (MIT), **OpenSSL** and **LLVM OpenMP** (Apache-2.0), and fine-tuned **Google Gemma 3** model weights. Gemma is provided under and subject to the **[Gemma Terms of Use](https://gemma.ai/resources/terms)**, a copy of which is in [`licenses/`](licenses/GEMMA_TERMS_OF_USE.txt) and inside the app. See **[NOTICE](NOTICE)** for full details; the licence texts and exact component versions ship inside the app under `Contents/Resources/licenses/`.

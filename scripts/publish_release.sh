@@ -43,19 +43,32 @@ fi
 
 FULL_SHA="$(shasum -a 256 "$FULL_DMG" | awk '{print $1}')"
 LITE_SHA="$(shasum -a 256 "$LITE_DMG" | awk '{print $1}')"
+MIN_MACOS="$(awk -F': ' '/^minimum macOS:/ {print $2}' "${DIST_DIR}/BUILD_INFO.txt" 2>/dev/null || true)"
+BUILT_FROM="$(awk '/^commit:/ {print $2}' "${DIST_DIR}/BUILD_INFO.txt" 2>/dev/null || true)"
+
+# A release must be exactly what is in the repository: built from a clean, pushed commit.
+if [[ -n "$(git status --porcelain)" ]]; then
+  echo "ERROR: The working tree has uncommitted changes. Commit them and rebuild the DMGs first." >&2
+  exit 1
+fi
+if [[ "$BUILT_FROM" != "$(git rev-parse HEAD)" ]] || grep -q "uncommitted changes" "${DIST_DIR}/BUILD_INFO.txt" 2>/dev/null; then
+  echo "ERROR: The DMGs in dist/ were not built from the current commit. Re-run ./scripts/package_dmg.sh." >&2
+  exit 1
+fi
 
 echo "==> Pushing main to origin..."
-git push --force-with-lease origin main
+# A plain push: if the remote has commits this copy does not, stop and look, never overwrite them.
+git push origin main
 
 echo "==> Creating GitHub Release ${TAG}..."
 NOTES="$(cat <<EOF
 **Designed and built by Yaniv Erel.**
 
-100% local, privacy-first macOS menu-bar and hover-to-pop writing assistant for Apple Silicon Macs (macOS 15+).
+100% local, privacy-first macOS menu-bar and hover-to-pop writing assistant for Apple Silicon Macs (macOS ${MIN_MACOS:-15} or later).
 
 ### Downloads
-- **\`WriteRight.dmg\` (245 MB — Recommended All-in-One Offline):** Bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone \`llama.cpp\` runtime. Zero Homebrew or internet required.
-- **\`WriteRight-Lite.dmg\` (15 MB — Lite):** Bundles the standalone \`llama.cpp\` runtime without an embedded model (downloads Gemma 3 1B on first launch, or switch to built-in Apple Intelligence 0 MB in Settings).
+- **\`WriteRight.dmg\` (245 MB — Recommended All-in-One Offline):** Bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone \`llama.cpp\` runtime. No Homebrew and no internet connection needed.
+- **\`WriteRight-Lite.dmg\` (15 MB — Lite):** Bundles the standalone \`llama.cpp\` runtime without an embedded model (asks before downloading Gemma 3 1B on first launch, or switch to built-in Apple Intelligence 0 MB in Settings).
 
 ### Install
 1. Download and open \`WriteRight.dmg\`, then drag **WriteRight** into **Applications**.
@@ -66,13 +79,14 @@ NOTES="$(cat <<EOF
 - \`WriteRight.dmg\`: \`${FULL_SHA}\`
 - \`WriteRight-Lite.dmg\`: \`${LITE_SHA}\`
 
-*Includes \`llama.cpp\` (MIT License) and fine-tuned Google Gemma 3 270M weights subject to the [Gemma Terms of Use](https://ai.google.dev/gemma/terms).*
+*Includes \`llama.cpp\` / \`ggml\` (MIT), OpenSSL and LLVM OpenMP (Apache-2.0), and fine-tuned Google Gemma 3 270M weights. Gemma is provided under and subject to the [Gemma Terms of Use](https://gemma.ai/resources/terms). Licence texts and component versions are inside the app under \`Contents/Resources/licenses/\`.*
 EOF
 )"
 
 gh release create "$TAG" \
   "$FULL_DMG" \
   "$LITE_DMG" \
+  "${DIST_DIR}/SHA256SUMS.txt" \
   --title "WriteRight ${TAG} — Standalone Offline macOS Release" \
   --notes "$NOTES"
 

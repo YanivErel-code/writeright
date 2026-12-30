@@ -20,14 +20,38 @@ APPLE_DEV_CERT="$(security find-identity -v -p codesigning | awk '/Apple Develop
 DIST_SIGN_ID="${WRITERIGHT_SIGN_ID:-${DEV_ID_CERT:--}}"
 LOCAL_SIGN_ID="${WRITERIGHT_LOCAL_SIGN_ID:-${WRITERIGHT_SIGN_ID:-${DEV_ID_CERT:-${APPLE_DEV_CERT:--}}}}"
 
+# True when the identity (a certificate hash or a name) is a Developer ID Application certificate.
+is_developer_id() {
+  [[ "$1" != "-" ]] || return 1
+  local IDENTITIES LINE
+  IDENTITIES="$(security find-identity -v -p codesigning 2>/dev/null || true)"
+  while IFS= read -r LINE; do
+    if [[ "$LINE" == *"$1"* && "$LINE" == *"Developer ID Application:"* ]]; then
+      return 0
+    fi
+  done <<< "$IDENTITIES"
+  return 1
+}
+
+# sign_one <identity> <target> <main|runtime>
+#
+# The executable that holds the Accessibility permission is ALWAYS signed with the hardened runtime,
+# ad-hoc builds included. Without it macOS honours DYLD_INSERT_LIBRARIES, so any local process could
+# load its own code into WriteRight and read keystrokes under WriteRight's permission.
+# The bundled llama.cpp files get the hardened runtime whenever they are signed by a real identity;
+# an ad-hoc signature has no Team ID, and library validation would then refuse to load them.
 sign_one() {
   local IDENTITY="$1"
   local TARGET="$2"
-  if [[ "$IDENTITY" != "-" && -n "$DEV_ID_CERT" && "$IDENTITY" == "$DEV_ID_CERT" ]]; then
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$TARGET"
-  else
-    codesign --force --sign "$IDENTITY" "$TARGET"
+  local KIND="$3"
+  local ARGS=(--force)
+  if [[ "$KIND" == "main" || "$IDENTITY" != "-" ]]; then
+    ARGS+=(--options runtime)
   fi
+  if is_developer_id "$IDENTITY"; then
+    ARGS+=(--timestamp)
+  fi
+  codesign "${ARGS[@]}" --sign "$IDENTITY" "$TARGET"
 }
 
 sign_app_bundle() {
@@ -35,11 +59,18 @@ sign_app_bundle() {
   local IDENTITY="$2"
   echo "    Signing ${APP_TARGET} inside-out with ${IDENTITY}..."
   for f in "${APP_TARGET}/Contents/Runtime/"*.so "${APP_TARGET}/Contents/Runtime/lib/"*.dylib "${APP_TARGET}/Contents/Runtime/llama-server"; do
-    sign_one "$IDENTITY" "$f"
+    sign_one "$IDENTITY" "$f" runtime
   done
-  sign_one "$IDENTITY" "${APP_TARGET}/Contents/MacOS/${APP_NAME}"
-  sign_one "$IDENTITY" "$APP_TARGET"
+  sign_one "$IDENTITY" "${APP_TARGET}/Contents/MacOS/${APP_NAME}" main
+  sign_one "$IDENTITY" "$APP_TARGET" main
   codesign --verify --deep --strict --verbose=2 "$APP_TARGET"
+  # (Read into a variable first: `codesign | grep -q` under `pipefail` fails when grep exits early.)
+  local SIGN_INFO
+  SIGN_INFO="$(codesign -dv "$APP_TARGET" 2>&1 || true)"
+  if [[ ! "$SIGN_INFO" =~ flags=[^[:space:]]*runtime ]]; then
+    echo "ERROR: ${APP_TARGET} is not signed with the hardened runtime." >&2
+    exit 1
+  fi
 }
 
 # Locate fine-tuned 270M GEC GGUF to bundle in the All-in-One offline DMG
@@ -175,8 +206,18 @@ assemble_app() {
   cp "$BIN_PATH" "${APP_OUT}/Contents/MacOS/${APP_NAME}"
   chmod +x "${APP_OUT}/Contents/MacOS/${APP_NAME}"
   cp "$ICNS_PATH" "${APP_OUT}/Contents/Resources/AppIcon.icns"
-  [[ -f "${ROOT_DIR}/LICENSE" ]] && cp "${ROOT_DIR}/LICENSE" "${APP_OUT}/Contents/Resources/LICENSE"
-  [[ -f "${ROOT_DIR}/NOTICE" ]] && cp "${ROOT_DIR}/NOTICE" "${APP_OUT}/Contents/Resources/NOTICE"
+  # Licence and notice files are required in every distributed build: the Gemma Terms of Use
+  # (Section 3.1) and the MIT / Apache licences of the bundled runtime all require them.
+  for required in LICENSE NOTICE licenses/GEMMA_TERMS_OF_USE.txt; do
+    if [[ ! -f "${ROOT_DIR}/${required}" ]]; then
+      echo "ERROR: ${required} is missing; refusing to build a distributable app without it." >&2
+      exit 1
+    fi
+  done
+  cp "${ROOT_DIR}/LICENSE" "${APP_OUT}/Contents/Resources/LICENSE"
+  cp "${ROOT_DIR}/NOTICE" "${APP_OUT}/Contents/Resources/NOTICE"
+  mkdir -p "${APP_OUT}/Contents/Resources/licenses"
+  cp "${ROOT_DIR}/licenses/"*.txt "${APP_OUT}/Contents/Resources/licenses/"
 
   if [[ -n "$MODEL_TO_EMBED" && -f "$MODEL_TO_EMBED" ]]; then
     echo "    Embedding model $(basename "$MODEL_TO_EMBED")..."
@@ -212,6 +253,8 @@ assemble_app() {
     <string>15.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>LSMultipleInstancesProhibited</key>
+    <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
@@ -242,6 +285,8 @@ search_dirs = [
     Path("/opt/homebrew/lib"),
 ]
 
+bundled_sources: list[Path] = [llama_bin_src]
+
 llama_dst = runtime_dir / "llama-server"
 shutil.copy2(llama_bin_src, llama_dst)
 os.chmod(llama_dst, 0o755)
@@ -249,6 +294,7 @@ os.chmod(llama_dst, 0o755)
 backend_files = []
 for so in sorted(ggml_libexec.glob("*.so")):
     dst = runtime_dir / so.name
+    bundled_sources.append(so.resolve())
     shutil.copy2(so.resolve(), dst)
     os.chmod(dst, 0o755)
     backend_files.append(dst)
@@ -290,6 +336,7 @@ while queue:
         if base not in copied_libs:
             src = find_source_dylib(dep)
             dst = lib_dir / base
+            bundled_sources.append(src)
             shutil.copy2(src, dst)
             os.chmod(dst, 0o755)
             copied_libs[base] = dst
@@ -355,19 +402,82 @@ for b in all_binaries:
         assert "/opt/homebrew" not in rp and "/usr/local" not in rp, f"Leaked non-portable rpath in {b}: {rp}"
 
 print(f"    Verified {len(all_binaries)} runtime binaries/libs/backends — ZERO Homebrew dependencies!")
+
+# Ship the licence of every Homebrew keg a bundled binary came from, and record the exact versions,
+# so the notices always match what is actually inside the app.
+licenses_dir = app_out / "Contents" / "Resources" / "licenses"
+licenses_dir.mkdir(parents=True, exist_ok=True)
+kegs: dict[str, Path] = {}
+for src in bundled_sources:
+    parts = src.parts
+    if "Cellar" in parts:
+        i = parts.index("Cellar")
+        if i + 2 < len(parts):
+            kegs[parts[i + 1]] = Path(*parts[: i + 3])
+    else:
+        raise SystemExit(f"Bundled binary {src} does not come from a Homebrew keg; add its licence by hand.")
+
+version_lines = []
+for formula, keg in sorted(kegs.items()):
+    candidates = sorted(
+        p for p in keg.iterdir()
+        if p.is_file() and p.name.upper().split(".")[0] in ("LICENSE", "LICENCE", "COPYING")
+    )
+    if not candidates:
+        raise SystemExit(f"No licence file found in {keg}; refusing to bundle {formula} without it.")
+    shutil.copy2(candidates[0], licenses_dir / f"{formula}-LICENSE.txt")
+    version_lines.append(f"{formula} {keg.name}")
+
+llama_version = subprocess.run(
+    [str(llama_bin_src), "--version"], capture_output=True, text=True
+)
+version_text = (llama_version.stdout + llama_version.stderr).strip().splitlines()
+(licenses_dir / "THIRD_PARTY_VERSIONS.txt").write_text(
+    "Runtime components bundled in this build (from Homebrew):\n"
+    + "\n".join(version_lines)
+    + "\n\nllama-server reports:\n"
+    + "\n".join(version_text[:2])
+    + "\n"
+)
+print(f"    Bundled licences for: {', '.join(version_lines)}")
 PY
+
+  # The bundled llama.cpp files come from Homebrew bottles, which are built for the macOS version of
+  # the build machine. Declare the newest requirement among everything bundled, so an older Mac says
+  # "requires macOS N" instead of starting the app and then failing to start the model.
+  local RUNTIME_MIN
+  RUNTIME_MIN="$(
+    for f in "${APP_OUT}/Contents/MacOS/${APP_NAME}" "${APP_OUT}/Contents/Runtime/llama-server" \
+             "${APP_OUT}/Contents/Runtime/"*.so "${APP_OUT}/Contents/Runtime/lib/"*.dylib; do
+      xcrun vtool -show-build "$f" 2>/dev/null | awk '$1 == "minos" {print $2}'
+    done | sort -t. -k1,1n -k2,2n | tail -1
+  )"
+  if [[ -n "$RUNTIME_MIN" ]]; then
+    plutil -replace LSMinimumSystemVersion -string "$RUNTIME_MIN" "${APP_OUT}/Contents/Info.plist"
+    echo "    Minimum macOS for this build: ${RUNTIME_MIN} (newest requirement among the bundled binaries)"
+  fi
+
+  # Record what this build was made from, so a download can be tied to a commit and a model file.
+  {
+    echo "WriteRight build"
+    echo "commit: $(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)$([[ -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]] && echo ' (with uncommitted changes)')"
+    echo "minimum macOS: ${RUNTIME_MIN:-unknown}"
+    for model in "${APP_OUT}/Contents/Resources/"*.gguf; do
+      [[ -f "$model" ]] && echo "model: $(basename "$model") sha256 $(shasum -a 256 "$model" | awk '{print $1}')"
+    done
+  } > "${APP_OUT}/Contents/Resources/BUILD_INFO.txt"
 
   sign_app_bundle "$APP_OUT" "$DIST_SIGN_ID"
 }
 
 notarize_and_staple_dmg() {
   local DMG_OUT="$1"
-  if [[ "$DIST_SIGN_ID" == "-" || -z "$DEV_ID_CERT" || "$DIST_SIGN_ID" != "$DEV_ID_CERT" ]]; then
+  if ! is_developer_id "$DIST_SIGN_ID"; then
     return 0
   fi
 
   echo "    Signing ${DMG_OUT} with Developer ID Application..."
-  codesign --force --timestamp --sign "$DEV_ID_CERT" "$DMG_OUT"
+  codesign --force --timestamp --sign "$DIST_SIGN_ID" "$DMG_OUT"
 
   if [[ "${WRITERIGHT_SKIP_NOTARIZE:-0}" == "1" ]]; then
     echo "    Skipping notarization (WRITERIGHT_SKIP_NOTARIZE=1)."
@@ -450,6 +560,16 @@ else
   APP_TO_INSTALL="$LITE_APP"
 fi
 
+cp "${APP_TO_INSTALL}/Contents/Resources/BUILD_INFO.txt" "${DIST_DIR}/BUILD_INFO.txt"
+(cd "$DIST_DIR" && shasum -a 256 *.dmg > SHA256SUMS.txt && echo "==> SHA-256 of the DMGs:" && cat SHA256SUMS.txt)
+
+# Building never touches the installed app. Installing is a separate, explicit step.
+if [[ "${WRITERIGHT_INSTALL:-0}" != "1" ]]; then
+  echo "==> Done! DMGs are in ${DIST_DIR}/."
+  echo "    To also replace ${INSTALL_PATH} with this build and launch it: WRITERIGHT_INSTALL=1 $0"
+  exit 0
+fi
+
 echo "==> 3) Installing ${APP_NAME}.app to ${INSTALL_PATH}..."
 if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
   pkill -TERM -x "$APP_NAME" || true
@@ -460,10 +580,9 @@ if pgrep -x "$APP_NAME" >/dev/null 2>&1; then
   pkill -KILL -x "$APP_NAME" 2>/dev/null || true
 fi
 
-# Stop any stale WriteRight llama-server strictly on port 18495 so the bundled runtime starts fresh
-for pid in $(lsof -t -iTCP:18495 -sTCP:LISTEN 2>/dev/null || true); do
-  kill -TERM "$pid" 2>/dev/null || true
-done
+# Stop a model server left behind by the installed app. Only that exact binary is signalled, never
+# "whatever is listening on a port".
+pkill -TERM -f "^${INSTALL_PATH}/Contents/Runtime/llama-server " 2>/dev/null || true
 sleep 0.5
 
 rm -rf "$INSTALL_PATH"
