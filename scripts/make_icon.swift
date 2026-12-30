@@ -10,9 +10,13 @@
 //   swift make_icon.swift <iconset folder> --with-small-1x      also writes icon_16x16.png and icon_32x32.png
 //
 // Why eight files and not the usual ten: macOS 27 (checked on 27.3) shows the 1x renditions of 16
-// and 32 points shrunk on a grey plate, whatever they contain. Without those two files it scales a
-// larger rendition down instead, and no plate appears at any size. The 2x renditions of the same
-// sizes are used as they are. --with-small-1x is for a system that needs the two files.
+// and 32 points shrunk on a grey plate, whatever they contain. Without those two files it scales
+// the 128-pixel file down for both sizes, and no plate appears at any size. The 2x renditions of
+// the same sizes are used as they are. --with-small-1x is for a system that needs the two files.
+//
+// A known limit follows from that: at 16 points on a screen that is not Retina the cursor is less
+// than a pixel wide and fades into the green. It cannot be mended in the small files, which are
+// not used there. It would take a heavier cursor at 128 pixels, where it would be wrong.
 //
 // Everything is drawn with CoreGraphics paths and gradients: no bitmap assets and no fonts in the
 // icon. All drawing goes into off-screen bitmaps; nothing is shown on screen.
@@ -138,6 +142,10 @@ enum Colour {
     // the cursor: lime, the one warm note; strong enough not to pass for white
     static let cursorTop: UInt32 = 0xEAFF9E
     static let cursorBottom: UInt32 = 0xCDF462
+    // the cursor at 32 pixels and below: close to white, with a breath of the lime. So small, it
+    // has to stand out from the green before anything else.
+    static let smallCursorTop: UInt32 = 0xF8FFD8
+    static let smallCursorBottom: UInt32 = 0xEBFCAC
     static let glyphShadow: UInt32 = 0x02281A
 }
 
@@ -254,6 +262,10 @@ func cursorOutline(_ s: Spec, x: CGFloat) -> CGPath {
 /// keeps a sturdier stem than the slim one of the large sizes, 16 and 32 are set pixel by pixel,
 /// and at 16 the cursor loses its flares. At every size the stem of the cursor and all level edges
 /// lie on whole pixels.
+///
+/// At 32 pixels (16 points on a Retina screen: list views, search results, title bars) the stem
+/// is three pixels wide and nearly white. Slimmer and lime it sank into the green at real size,
+/// and what was left to see was a white check on green.
 func spec(for c: Container) -> Spec {
     var s = Spec()
     let k = c.scale
@@ -270,12 +282,14 @@ func spec(for c: Container) -> Spec {
     case 32:
         let u = Container.designSide / 26         // one pixel of the 26-pixel body
         // the pair sits one pixel left of centre, as the check is the heavier half
-        s.top = 5 * u; s.bottom = 21 * u; s.shiftX = -0.75 * u
+        s.top = 5 * u; s.bottom = 21 * u; s.shiftX = -1.25 * u
         // flares of two whole pixels: longer ones run into the tip of the check
-        s.stem = 2 * u; s.reach = 3 * u; s.tip = 1.5 * u; s.sweep = 1.6 * u; s.dip = 0.35 * u; s.tipRadius = 0.3 * u
+        s.stem = 3 * u; s.reach = 3.5 * u; s.tip = 1.5 * u; s.sweep = 1.6 * u; s.dip = 0.35 * u; s.tipRadius = 0.3 * u
         s.capTop = 7 * u; s.baseline = 20 * u; s.leftTop = 13.5 * u
         s.weight = 3.0 * u; s.foot = 0.7 * u; s.corner = 0.3 * u; s.notch = 0
-        s.tipGap = 1.6 * u
+        // a clear pixel between the tip of the check and the flare: both are light here, and
+        // colour no longer keeps them apart
+        s.tipGap = 2.6 * u
         return s
     case 64:
         // the slim cursor of the large sizes would thin out to a faint line here
@@ -368,7 +382,9 @@ func drawIcon(pixelSize: Int) -> NSBitmapImageRep {
     let s = spec(for: c)
     let mark = layout(s, in: c)
     var toPixels = CGAffineTransform(translationX: c.origin, y: c.origin).scaledBy(x: k, y: k)
-    fill(ctx, mark.cursor.copy(using: &toPixels)!, top: Colour.cursorTop, bottom: Colour.cursorBottom, shadow: s.shadow)
+    let small = pixelSize <= 32
+    fill(ctx, mark.cursor.copy(using: &toPixels)!, top: small ? Colour.smallCursorTop : Colour.cursorTop,
+         bottom: small ? Colour.smallCursorBottom : Colour.cursorBottom, shadow: s.shadow)
     fill(ctx, mark.check.copy(using: &toPixels)!, top: Colour.checkTop, bottom: Colour.checkBottom, shadow: s.shadow)
     ctx.restoreGState()
     return bitmap(from: ctx)
