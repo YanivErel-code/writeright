@@ -363,7 +363,11 @@ final class LaunchHardeningTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = AppSettings(defaults: defaults)
-        for bundleId in ["com.1password.1password", "com.apple.ScreenSharing", "com.parallels.desktop.console", "com.utmapp.UTM"] {
+        for bundleId in [
+            "com.1password.1password", "com.apple.ScreenSharing", "com.microsoft.rdc.macos",
+            "com.parallels.desktop.console", "com.vmware.fusion", "com.utmapp.UTM",
+            "org.virtualbox.app.VirtualBoxVM", "com.apple.iphonesimulator"
+        ] {
             XCTAssertTrue(settings.isAppIgnored(bundleId), bundleId)
         }
         XCTAssertFalse(settings.isAppIgnored("com.apple.Notes"))

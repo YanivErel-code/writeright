@@ -269,7 +269,9 @@ public final class AppSettings: ObservableObject {
         "com.moonlight-stream.Moonlight", "tv.parsec.www", "com.nomachine.nxplayer",
         // Virtual machines
         "com.parallels.desktop.console", "com.parallels.vm", "com.vmware.fusion",
-        "com.utmapp.UTM", "org.virtualbox.app.VirtualBoxVM"
+        "com.utmapp.UTM", "org.virtualbox.app.VirtualBoxVM",
+        // Forwards key codes to a simulated device, like a virtual machine
+        "com.apple.iphonesimulator"
     ]
 
     public static let codeEditorBundleIDs: Set<String> = [
