@@ -20,9 +20,9 @@ final class MenuBarIconTests: XCTestCase {
         for state in MenuBarIcon.State.allCases {
             let image = MenuBarIcon.image(for: state)
             XCTAssertTrue(image.isTemplate, "\(state)")
-            XCTAssertEqual(image.size, NSSize(width: 18, height: 16), "\(state)")
+            XCTAssertEqual(image.size, NSSize(width: 19, height: 16), "\(state)")
             let pixelSizes = image.representations.map { [$0.pixelsWide, $0.pixelsHigh] }
-            XCTAssertEqual(pixelSizes, [[18, 16], [36, 32]], "\(state)")
+            XCTAssertEqual(pixelSizes, [[19, 16], [38, 32]], "\(state)")
             for rep in image.representations {
                 XCTAssertEqual(rep.size, image.size, "\(state)")
             }

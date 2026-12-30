@@ -18,8 +18,8 @@ public enum MenuBarIcon {
         case paused
     }
 
-    /// In points. The menu bar is 24 points high and its pictures are 16 to 18 points.
-    public static let size = NSSize(width: 18, height: 16)
+    /// In points. The menu bar is 24 points high.
+    public static let size = NSSize(width: 19, height: 16)
 
     public static func image(for state: State) -> NSImage {
         let image = NSImage(size: size)
@@ -87,7 +87,7 @@ private struct Mark {
         let inset = pixels(1.5)
         let capTop = top + inset, baseline = bottom - inset
         let leftTop = whole(capTop + (baseline - capTop) * 0.5)
-        let gap = beyond + 0.25                                 // a flare ends just short of the check
+        let gap = beyond + 0.75                                 // a flare ends short of the check
 
         let probe = Mark.checkOutline(capTop: capTop, baseline: baseline, leftTop: leftTop, footX: 0)
         let checkWidth = probe.right - probe.left
@@ -99,10 +99,9 @@ private struct Mark {
         cursor = Mark.cursorOutline(x: stemLeft + stem / 2, top: top, bottom: bottom, stem: stem,
                                     reach: stem / 2 + beyond, tip: tip, sweep: 2, dip: k >= 2 ? 0.35 : 0, radius: 0.35)
 
-        // The two signs take the place of the check and fill its box. They keep a little more
-        // distance from the cursor than the check does, as they are solid where the check is open.
+        // The two signs take the place of the check: as high as the check, and ending where it ends.
         let signTop = capTop, signSide = baseline - capTop
-        let signLeft = whole(placed.right - 0.5 - signSide)
+        let signLeft = whole(placed.right - signSide)
         let middle = signLeft + signSide / 2
         let bar = pixels(1.5)                                   // two pixels, three on a Retina screen
 
