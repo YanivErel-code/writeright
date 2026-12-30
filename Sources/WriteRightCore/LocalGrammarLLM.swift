@@ -41,6 +41,10 @@ public final class LocalGrammarLLM {
         self.session = URLSession(configuration: config)
     }
 
+    /// Asks the local server about `text` and returns the reply after the app's own checks of a
+    /// reply, or nil. What comes back is a proposal: it is offered only after
+    /// `restoreProtectedWords`. (The app itself goes through `GrammarProofreader.suggestion`,
+    /// which does all of it.)
     public func proofread(
         _ text: String,
         port: Int = AppSettings.defaultServerPort,
@@ -49,7 +53,24 @@ public final class LocalGrammarLLM {
     ) async throws -> GrammarCheckResult? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 4 else { return nil }
+        // A tracking number, an address, a path: nothing in it is a word to proofread, and a model
+        // asked about it anyway only damages it. It is not sent at all.
+        guard GrammarGuard.hasSomethingToProofread(trimmed, personalDictionary: []) else { return nil }
+        let answer = try await reply(to: trimmed, port: port, apiKey: apiKey, includeFewShot: includeFewShot)
+        guard let usable = GrammarProofreader.usableText(of: answer, sent: trimmed) else { return nil }
+        return GrammarCheckResult(original: trimmed, corrected: usable, latencyMs: answer.latencyMs)
+    }
 
+    /// Sends `text` to the local server as it is and returns the model's answer as it came.
+    /// Whether the text is worth sending, and what may be offered for the answer, is decided by
+    /// the caller (`GrammarProofreader.suggestion`).
+    public func reply(
+        to text: String,
+        port: Int = AppSettings.defaultServerPort,
+        apiKey: String? = nil,
+        includeFewShot: Bool = true
+    ) async throws -> GrammarProofreader.Answer {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: "http://127.0.0.1:\(port)/v1/chat/completions") else {
             throw LocalGrammarLLMError.invalidURL
         }
@@ -78,7 +99,7 @@ public final class LocalGrammarLLM {
         let payload: [String: Any] = [
             "model": "local-gemma",
             "temperature": 0.0,
-            "max_tokens": max(64, min(512, trimmed.count * 2)),
+            "max_tokens": Self.tokenLimit(for: trimmed),
             "stream": false,
             "messages": messages
         ]
@@ -114,18 +135,15 @@ public final class LocalGrammarLLM {
         guard let choice = decoded.choices.first, let rawContent = choice.message.content else {
             throw LocalGrammarLLMError.invalidResponse
         }
-        // The reply stopped at the token limit, so it is the user's text with the end missing.
-        // It must never be offered or applied as a correction.
-        if choice.finish_reason == "length" {
-            return nil
-        }
-
+        // (A reply that stopped at the token limit is the user's text with the end missing. It is
+        // never offered: `GrammarProofreader.usableText` throws it away.)
         let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
-        guard let sanitized = Self.sanitizeModelOutput(rawContent, original: trimmed) else {
-            return nil
-        }
+        return GrammarProofreader.Answer(content: rawContent, finishReason: choice.finish_reason, latencyMs: latencyMs)
+    }
 
-        return GrammarCheckResult(original: trimmed, corrected: sanitized, latencyMs: latencyMs)
+    /// The most tokens a reply to `text` may have: room for the text twice over.
+    public static func tokenLimit(for text: String) -> Int {
+        max(64, min(512, text.count * 2))
     }
 
     public static func sanitizeModelOutput(_ raw: String, original: String) -> String? {
@@ -262,9 +280,31 @@ public final class LocalGrammarLLM {
         return true
     }
 
+    /// The last step before a suggestion is offered, for every engine and every way of asking:
+    /// `original` is the text as the user typed it, `corrected` what is about to be offered for it
+    /// (a model's reply, the typo fixer's text, or both on top of each other).
+    ///
+    /// First the words of the personal dictionary are put back (`puttingBackProtectedWords`). Then
+    /// GrammarGuard goes through every change that is left and keeps only the ones that are a
+    /// repair. The result is the text that may be offered; it equals `original` when nothing may.
+    /// `latitude`: how much the model that wrote `corrected` is trusted (`GrammarGuard.Latitude`).
+    public static func restoreProtectedWords(
+        original: String,
+        corrected: String,
+        protectedWords: Set<String>,
+        latitude: GrammarGuard.Latitude = .strict,
+        typoFixes: [String: String] = [:]
+    ) -> String {
+        guard original != corrected else { return corrected }
+        let restored = puttingBackProtectedWords(original: original, corrected: corrected, protectedWords: protectedWords)
+        return GrammarGuard.offer(
+            original: original, proposed: restored, personalDictionary: protectedWords, latitude: latitude, typoFixes: typoFixes
+        )
+    }
+
     /// Restores any protected technical/personal-dictionary word (e.g. `agy`, `codex`, `ollama`, `writeright`)
     /// that a small LLM accidentally mutated into a different English word (e.g. `agy` -> `away`/`any`).
-    public static func restoreProtectedWords(
+    public static func puttingBackProtectedWords(
         original: String,
         corrected: String,
         protectedWords: Set<String>

@@ -385,7 +385,7 @@ final class LaunchHardeningTests: XCTestCase {
     func testProtectedWordIsNotDoubledWhenTheModelKeptIt() {
         // The model inserted "the" and capitalised the product name: nothing to restore
         XCTAssertEqual(
-            LocalGrammarLLM.restoreProtectedWords(
+            LocalGrammarLLM.puttingBackProtectedWords(
                 original: "open claude code",
                 corrected: "Open the Claude code.",
                 protectedWords: ["claude"]
@@ -393,6 +393,25 @@ final class LaunchHardeningTests: XCTestCase {
             "Open the Claude code."
         )
         // The model replaced the protected word with another one: the original comes back
+        XCTAssertEqual(
+            LocalGrammarLLM.puttingBackProtectedWords(
+                original: "i use ollama daily",
+                corrected: "I use llama daily.",
+                protectedWords: ["ollama"]
+            ),
+            "I use ollama daily."
+        )
+        // What the app offers after its check of every change (GrammarGuard): the invented "the"
+        // and the capital on the user's own word are dropped, and nothing is left to offer...
+        XCTAssertEqual(
+            LocalGrammarLLM.restoreProtectedWords(
+                original: "open claude code",
+                corrected: "Open the Claude code.",
+                protectedWords: ["claude"]
+            ),
+            "open claude code"
+        )
+        // ...while a repair ("i" -> "I") is offered, with the user's word as typed
         XCTAssertEqual(
             LocalGrammarLLM.restoreProtectedWords(
                 original: "i use ollama daily",

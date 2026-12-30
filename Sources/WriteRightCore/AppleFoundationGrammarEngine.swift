@@ -194,37 +194,27 @@ public final class AppleFoundationGrammarEngine {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             guard await Self.probeAvailability() else { return nil }
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.count >= 4 else { return nil }
-
-            // Hybrid Tier-1 + Prewarmed Apple FoundationModels
-            let hasTrailingPunct = trimmed.last.map { ".,?!;:".contains($0) } ?? false
-            let fed = hasTrailingPunct ? trimmed : (trimmed + " ")
-            let cleanedRaw = corrector.applyLiveCorrectionsToSentence(
-                fed,
-                personalDictionary: personalDictionary
+            // The typo fixer first, then the model, then the check of what it answered: the same
+            // steps as for a local model, in GrammarProofreader.suggestion.
+            let corrector = self.corrector
+            let standbyBox = self.standbyBox
+            return try await GrammarProofreader.suggestion(
+                for: text,
+                engine: .appleIntelligence,
+                personalDictionary: personalDictionary,
+                typoFixer: { GrammarProofreader.typoFixed($0, by: corrector, personalDictionary: personalDictionary) },
+                ask: { sent, _ in
+                    let start = Date()
+                    let session = standbyBox.takeSession()
+                    let options = GenerationOptions(temperature: 0.0)
+                    let response = try await session.respond(
+                        to: "<text_to_proofread>\(sent)</text_to_proofread>",
+                        options: options
+                    )
+                    let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
+                    return GrammarProofreader.Answer(content: response.content, finishReason: nil, latencyMs: latencyMs)
+                }
             )
-            let preCleaned = hasTrailingPunct
-                ? cleanedRaw
-                : (cleanedRaw.hasSuffix(" ") ? String(cleanedRaw.dropLast()) : cleanedRaw)
-
-            let start = Date()
-            let session = standbyBox.takeSession()
-            let options = GenerationOptions(temperature: 0.0)
-            let response = try await session.respond(
-                to: "<text_to_proofread>\(preCleaned)</text_to_proofread>",
-                options: options
-            )
-            let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
-            let llmCleaned = LocalGrammarLLM.sanitizeModelOutput(response.content, original: preCleaned)
-            var finalText = llmCleaned ?? preCleaned
-            finalText = LocalGrammarLLM.restoreProtectedWords(
-                original: trimmed,
-                corrected: finalText,
-                protectedWords: personalDictionary
-            )
-            guard finalText != trimmed else { return nil }
-            return GrammarCheckResult(original: trimmed, corrected: finalText, latencyMs: latencyMs)
         }
         #endif
         return nil

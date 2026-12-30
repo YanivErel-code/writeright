@@ -748,6 +748,8 @@ public final class FastTypoCorrector {
                     }
                 }
                 guard let candidate = chosen else { return nil }
+                // "vnext" is a name and not "next"
+                if Slip.isALetterInFront(of: candidate.lowercased(), typed: lower) { return nil }
                 let styled = applyCaseStyle(from: word, to: candidate)
                 return styled == word ? nil : styled
             }
@@ -759,6 +761,8 @@ public final class FastTypoCorrector {
         }
 
         guard let candidate = chosen else { return nil }
+        // "vnext" is a name and not "next"
+        if Slip.isALetterInFront(of: candidate.lowercased(), typed: lower) { return nil }
         let styled = applyCaseStyle(from: word, to: candidate)
         return styled == word ? nil : styled
     }

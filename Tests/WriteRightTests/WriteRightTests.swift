@@ -109,12 +109,22 @@ final class WriteRightTests: XCTestCase {
             "I want to package it "
         )
         XCTAssertEqual(
-            LocalGrammarLLM.restoreProtectedWords(
+            LocalGrammarLLM.puttingBackProtectedWords(
                 original: "run agy --model neon or use /compact before pushing to origin/main",
                 corrected: "Run away --model neon or use /compact before pushing to origin/main.",
                 protectedWords: AppSettings.defaultPersonalDictionary
             ),
             "Run agy --model neon or use /compact before pushing to origin/main."
+        )
+        // What the app offers for that reply: the command is as it was typed, and a capital and a
+        // full stop that come without any repair are not a suggestion.
+        XCTAssertEqual(
+            LocalGrammarLLM.restoreProtectedWords(
+                original: "run agy --model neon or use /compact before pushing to origin/main",
+                corrected: "Run away --model neon or use /compact before pushing to origin/main.",
+                protectedWords: AppSettings.defaultPersonalDictionary
+            ),
+            "run agy --model neon or use /compact before pushing to origin/main"
         )
     }
 

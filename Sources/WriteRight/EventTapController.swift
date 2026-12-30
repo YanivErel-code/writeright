@@ -736,68 +736,37 @@ public final class EventTapController: ObservableObject {
     /// falling back to KeystrokeBuffer in Terminal), runs local Gemma 4 proofreading,
     /// and shows inline red underlines + bottom-right `[✦ 1]` badge that pop the card on hover!
     public func proofreadText(_ text: String) async throws -> GrammarCheckResult? {
+        let personalDictionary = settings.personalDictionary
         if llamaManager.isUsingAppleIntelligence {
             appleEngine.prewarmStandby()
-            return try await appleEngine.proofread(text, personalDictionary: settings.personalDictionary)
+            return try await appleEngine.proofread(text, personalDictionary: personalDictionary)
         }
         // Only ever send text to the server process this app started and is still running
         guard llamaManager.isServing else { return nil }
         let serverPort = llamaManager.port
         let serverKey = llamaManager.apiKey
-        let isFineTunedGEC = llamaManager.modelPath.lowercased().contains("writeright-gemma3-270m-gec")
-            || settings.modelPath.lowercased().contains("writeright-gemma3-270m-gec")
-        if isFineTunedGEC {
-            // Hybrid Tier-1 + Fine-Tuned 270M zero-shot (~46 ms):
-            // Pre-clean unambiguous dictionary/QWERTY slips so pasted drafts & Playground inputs
-            // receive the same Hybrid accuracy as live Space-triggered typing.
-            let trimmedOrig = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmedOrig.count >= 4 else { return nil }
-            let hasTrailingPunct = trimmedOrig.last.map { ".,?!;:".contains($0) } ?? false
-            let fed = hasTrailingPunct ? trimmedOrig : (trimmedOrig + " ")
-            // This sentence is on its way to the model in any case, so the fixer may ask it
-            // about a word of it, whatever the switch for suggestions says.
-            let cleanedRaw = judgeAccess.whileCleaningForProofread {
-                corrector.applyLiveCorrectionsToSentence(
-                    fed,
-                    personalDictionary: settings.personalDictionary
-                )
+        let corrector = self.corrector
+        let localLLM = self.localLLM
+        let judgeAccess = self.judgeAccess
+        // Every step from here to the suggestion (the typo fixer first for the bundled model,
+        // what is sent and how, the check of the reply) is GrammarProofreader.suggestion.
+        return try await GrammarProofreader.suggestion(
+            for: text,
+            engine: .localModel(served: llamaManager.modelPath, chosen: settings.modelPath),
+            personalDictionary: personalDictionary,
+            // This sentence is on its way to the model in any case, so the fixer may ask it about a
+            // word of it, whatever the switch for suggestions says.
+            typoFixer: { typed in
+                judgeAccess.whileCleaningForProofread {
+                    GrammarProofreader.typoFixed(typed, by: corrector, personalDictionary: personalDictionary)
+                }
+            },
+            ask: { sent, withExamples in
+                try await judgeAccess.whileProofreading {
+                    try await localLLM.reply(to: sent, port: serverPort, apiKey: serverKey, includeFewShot: withExamples)
+                }
             }
-            let preCleaned = hasTrailingPunct
-                ? cleanedRaw
-                : (cleanedRaw.hasSuffix(" ") ? String(cleanedRaw.dropLast()) : cleanedRaw)
-
-            let llmResult = try await judgeAccess.whileProofreading {
-                try await localLLM.proofread(
-                    preCleaned,
-                    port: serverPort,
-                    apiKey: serverKey,
-                    includeFewShot: false
-                )
-            }
-            var finalText = llmResult?.corrected ?? preCleaned
-            finalText = LocalGrammarLLM.restoreProtectedWords(
-                original: trimmedOrig,
-                corrected: finalText,
-                protectedWords: settings.personalDictionary
-            )
-            guard finalText != trimmedOrig else { return nil }
-            return GrammarCheckResult(
-                original: trimmedOrig,
-                corrected: finalText,
-                latencyMs: llmResult?.latencyMs ?? 1
-            )
-        }
-        let answer = try await judgeAccess.whileProofreading {
-            try await localLLM.proofread(text, port: serverPort, apiKey: serverKey, includeFewShot: true)
-        }
-        guard let rawRes = answer else { return nil }
-        let protected = LocalGrammarLLM.restoreProtectedWords(
-            original: rawRes.original,
-            corrected: rawRes.corrected,
-            protectedWords: settings.personalDictionary
         )
-        guard protected != rawRes.original else { return nil }
-        return GrammarCheckResult(original: rawRes.original, corrected: protected, latencyMs: rawRes.latencyMs)
     }
 
     public func inspectFocusedField(delayMs: Int, preferAXField: Bool) {

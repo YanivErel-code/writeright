@@ -1,0 +1,661 @@
+import Foundation
+
+/// The word lists GrammarGuard works from, kept in one place as data.
+///
+/// Nothing here decides anything by itself: GrammarGuard.swift holds the rules, this file holds the
+/// words the rules are about. Everything is lower case.
+enum GrammarGuardData {
+    // MARK: Words that are mistaken for each other
+
+    /// Correctly spelt words that are written in place of one another. A swap inside one group is the
+    /// only way a correctly spelt word may become a different word (besides a grammatical form of
+    /// itself). The check cannot tell which member the sentence needs: it only knows that the swap is
+    /// a known slip and not an invention.
+    static let confusableGroups: [[String]] = [
+        // Sound alike or look alike
+        ["their", "there", "they're"], ["your", "you're"], ["its", "it's"], ["whose", "who's"],
+        ["to", "too"], ["too", "two"], ["then", "than"], ["piece", "peace"], ["affect", "effect"],
+        ["accept", "except"], ["advice", "advise"], ["brake", "break"], ["hear", "here"],
+        ["know", "no"], ["knew", "new"], ["passed", "past"], ["weak", "week"],
+        ["right", "write"], ["bare", "bear"], ["plain", "plane"], ["are", "our"], ["hour", "our"],
+        ["desert", "dessert"], ["lose", "loose"], ["weather", "whether"], ["were", "where"],
+        ["were", "we're"], ["wear", "where"], ["which", "witch"], ["principal", "principle"],
+        ["stationary", "stationery"], ["complement", "compliment"], ["allowed", "aloud"],
+        ["board", "bored"], ["buy", "by", "bye"], ["site", "sight", "cite"], ["coarse", "course"],
+        ["fair", "fare"], ["for", "four"], ["hole", "whole"], ["meat", "meet"], ["one", "won"],
+        ["pair", "pear"], ["peak", "peek"], ["poor", "pour"], ["role", "roll"], ["sale", "sail"],
+        ["scene", "seen"], ["sea", "see"], ["some", "sum"], ["son", "sun"], ["steal", "steel"],
+        ["tail", "tale"], ["wait", "weight"], ["waist", "waste"], ["way", "weigh"],
+        ["wood", "would"], ["lead", "led"], ["heard", "herd"], ["threw", "through"],
+        ["breath", "breathe"], ["ensure", "insure"], ["choose", "chose"], ["cloths", "clothes"],
+        ["mail", "male"], ["night", "knight"], ["great", "grate"], ["leak", "leek"],
+        ["flour", "flower"], ["dear", "deer"], ["die", "dye"], ["idle", "idol"],
+        ["patience", "patients"], ["presence", "presents"], ["sole", "soul"], ["vain", "vein"],
+        ["wander", "wonder"], ["aisle", "isle"], ["altar", "alter"], ["capital", "capitol"],
+        ["council", "counsel"], ["discreet", "discrete"], ["elicit", "illicit"], ["lightning", "lightening"],
+        ["precede", "proceed"], ["personal", "personnel"], ["lay", "lie"],
+        ["farther", "further"], ["later", "latter"], ["moral", "morale"], ["access", "excess"],
+        ["adapt", "adopt"], ["addition", "edition"], ["allusion", "illusion"], ["ascent", "assent"],
+        ["bazaar", "bizarre"], ["berth", "birth"], ["born", "borne"], ["cereal", "serial"],
+        ["chord", "cord"], ["currant", "current"], ["decent", "descent"], ["device", "devise"],
+        ["dual", "duel"], ["emigrate", "immigrate"], ["eminent", "imminent"], ["envelop", "envelope"],
+        ["formally", "formerly"], ["forth", "fourth"], ["hoard", "horde"], ["loath", "loathe"],
+        ["miner", "minor"], ["pedal", "peddle"], ["pole", "poll"], ["pray", "prey"],
+        ["shear", "sheer"], ["suit", "suite"], ["taught", "taut"], ["waive", "wave"],
+        ["yoke", "yolk"], ["sense", "since"], ["seam", "seem"], ["bean", "been"],
+        ["quiet", "quit"], ["collage", "college"], ["corps", "corpse"],
+        ["conscience", "conscious"], ["lessen", "lesson"], ["cue", "queue"], ["flair", "flare"],
+        ["heal", "heel"], ["made", "maid"], ["pain", "pane"], ["rap", "wrap"],
+        ["ring", "wring"], ["road", "rode"], ["sore", "soar"], ["stake", "steak"],
+        // One slip of the fingers apart
+        ["form", "from"], ["of", "off"], ["an", "and"], ["thing", "think"], ["quite", "quiet"],
+        ["quit", "quite"], ["trail", "trial"], ["angel", "angle"], ["dairy", "diary"],
+        ["casual", "causal"], ["expect", "except"], ["united", "untied"], ["though", "through"],
+        ["though", "thought"], ["thorough", "through"], ["bought", "brought"],
+        ["internal", "eternal"], ["tracking", "tracing"],
+        // Grammar pairs
+        ["a", "an"], ["this", "these"], ["that", "those"], ["i", "me"], ["he", "him"],
+        ["she", "her"], ["we", "us"], ["they", "them"], ["who", "whom"], ["of", "have"],
+        ["you", "your"],
+        // A contraction and the word it turns into without its apostrophe
+        ["lets", "let's"], ["cant", "can't"], ["wont", "won't"], ["ill", "i'll"], ["well", "we'll"],
+        ["hell", "he'll"], ["shell", "she'll"], ["id", "i'd"], ["wed", "we'd"], ["shed", "she'd"],
+        ["were", "we're"], ["thats", "that's"], ["whats", "what's"],
+    ]
+
+    /// A rare word that is nearly always a slip for a common one. It may become the common word;
+    /// the common word never becomes the rare one.
+    static let rareWordFor: [String: Set<String>] = [
+        "wether": ["weather", "whether"], "pas": ["pass"], "tonite": ["tonight"], "nite": ["night"],
+        "pleas": ["please"], "thru": ["through"],
+    ]
+
+    /// Everyday words and the rarer word that sounds or looks like them. The everyday word is what
+    /// was meant when it was typed: "minor" does not become "miner". The other way round is a repair.
+    static let rareNeighbours: [String: Set<String>] = [
+        "proceed": ["precede"], "minor": ["miner"], "access": ["excess"], "later": ["latter"],
+        "college": ["collage"], "current": ["currant"], "course": ["coarse"], "born": ["borne"],
+        "which": ["witch"], "night": ["knight"], "great": ["grate"], "made": ["maid"],
+        "dear": ["deer"], "been": ["bean"], "seem": ["seam"], "taught": ["taut"], "personal": ["personnel"],
+        "lesson": ["lessen"], "birth": ["berth"], "envelope": ["envelop"], "capital": ["capitol"],
+        // Which of the two is a matter of fact, not of spelling
+        "emigrate": ["immigrate"], "immigrate": ["emigrate"],
+    ]
+
+    /// Misspellings that can mean one word only, although another one looks as close.
+    static let settledSpellings: [String: String] = ["serius": "serious", "seriuos": "serious", "serios": "serious"]
+
+    /// Three letters people type on purpose, each one letter away from a word.
+    static let shortForms: Set<String> = [
+        "pls", "plz", "thx", "tbh", "idk", "ppl", "abt", "rly", "srs", "nvm", "omw", "irl", "smh", "tho", "cuz",
+        "brb", "imo", "msg", "tmp", "usr", "src", "img", "env", "cfg", "ctx", "btn", "pkg", "req", "res", "ref",
+        "str", "int", "len", "num", "idx", "ptr", "lib", "bin", "dev", "svc", "mgr", "mgmt", "qty", "amt", "avg",
+        "min", "max", "col", "tbl", "val", "var", "arg", "cmd", "dir", "doc", "ext", "gen", "hrs", "mos", "wks",
+    ]
+
+    /// Short forms written with a full stop that does not end the sentence.
+    static let abbreviationsWithAStop: Set<String> = [
+        "a.m.", "p.m.", "e.g.", "i.e.", "vs.", "mr.", "mrs.", "ms.", "dr.", "prof.", "approx.", "dept.",
+    ]
+
+    /// Words that say whose something is and stand alone. None of them is a plural.
+    static let standalonePossessives: Set<String> = ["hers", "ours", "yours", "theirs", "mine"]
+
+    /// Words that say whose something is. "its" in front of one is "it's".
+    static let possessives: Set<String> = [
+        "my", "your", "his", "her", "our", "their", "mine", "yours", "hers", "ours", "theirs",
+    ]
+
+    /// What follows "it's time": "to go", "we left", "for lunch".
+    static let afterItsTime: Set<String> = [
+        "to", "for", "i", "you", "he", "she", "we", "they", "the", "that", "someone", "somebody", "everyone",
+    ]
+
+    static let objectPronouns: Set<String> = ["me", "him", "her", "us", "them"]
+
+    /// The pairs of the groups above that are grammar and not sound: which one is right depends
+    /// on the words next to it, so such a swap does not stand without the rest of the change.
+    static let grammarPairWords: Set<String> = [
+        "a", "an", "this", "these", "that", "those", "i", "me", "he", "him", "she", "her", "we",
+        "us", "they", "them", "who", "whom", "of", "have", "you", "your",
+    ]
+
+    /// True when the two words are members of one group, or the same form of two members
+    /// ("compliments" and "complements", "losing" and "loosing").
+    static func areConfused(_ typed: String, _ proposed: String) -> Bool {
+        if confusablePartners[typed]?.contains(proposed) == true { return true }
+        for ending in ["s", "es", "ed", "d", "ing"] where typed.hasSuffix(ending) && proposed.hasSuffix(ending) {
+            let x = String(typed.dropLast(ending.count)), y = String(proposed.dropLast(ending.count))
+            guard x.count >= 3, y.count >= 3, x != y else { continue }
+            for (first, second) in [(x, y), (x + "e", y + "e")] where confusablePartners[first]?.contains(second) == true {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Words that may stand in front of the sentence proper: "so what do you think", "hey are
+    /// you coming", "ok but why". What a sentence is (a question, a statement) is read behind them.
+    static let wordsBeforeTheSentenceProper: Set<String> = [
+        "so", "and", "but", "or", "hey", "ok", "okay", "well", "also", "hi", "hello", "sorry",
+        "please", "oh", "yes", "yeah", "anyway", "actually", "btw", "um", "now", "then", "plus",
+    ]
+
+    /// For every word, the words it may be swapped with.
+    static let confusablePartners: [String: Set<String>] = {
+        var partners: [String: Set<String>] = [:]
+        for group in confusableGroups {
+            for word in group {
+                partners[word, default: []].formUnion(group.filter { $0 != word })
+            }
+        }
+        return partners
+    }()
+
+    /// Words that are most often a contraction typed without its apostrophe. Such a word is turned
+    /// into its contraction or left alone: "lets" must not become "let".
+    static let apostropheLessContractions: Set<String> = ["lets", "its"]
+
+    /// Misspellings that stand between two confused words: "youre" is "your" with a letter too
+    /// many or "you're" without its apostrophe. Only the sentence can tell which, so the check
+    /// leaves the word to the user.
+    static let betweenTwoConfusedWords: Set<String> = ["youre", "whos"]
+
+    /// A negated helper verb typed without its apostrophe, and how it is spelt.
+    static let negationsWithoutApostrophe: [String: String] = [
+        "dont": "don't", "doesnt": "doesn't", "didnt": "didn't", "isnt": "isn't", "arent": "aren't",
+        "wasnt": "wasn't", "werent": "weren't", "hasnt": "hasn't", "havent": "haven't",
+        "hadnt": "hadn't", "couldnt": "couldn't", "wouldnt": "wouldn't", "shouldnt": "shouldn't",
+        "cant": "can't", "wont": "won't",
+    ]
+
+    // MARK: Forms of one word
+
+    /// Verbs whose forms cannot be worked out from their endings: base, past, past participle.
+    static let irregularVerbs: [(base: String, past: String, participle: String)] = [
+        ("arise", "arose", "arisen"), ("awake", "awoke", "awoken"), ("bear", "bore", "borne"),
+        ("beat", "beat", "beaten"), ("become", "became", "become"), ("begin", "began", "begun"),
+        ("bend", "bent", "bent"), ("bet", "bet", "bet"), ("bind", "bound", "bound"),
+        ("bite", "bit", "bitten"), ("bleed", "bled", "bled"), ("blow", "blew", "blown"),
+        ("break", "broke", "broken"), ("bring", "brought", "brought"), ("build", "built", "built"),
+        ("burst", "burst", "burst"), ("buy", "bought", "bought"), ("cast", "cast", "cast"),
+        ("catch", "caught", "caught"), ("choose", "chose", "chosen"), ("come", "came", "come"),
+        ("cost", "cost", "cost"), ("cut", "cut", "cut"), ("deal", "dealt", "dealt"),
+        ("dig", "dug", "dug"), ("do", "did", "done"), ("draw", "drew", "drawn"),
+        ("drink", "drank", "drunk"), ("drive", "drove", "driven"), ("eat", "ate", "eaten"),
+        ("fall", "fell", "fallen"), ("feed", "fed", "fed"), ("feel", "felt", "felt"),
+        ("fight", "fought", "fought"), ("find", "found", "found"), ("fly", "flew", "flown"),
+        ("forget", "forgot", "forgotten"), ("forgive", "forgave", "forgiven"),
+        ("freeze", "froze", "frozen"), ("get", "got", "gotten"), ("give", "gave", "given"),
+        ("go", "went", "gone"), ("grow", "grew", "grown"), ("hang", "hung", "hung"),
+        ("have", "had", "had"), ("hear", "heard", "heard"), ("hide", "hid", "hidden"),
+        ("hit", "hit", "hit"), ("hold", "held", "held"), ("hurt", "hurt", "hurt"),
+        ("keep", "kept", "kept"), ("know", "knew", "known"), ("lay", "laid", "laid"),
+        ("lead", "led", "led"), ("leave", "left", "left"), ("lend", "lent", "lent"),
+        ("let", "let", "let"), ("lie", "lay", "lain"), ("lose", "lost", "lost"),
+        ("make", "made", "made"), ("mean", "meant", "meant"), ("meet", "met", "met"),
+        ("pay", "paid", "paid"), ("put", "put", "put"), ("quit", "quit", "quit"),
+        ("read", "read", "read"), ("ride", "rode", "ridden"), ("ring", "rang", "rung"),
+        ("rise", "rose", "risen"), ("run", "ran", "run"), ("say", "said", "said"),
+        ("see", "saw", "seen"), ("seek", "sought", "sought"), ("sell", "sold", "sold"),
+        ("send", "sent", "sent"), ("set", "set", "set"), ("shake", "shook", "shaken"),
+        ("shine", "shone", "shone"), ("shoot", "shot", "shot"), ("show", "showed", "shown"),
+        ("shut", "shut", "shut"), ("sing", "sang", "sung"), ("sink", "sank", "sunk"),
+        ("sit", "sat", "sat"), ("sleep", "slept", "slept"), ("slide", "slid", "slid"),
+        ("speak", "spoke", "spoken"), ("spend", "spent", "spent"), ("split", "split", "split"),
+        ("spread", "spread", "spread"), ("stand", "stood", "stood"), ("steal", "stole", "stolen"),
+        ("stick", "stuck", "stuck"), ("strike", "struck", "struck"), ("swear", "swore", "sworn"),
+        ("sweep", "swept", "swept"), ("swim", "swam", "swum"), ("swing", "swung", "swung"),
+        ("take", "took", "taken"), ("teach", "taught", "taught"), ("tear", "tore", "torn"),
+        ("tell", "told", "told"), ("think", "thought", "thought"), ("throw", "threw", "thrown"),
+        ("understand", "understood", "understood"), ("wake", "woke", "woken"),
+        ("wear", "wore", "worn"), ("win", "won", "won"), ("write", "wrote", "written"),
+    ]
+
+    /// The present forms of "be" and its past forms. A swap inside one set is agreement.
+    static let bePresent: Set<String> = ["am", "is", "are"]
+    static let bePast: Set<String> = ["was", "were"]
+
+    // MARK: What stands before or after a word
+
+    /// After one of these a verb stands in its base form ("didn't know", "to see").
+    static let baseFormCallers: Set<String> = [
+        "do", "does", "did", "don't", "doesn't", "didn't", "can", "can't", "cannot", "could",
+        "couldn't", "will", "won't", "would", "wouldn't", "should", "shouldn't", "must", "may",
+        "might", "shall", "to", "let's",
+    ]
+
+    /// After one of these a verb stands in its past participle ("has gone").
+    static let participleCallers: Set<String> = [
+        "have", "has", "had", "having", "haven't", "hasn't", "hadn't", "i've", "you've", "we've",
+        "they've", "should've", "could've", "would've",
+    ]
+
+    /// Forms of "be", with the contractions that end in one.
+    static let beForms: Set<String> = [
+        "am", "is", "are", "was", "were", "be", "been", "being", "isn't", "aren't", "wasn't",
+        "weren't", "i'm", "you're", "we're", "they're", "he's", "she's", "it's", "that's",
+        "there's", "who's", "what's",
+    ]
+
+    /// After one of these a verb may stand in its -ing form ("forward to hearing", "after leaving").
+    static let ingFormCallers: Set<String> = [
+        "for", "of", "by", "about", "without", "after", "before", "from", "in", "on", "at",
+    ]
+
+    /// Words that say the sentence is about the past. Only then may a verb be moved into the past.
+    static let pastMarkers: Set<String> = [
+        "yesterday", "ago", "was", "were", "did", "had", "wasn't", "weren't", "didn't", "hadn't",
+    ]
+    /// "last" counts as such a word when one of these follows it.
+    static let timeNounsAfterLast: Set<String> = [
+        "night", "week", "month", "year", "time", "weekend", "evening", "summer", "winter",
+        "spring", "autumn", "fall", "monday", "tuesday", "wednesday", "thursday", "friday",
+        "saturday", "sunday",
+    ]
+
+    // MARK: Small grammar words that may be added or removed
+
+    static let articles: Set<String> = ["a", "an", "the"]
+
+    /// Small words that stand twice only by mistake ("the the", "to to"). A word that carries
+    /// meaning may be repeated on purpose ("very very", "no no"), "had had" and "that that" are
+    /// good English, and a word that closes one phrase and opens the next stands twice by right
+    /// ("turn it on on Monday", "log in in the morning", "what it is is a mess", "gave her her
+    /// keys", "should not not"): none of those is ever removed.
+    static let wordsDoubledByMistake: Set<String> = ["the", "a", "an", "and", "or", "of", "to", "for", "we", "they", "my", "your", "our", "their", "be"]
+
+    /// "The" in front of one of these was typed by mistake ("the there", "the my").
+    static let neverAfterThe: Set<String> = [
+        "there", "their", "this", "that", "these", "those", "my", "your", "his", "our",
+    ]
+    /// "A" and "an" are letters too ("plan a is cheaper", "option a that works"): they are removed
+    /// only in front of a word that leaves no doubt.
+    static let neverAfterA: Set<String> = ["my", "your", "his", "our", "their", "these", "those"]
+
+    /// A word that already says "more" or "most" by itself ("more better").
+    static let irregularComparatives: Set<String> = ["better", "worse", "best", "worst", "less", "least"]
+
+    /// After one of these there is no "to" ("can to go").
+    static let modals: Set<String> = ["can", "could", "will", "would", "should", "must", "may", "might"]
+
+    /// Words that are never written without an article in front: the article that belongs there.
+    static let articleCalledFor: [String: String] = ["same": "the", "lot": "a", "couple": "a"]
+
+    /// Words after which an article is not missing, because they already do its work.
+    static let determiners: Set<String> = [
+        "a", "an", "the", "this", "that", "these", "those", "my", "your", "his", "her", "its",
+        "our", "their", "some", "any", "no", "every", "each", "whole", "awful", "quite",
+    ]
+
+    /// The form of "be" that goes with a pronoun, now and in the past.
+    static let beAfterPronoun: [String: Set<String>] = [
+        "i": ["am", "was"], "he": ["is", "was"], "she": ["is", "was"], "it": ["is", "was"],
+        "you": ["are", "were"], "we": ["are", "were"], "they": ["are", "were"],
+    ]
+
+    /// After one of these a verb follows with "to" ("want to go").
+    static let toInfinitiveCallers: Set<String> = [
+        "want", "wants", "wanted", "going", "trying", "tried", "supposed", "able", "used",
+        "decided", "hoping", "planning", "forgot",
+    ]
+
+    /// Verbs that are not also an everyday noun or adjective. "To" is added only in front of one
+    /// of these ("want go" -> "want to go"), never in front of "help", "home", "work" or "call",
+    /// where it would change who does what.
+    static let plainVerbs: Set<String> = [
+        "go", "be", "have", "do", "see", "get", "make", "know", "take", "come", "give", "find",
+        "tell", "ask", "say", "eat", "buy", "sell", "send", "bring", "keep", "let", "leave",
+        "meet", "pay", "read", "write", "learn", "speak", "hear", "listen", "stay", "finish",
+        "live", "sit", "win", "lose", "choose", "grow", "understand", "remember", "forget",
+        "believe", "decide", "agree", "become", "begin", "continue", "explain", "describe",
+        "discuss", "include", "receive", "provide", "consider", "happen", "arrive", "allow",
+        "apply", "avoid", "prepare", "cancel", "confirm", "try", "use", "open", "close", "wait",
+        "talk", "think", "feel", "seem", "put", "spend", "teach", "throw", "wear", "carry",
+        "follow", "create", "add", "remove", "delete", "install", "update", "fix", "solve",
+        "watch", "play", "move", "turn", "start", "stop", "run", "walk", "drive", "cook",
+        "clean", "wash", "sleep", "study", "check", "show", "join",
+    ]
+
+    /// Words that end in "ing" and are not the -ing form of a verb.
+    static let notAnIngForm: Set<String> = [
+        "thing", "king", "ring", "sing", "wing", "bring", "string", "spring", "sting", "swing",
+        "sling", "cling", "fling", "wring", "ding", "ping", "during", "morning", "evening",
+        "nothing", "something", "anything", "everything", "ceiling", "sibling", "darling",
+        "pudding", "wedding", "building", "meeting", "feeling",
+    ]
+
+    /// Words that end in "s" and are a word of their own, not the plural or the -s form of the
+    /// word without it: "news" is not "new", "glasses" are not "glass".
+    static let notAnSForm: Set<String> = [
+        "news", "glasses", "thanks", "regards", "means", "maths", "clothes", "goods", "customs",
+        "series", "species", "always", "sometimes", "perhaps", "besides", "towards", "afterwards",
+        "pants", "jeans", "scissors", "physics", "politics", "economics", "mathematics",
+        "headquarters", "as", "has", "was", "is", "his", "its", "this", "us", "yes", "plus",
+        "bus", "gas", "lens", "does", "goes", "lots", "savings", "contents", "arms", "manners",
+        "odds", "woods", "works", "looks", "brains", "spirits", "wages",
+    ]
+
+    /// Nouns that stay as they are behind a number: "twenty percent", "five thousand".
+    static let countedWithoutPlural: Set<String> = [
+        "percent", "hundred", "thousand", "million", "billion", "dozen", "foot", "head", "fish",
+        "sheep", "deer", "aircraft", "series", "species",
+    ]
+
+    /// Words that end in "ed" and are not the past of a verb.
+    static let notAPastForm: Set<String> = [
+        "need", "feed", "seed", "weed", "speed", "bleed", "breed", "indeed", "hundred", "sacred",
+        "naked", "wicked", "kindred", "exceed", "proceed", "succeed", "agreed",
+    ]
+
+    /// Plurals that do not end in "s", and their singular.
+    static let irregularPlurals: [String: String] = [
+        "children": "child", "men": "man", "women": "woman", "people": "person", "feet": "foot",
+        "teeth": "tooth", "mice": "mouse", "geese": "goose",
+    ]
+
+    /// Words after which a noun stands in the singular.
+    static let singularDeterminers: Set<String> = ["a", "an", "one", "every", "each", "another", "this", "that"]
+
+    /// Words after which a noun stands in the plural: every number above one, and these.
+    static let pluralQuantifiers: Set<String> = [
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+        "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred",
+        "thousand", "million", "billion", "dozen", "several", "many", "few", "both", "these",
+        "those", "multiple", "various", "numerous",
+    ]
+
+    /// Subjects that take the -s form of a verb, and subjects that take the base form.
+    static let singularSubjects: Set<String> = [
+        "he", "she", "it", "this", "that", "everyone", "everybody", "someone", "somebody",
+        "anyone", "anybody", "nobody", "everything", "something", "nothing",
+    ]
+    static let pluralSubjects: Set<String> = ["i", "you", "we", "they", "these", "those"]
+
+    /// A small adverb that may stand between a subject and its verb, or between "have" and a
+    /// participle ("my Mac only gets", "have already eaten").
+    static let adverbsBetween: Set<String> = [
+        "only", "also", "just", "still", "always", "never", "often", "usually", "really",
+        "already", "even", "ever", "now", "not", "recently", "finally", "almost",
+    ]
+
+    /// Words that are never the noun a sentence is about: nothing after one of them is read as
+    /// "noun, then its verb".
+    static let notANoun: Set<String> = [
+        "a", "an", "the", "this", "that", "these", "those", "my", "your", "his", "her", "its",
+        "our", "their", "and", "or", "but", "so", "if", "when", "while", "because",
+        "to", "for", "of", "in", "on", "at", "with", "from", "by", "about", "into", "as", "than",
+        "then", "not", "no", "yes", "very", "too", "also", "just", "only", "still", "really",
+        "is", "are", "am", "was", "were", "be", "been", "being", "do", "does", "did", "have",
+        "has", "had", "can", "could", "will", "would", "should", "must", "may", "might", "i",
+        "you", "we", "they", "he", "she", "it", "me", "him", "us", "them", "who", "what",
+        "which", "where", "why", "how", "there", "here", "go", "get", "make", "let", "all",
+        "some", "any", "every", "each", "more", "most", "much", "many", "now", "today",
+    ]
+
+    /// Words that open a clause: what follows one of them starts a new part of the sentence.
+    static let clauseOpeners: Set<String> = [
+        "and", "but", "or", "so", "because", "that", "if", "when", "while", "since", "though",
+        "although", "then", "until", "before", "after", "once", "which", "who", "where",
+    ]
+
+    /// Words a clause may start with before its subject: "I think its fine", "ok lets go".
+    static let leadIns: Set<String> = [
+        "and", "but", "or", "so", "because", "that", "if", "when", "then", "since", "while",
+        "though", "although", "think", "hope", "guess", "know", "said", "say", "sure", "ok",
+        "okay", "yes", "yeah", "no", "well", "hey", "oh", "now", "maybe", "also", "plus",
+        "hi", "hello", "sorry", "please", "anyway", "actually", "btw", "um",
+    ]
+
+    /// A clause that opens with one of these, with its verb right behind, may be moved into the
+    /// past when the clause before it speaks of the past ("we were at the park when it start raining").
+    static let pastCarriers: Set<String> = ["when", "while", "until", "before", "after", "once"]
+
+    /// Words that say a clause speaks of now: its verb is not moved into the past.
+    static let presentWords: Set<String> = [
+        "now", "currently", "usually", "always", "today", "tomorrow", "every", "often", "sometimes",
+    ]
+
+    /// "To" is followed by the -ing form only after one of these ("look forward to hearing").
+    static let ingAfterTo: Set<String> = ["forward", "addition", "committed", "dedicated", "opposed"]
+    /// ...and after these when a form of "be" or "get" stands in front ("am used to working").
+    static let ingAfterBeTo: Set<String> = ["used", "accustomed"]
+
+    // MARK: Sentences
+
+    /// Question words. A sentence that opens with one is a question, with the exceptions the
+    /// rules name ("what a day", "when I get home, ...").
+    static let questionWords: Set<String> = [
+        "who", "what", "when", "where", "why", "how", "which", "whose", "whom",
+        "what's", "who's", "where's", "how's", "when's", "why's",
+        "whats", "whos", "wheres", "hows",
+    ]
+
+    /// Helper verbs that open a question when a subject follows ("is it", "could you"), and
+    /// leave it open otherwise ("is fine", "could be").
+    static let questionVerbs: Set<String> = [
+        "is", "are", "am", "was", "were", "does", "did", "could", "would", "should", "shall",
+        "isn't", "aren't", "wasn't", "weren't", "doesn't", "didn't", "couldn't", "wouldn't",
+        "shouldn't",
+    ]
+
+    /// Helper verbs that open an order as often as a question ("do it now", "have fun",
+    /// "don't touch"): a question only when a subject follows ("do you", "have they").
+    static let questionOrOrderVerbs: Set<String> = [
+        "do", "don't", "have", "haven't", "has", "hasn't", "had", "hadn't", "can", "can't",
+        "will", "won't", "may", "might", "must",
+    ]
+    /// Of these, the ones an order opens with: "do it", "have the report ready".
+    static let orderVerbs: Set<String> = ["do", "don't", "have", "had"]
+
+    /// What stands behind the verb in a question: "do YOU", "is THERE", "has ANYONE".
+    static let questionSubjects: Set<String> = [
+        "i", "you", "we", "they", "he", "she", "there", "anyone", "anybody", "someone",
+        "somebody", "everyone", "everybody", "any",
+    ]
+    static let pointingWords: Set<String> = ["it", "this", "that", "these", "those"]
+
+    /// Sentences that open like this may be a question with its first words left out ("any news",
+    /// "you coming", "still there"): the check cannot tell, so they get no closing mark at all.
+    static let maybeQuestionOpeners: Set<String> = [
+        "any", "anyone", "anybody", "anything", "still", "got", "need", "want", "wanna",
+        "coming", "going", "ready", "really", "sure", "right", "everything", "everyone",
+    ]
+
+    /// What "how" asks about: "how much", "how do".
+    static let afterHowInAQuestion: Set<String> = [
+        "do", "does", "did", "is", "are", "was", "were", "can", "could", "will", "would",
+        "should", "much", "many", "long", "far", "often", "old", "about", "come", "big", "soon",
+        "late", "bad", "hard", "fast", "have", "has", "am",
+    ]
+
+    /// Capital letters that are a word and not a code: these may be proofread like any other word
+    /// only when the dictionary knows them in small letters as well. The rest stay as typed.
+    static let alwaysProtectedCapitals: Set<String> = ["todo", "fixme", "wip", "asap", "fyi", "eta", "tbd", "ok"]
+
+    // MARK: Apostrophes
+
+    /// A contraction typed without its apostrophe, and how it is spelt. An apostrophe is put
+    /// into these forms and into no other word: never into a plural ("cats" is not "cat's").
+    static let contractionsWithoutApostrophe: [String: String] = [
+        "dont": "don't", "doesnt": "doesn't", "didnt": "didn't", "isnt": "isn't", "arent": "aren't",
+        "wasnt": "wasn't", "werent": "weren't", "hasnt": "hasn't", "havent": "haven't",
+        "hadnt": "hadn't", "couldnt": "couldn't", "wouldnt": "wouldn't", "shouldnt": "shouldn't",
+        "cant": "can't", "wont": "won't", "mustnt": "mustn't", "aint": "ain't",
+        "im": "i'm", "ive": "i've", "youre": "you're", "youve": "you've", "youll": "you'll",
+        "youd": "you'd", "theyre": "they're", "theyve": "they've", "theyll": "they'll",
+        "theyd": "they'd", "weve": "we've", "hes": "he's", "shes": "she's", "thats": "that's",
+        "whats": "what's", "theres": "there's", "heres": "here's", "wheres": "where's",
+        "whos": "who's", "hows": "how's", "lets": "let's", "its": "it's", "itll": "it'll",
+        "ill": "i'll", "id": "i'd", "well": "we'll", "were": "we're", "wed": "we'd",
+        "hell": "he'll", "shell": "she'll", "shed": "she'd", "oclock": "o'clock",
+        "hed": "he'd", "itd": "it'd", "thatll": "that'll", "couldve": "could've",
+        "wouldve": "would've", "shouldve": "should've", "mightve": "might've",
+    ]
+
+    /// Of these, the ones that are a word of their own without the apostrophe ("well", "shell",
+    /// "id"). They become the contraction only where a clause opens and a verb follows.
+    static let contractionsThatAreWords: Set<String> = [
+        "well", "were", "ill", "hell", "shell", "shed", "wed", "id", "lets", "its",
+    ]
+
+    /// A contraction and the two words it stands for. A model that answers "you are" for "your"
+    /// repaired "your" to "you're" and wrote it out: the two words are accepted together or not at all.
+    static let writtenOut: [String: [[String]]] = [
+        "you're": [["you", "are"]], "they're": [["they", "are"]], "we're": [["we", "are"]],
+        "it's": [["it", "is"], ["it", "has"]], "that's": [["that", "is"]],
+        "what's": [["what", "is"]], "who's": [["who", "is"]], "where's": [["where", "is"]],
+        "how's": [["how", "is"]], "there's": [["there", "is"]], "here's": [["here", "is"]],
+        "he's": [["he", "is"]], "she's": [["she", "is"]], "i'm": [["i", "am"]],
+        "let's": [["let", "us"]], "i'll": [["i", "will"]], "we'll": [["we", "will"]],
+        "i've": [["i", "have"]], "we've": [["we", "have"]], "you've": [["you", "have"]],
+        "they've": [["they", "have"]], "don't": [["do", "not"]], "doesn't": [["does", "not"]],
+        "didn't": [["did", "not"]], "isn't": [["is", "not"]], "aren't": [["are", "not"]],
+        "wasn't": [["was", "not"]], "weren't": [["were", "not"]], "won't": [["will", "not"]],
+        "can't": [["can", "not"]], "couldn't": [["could", "not"]], "wouldn't": [["would", "not"]],
+        "shouldn't": [["should", "not"]], "haven't": [["have", "not"]], "hasn't": [["has", "not"]],
+    ]
+
+    // MARK: Which word of a group the sentence calls for
+
+    /// What follows "you're", "they're", "we're" and "it's" (besides an -ing form): a word that
+    /// cannot follow "your", "their", "were" or "its".
+    static let afterAContraction: Set<String> = [
+        "a", "an", "the", "not", "going", "gonna", "all", "both", "here", "there", "still",
+        "just", "also", "already", "always", "never", "really", "so", "too", "welcome", "right",
+        "wrong", "sure", "late", "early", "ready", "done", "correct", "been", "about", "like",
+        "ok", "okay", "fine", "sorry", "absolutely", "probably", "definitely", "supposed",
+    ]
+
+    /// Words that say where: "its on the way", "its in the box". A possessive "its" has a noun
+    /// behind it, never one of these.
+    static let placeWords: Set<String> = [
+        "on", "in", "at", "for", "from", "with", "by", "under", "over", "near", "out", "up",
+        "down", "off", "behind", "inside", "outside", "between", "around",
+    ]
+
+    /// Verbs that say something stands still: "stood stationary", "remained stationary".
+    static let beforeStationary: Set<String> = [
+        "remain", "remains", "remained", "stay", "stays", "stayed", "stand", "stands", "stood",
+        "kept", "held", "completely", "almost", "nearly",
+    ]
+
+    /// Nouns that "stationery" stands in front of: "the stationery shop".
+    static let afterStationery: Set<String> = [
+        "shop", "shops", "store", "stores", "cupboard", "drawer", "supplies", "order", "orders",
+        "items", "set", "sets", "box", "section", "aisle", "budget", "department",
+    ]
+
+    /// What follows "there" and not "their": a form of "be", a helper verb, a time or place word,
+    /// a preposition.
+    static let afterThere: Set<String> = [
+        "is", "are", "was", "were", "will", "would", "has", "have", "had", "isn't", "aren't",
+        "wasn't", "weren't", "might", "may", "must", "should", "could", "can", "seems", "be",
+        "yesterday", "today", "tomorrow", "now", "again", "too", "soon", "before", "later",
+        "already", "anymore", "tonight", "and", "but", "or", "when", "if", "because", "for",
+        "with", "in", "on", "at", "by", "to", "from", "until", "since",
+    ]
+
+    /// Words that say "more" or "less": "than" follows one of them, "then" does not.
+    static let comparers: Set<String> = ["more", "less", "rather", "other", "fewer", "better", "worse"]
+
+    /// After one of these "of" was typed for "have" ("should of").
+    static let haveCallers: Set<String> = [
+        "should", "could", "would", "must", "might", "may", "shouldn't", "couldn't", "wouldn't",
+    ]
+
+    /// What "too" stands in front of: "too much", "too late".
+    static let afterToo: Set<String> = [
+        "much", "many", "late", "early", "big", "small", "long", "short", "hard", "easy", "heavy",
+        "fast", "slow", "hot", "cold", "expensive", "good", "bad", "far", "high", "low", "old",
+        "young", "soon", "often", "little", "few", "tired", "busy", "loud", "quiet", "bright",
+        "dark", "close", "tight", "loose", "weak", "strong", "difficult", "tall", "large",
+    ]
+
+    /// The verb in a group of confused words whose other members are not verbs: "accept" and
+    /// "except", "know" and "no", "hear" and "here". Where a verb stands ("I ... the answer",
+    /// "please ... the terms") the verb is right; after "the" or a preposition it is not.
+    static let verbOfAGroup: Set<String> = [
+        "accept", "know", "knew", "hear", "write", "buy", "see", "meet", "wait", "wear", "lose",
+        "affect", "advise", "seem", "been", "made", "threw", "passed", "heard", "steal",
+        "breathe", "think", "won", "are", "would",
+    ]
+
+    /// What stands in front of a verb: a subject, a helper verb, "to", "please".
+    static let beforeAVerb: Set<String> = [
+        "i", "you", "we", "they", "he", "she", "it", "who", "to", "not", "never", "always",
+        "don't", "doesn't", "didn't", "do", "does", "did", "please", "let's", "lets", "can",
+        "can't", "cannot", "could", "couldn't", "will", "won't", "would", "wouldn't", "should",
+        "shouldn't", "must", "may", "might", "just", "also", "really", "still", "already",
+    ]
+
+    /// What stands in front of a noun and never in front of a verb.
+    static let beforeANoun: Set<String> = [
+        "the", "a", "an", "my", "your", "his", "her", "its", "our", "their", "this", "that",
+        "these", "those", "no", "some", "any", "of", "in", "on", "at", "with", "from", "by",
+    ]
+
+    /// Words that flip what a sentence says when one is put for another. A model that is
+    /// allowed to replace a word by one a slip away (`GrammarGuard.Latitude.wide`) is still not
+    /// allowed to touch these.
+    static let meaningTurners: Set<String> = [
+        "not", "now", "no", "on", "off", "of", "can", "can't", "cannot", "never", "ever", "in",
+        "out", "up", "down", "with", "without", "yes", "all", "any", "none", "one", "two",
+        "three", "four", "five", "six", "seven", "eight", "nine", "ten", "i", "you", "he", "she",
+        "it", "we", "they", "me", "him", "her", "us", "them", "my", "your", "his", "our",
+        "their", "is", "isn't", "was", "wasn't", "do", "don't", "did", "didn't", "will", "won't",
+        "should", "shouldn't", "more", "less", "most", "least", "before", "after", "to", "from",
+        "buy", "sell", "add", "remove", "start", "stop", "open", "close", "accept", "reject",
+        "then", "than", "if", "or", "and", "but",
+    ]
+
+    // MARK: Names and capitals
+
+    /// Words written with a capital that are not the name of a person: days, months, languages
+    /// and peoples, a few holidays. A misspelt one may be repaired ("Febuary", "Engish"); any
+    /// other word typed with a capital may be somebody's name and is left alone.
+    static let capitalisedWordsThatAreNotNames: Set<String> = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+        "january", "february", "march", "april", "june", "july", "august", "september",
+        "october", "november", "december",
+        "english", "french", "german", "spanish", "italian", "portuguese", "dutch", "russian",
+        "chinese", "japanese", "korean", "arabic", "hebrew", "greek", "turkish", "polish",
+        "swedish", "norwegian", "danish", "finnish", "irish", "scottish", "british", "american",
+        "canadian", "australian", "indian", "mexican", "brazilian", "european", "african", "asian",
+        "christmas", "easter", "halloween", "thanksgiving",
+    ]
+
+    /// Given names that are an everyday word as well. At the start of a sentence nothing tells
+    /// the two apart, so such a first word is never exchanged for another word.
+    static let givenNamesThatAreWords: Set<String> = [
+        "angel", "will", "rose", "mark", "bill", "grace", "hope", "faith", "joy", "may", "april",
+        "june", "august", "art", "dawn", "eve", "frank", "jack", "pat", "rob", "sue", "ray",
+        "rich", "don", "herb", "lance", "miles", "norm", "chase", "drew", "dean", "earl", "gene",
+        "guy", "nick", "penny", "summer", "autumn", "holly", "ivy", "lily", "daisy", "iris",
+        "olive", "pearl", "ruby", "amber", "crystal", "jade", "christian", "destiny", "harmony",
+        "melody", "wade", "ward", "cliff", "dale", "glen", "heath", "reed", "brook", "carol",
+        "sandy", "rusty", "skip", "bob", "josh", "victor", "patience", "charity", "chance",
+    ]
+
+    /// Abbreviations that are written in capitals in a sentence. Only these are put into
+    /// capitals; a command or a short name typed small ("npm", "ssh", "tsc") stays as typed.
+    static let abbreviationsInCapitals: Set<String> = [
+        "vpn", "usb", "pdf", "url", "api", "sdk", "cpu", "gpu", "ssd", "hdd", "html", "css",
+        "xml", "csv", "sql", "dns", "http", "https", "faq", "fyi", "asap", "ceo", "cto", "cfo",
+        "tv", "dvd", "gps", "sms", "atm", "nasa", "fbi", "usa", "uk", "eu", "diy", "dna", "llm",
+        "ocr", "png", "jpg", "jpeg", "svg", "lcd", "oled", "utc", "gmt",
+    ]
+
+    /// Two words that are often typed as one. Only these are split; any other word the
+    /// dictionary does not know may be a host name, a user name or a code ("buildbox", "webadmin").
+    static let writtenAsOne: [String: [String]] = [
+        "everytime": ["every", "time"], "alot": ["a", "lot"], "noone": ["no", "one"],
+        "aswell": ["as", "well"], "rightnow": ["right", "now"], "atleast": ["at", "least"],
+        "infact": ["in", "fact"], "eachother": ["each", "other"], "incase": ["in", "case"],
+        "ofcourse": ["of", "course"], "thankyou": ["thank", "you"], "eventhough": ["even", "though"],
+        "infront": ["in", "front"], "abit": ["a", "bit"], "alittle": ["a", "little"],
+        "aslong": ["as", "long"], "upto": ["up", "to"], "ontop": ["on", "top"],
+        "highschool": ["high", "school"], "goodmorning": ["good", "morning"],
+    ]
+}

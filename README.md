@@ -34,8 +34,23 @@ From version 1.2.0 on, WriteRight updates itself. There is no file to download a
   - Draws click-through red underlines + subtle pink sentence tint directly over mistakes (including Chromium/Gmail `contenteditable` fields via `AXStaticText` leaf bounds).
   - Shows a compact **`[✦ 1]`** badge alongside the active line/field.
   - Hovering any red-underlined word or the **`[✦ 1]`** badge pops open the `"Correct the sentence"` diff card — click the diff sentence (or press **`⌥Tab`**) to apply in place, or click **Dismiss**.
+  - **The model proposes, WriteRight checks.** A suggestion is never the model's answer as it came. WriteRight lines the answer up with your text word by word and keeps only the changes that are repairs: a misspelt word turned into the word it is closest to (measured against the macOS spell checker), a missing apostrophe or capital, another form of the same word where the sentence calls for it ("show" → "shows"), a swap inside a known group of confused words (their/there, piece/peace), a few small grammar words. Every other change is dropped: a correctly spelt word is not exchanged for a different one, no word is invented or removed, and a capital or full stop is not suggested by itself. Anything that is a code and not a word (digits, web and e-mail addresses, paths, flags, @names, #tags, identifiers, abbreviations in capitals, your personal dictionary) comes back exactly as typed, and a text that is only such a code is not sent to the model. See [What a suggestion may change](#what-a-suggestion-may-change).
 - **Works Everywhere Including Terminal:** Uses minimal-suffix backspace + insertion for Terminal/CLI prompts (`agy`, `codex`) and Accessibility / verified-selection replacement for Chrome/Gmail and Cocoa apps.
 - **Built-in Live Playground & Settings:** Test live typo fixes and hover-to-pop cards directly inside the app, keep our fast bundled local model as the default or switch to Apple Intelligence (0 MB) in Settings, manage your personal dictionary, pause per app, and toggle Launch at Login.
+
+## What a suggestion may change
+
+Every grammar suggestion, from the bundled model, another local model or Apple Intelligence, passes `GrammarGuard` (`Sources/WriteRightCore/GrammarGuard.swift`) before it is shown. The rules are written at the top of that file; every list of words they use (the groups of confused words, the small grammar words, the irregular verbs) is data in `GrammarGuardData.swift`. In short:
+
+| | |
+|---|---|
+| Never changed, dropped, added or given a punctuation mark | anything with a digit, web and e-mail addresses, paths, command flags, @names, #tags, identifiers with capitals inside or an underscore, words in capitals that are not plain English words, the personal dictionary |
+| A word may be replaced | by a close spelling when the dictionary does not know the typed word and the spell checker has no likelier suggestion; by the same word with its apostrophe or capital; by another form of the same word where the sentence calls for it; by another member of its group of confused words. A word typed with a capital inside a sentence is taken for a name and is not replaced |
+| A word may be added or removed | only from short lists of small grammar words: a doubled "the", an article before a word that takes none, "is" in "she going", "to" in "want go" |
+| Capitals and punctuation | "i" → "I" and "monday" → "Monday" always; a capital at the start of a sentence and a full stop or question mark at the very end only together with a repair; no other punctuation |
+| Not offered at all | a text that is only codes (it is not sent to the model), and any answer of which no repair is left |
+
+Two limits. The check stops changes; it does not find what the model missed. And inside a group of confused words it does not always see which member the sentence needs, so a wrong swap between "their" and "there" can still be suggested.
 
 ## Privacy & safety
 
@@ -98,6 +113,8 @@ WRITERIGHT_LIVE_TESTS=1 swift test --disable-keychain
 # Build, then replace /Applications/WriteRight.app with the new build and launch it
 WRITERIGHT_INSTALL=1 ./scripts/package_dmg.sh
 ```
+
+The unit tests include a benchmark of the grammar path. `Tests/WriteRightTests/Fixtures/grammar-dev-cases.json` holds texts as the app sends them, each with the result a careful proofreader would leave and the codes and numbers that must come back unchanged; `grammar-dev-replies.json` holds what the model answered to each of them. `GrammarBaselineTests` judges every recorded reply, what the app offered for it without the check and what it offers with it, as fixed, partly fixed, unchanged or damaged, and prints the table; no model is started. `GrammarGuardSetTests` asserts the result over the whole set: no damaged result is offered, a text that was fine gets no suggestion, and the repairs of the model are still offered (`WRITERIGHT_GUARD_REPORT=<file>` lists every good fix the check costs, with the reason); it also measures how long the check takes. `GrammarGuardTests` has one named test for every kind of damage. The rules are written at the top of `Tests/WriteRightTests/GrammarBenchmark.swift`. To record the replies of another model, see `scripts/record_grammar_replies.py`.
 
 The first build downloads [Sparkle](https://sparkle-project.org) 2.11.1, the updater, as a prebuilt package from its GitHub releases (the version is fixed in `Package.resolved`). `--disable-keychain` keeps SwiftPM from stopping to ask for a keychain password when it looks for a saved GitHub sign-in; without a saved sign-in you can leave it out. `WRITERIGHT_NO_UPDATER=1 swift build --disable-keychain` builds an app that does not contain or load Sparkle; SwiftPM still downloads the package.
 

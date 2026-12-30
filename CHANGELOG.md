@@ -2,6 +2,27 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.2
+
+**Grammar suggestions are checked change by change before you see them.**
+
+Until now WriteRight showed what the local model answered, as long as the answer still looked like your sentence. A small model gets things wrong in ways that matter: it lost a digit of a tracking number and put a full stop after it, turned "intenal" into "intention", made "Its my bike" out of "Its his bike", and turned "serius" into "series". From this version the model only proposes. WriteRight lines its answer up with your text word by word, keeps the changes that are repairs, drops the others, and offers what is left. When nothing is left, it offers nothing.
+
+- **Codes, numbers and addresses stay as typed.** Anything with a digit in it, web and e-mail addresses, file paths, command flags, @names and #tags, identifiers such as `backupCount` or `NODE_ENV`, unknown abbreviations in capitals, and the words of your personal dictionary come back exactly as you typed them, with no full stop put after them. A text that is only such a code is not sent to the model at all. A code or a name made of small letters only looks like any other word to WriteRight and is treated as one; put it into the personal dictionary if it gets in the way.
+- **A word becomes another word only when that is a repair.** A misspelt word becomes a word it is close to, and not one that is further away than another the macOS spell checker knows. A missing apostrophe or capital is put in ("dont", "Im", "monday"). One word of a known mix-up may be swapped for the other (their and there, then and than), and never an everyday word for its rare neighbour ("minor" stays "minor"). A word with a letter put in front, such as "vnext", is taken for a name and not cut down to "next", by a suggestion or by the instant typo fixer; when the extra letter lies next to the right key ("rdoor"), it is still repaired.
+- **"Its his bike" becomes "It's his bike".** The model does not make this repair, so WriteRight makes it itself: "its" in front of "his", "my", "her", "ours" and the like can only be "it's". And the words that say whose something is are never exchanged for one another.
+- **Number and tense can still change**, where the sentence calls for it: "She close at nine" becomes "She closes at nine".
+- **Words are added or dropped in a few fixed places only:** a "the" or a "we" that stands twice, "she going" becomes "she is going".
+- **No suggestion for style alone.** A capital at the start and a full stop at the end are offered together with a repair, not by themselves: "ok sounds good, talk tomorrow" is left as you wrote it. Where a comma goes is left to you.
+
+What it costs and what it does not do:
+
+- On the 341 texts the rules were written with, suggestions that harmed the text went from 110 to none, and texts repaired fully or in part from 110 to 127. On 1,500 other sentences, most of them with typos, something other than the right answer was offered for 495 before and for 34 now; the last corrections were made with these sentences in view, so expect a little more in real use. Most of the 34 are a misspelt word read as another word ("chane" as "change" where "chance" was meant).
+- WriteRight offers fewer suggestions. On those 1,500 sentences, fully right repairs went from 427 to 382. Many of the others are capitals and full stops with nothing else to mend, or repairs that are now offered in part.
+- The check stops bad changes; it does not find mistakes the model missed. A better trained model is in the works.
+- Inside a group of words that are mixed up, the check often sees which one the sentence needs, and not always. A wrong swap of that kind can still be suggested.
+- The check takes about a millisecond for a sentence, and up to about 60 milliseconds for the longest selection.
+
 ## 1.3.1
 
 **The instant typo fixer reads the sentence before it chooses between similar words.**
