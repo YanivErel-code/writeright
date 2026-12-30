@@ -20,7 +20,8 @@ Anything that lets someone other than the user benefit from WriteRight's permiss
 - WriteRight changing or deleting text the user did not ask it to change (a wrong word is a bug; lost or corrupted text, or a changed password or command, is a security problem);
 - text typed into a password prompt being read, corrected, shown or sent to the model;
 - a tampered model file or runtime being loaded;
-- anything that leaves the Mac other than the one model download described in the README.
+- an update being installed that was not published by this project, or an older version being installed over a newer one;
+- anything that leaves the Mac other than the model download and the update check described in the README.
 
 ## How it is built to be safe
 
@@ -31,11 +32,15 @@ The README's **Privacy & safety** section describes the behaviour. In short:
 - The model's reply is treated as untrusted: it must be a recognisable rewrite of the original sentence, without added line breaks or control characters, and not cut off.
 - The downloadable model is one fixed file, verified by size and SHA-256 before it is installed.
 - Released builds are signed with the hardened runtime and only run the `llama.cpp` runtime shipped inside the app.
+- Updates (from 1.2.0) are fetched from this project's GitHub releases by [Sparkle](https://sparkle-project.org). The list of versions and every download must carry an EdDSA signature of the project's update key; the app holds the public half, and the private half is neither in this repository nor on GitHub. A changed list is ignored, a changed download is refused, and an older version is not installed: `scripts/test_update_flow.sh` proves each of these on a real build before a release. The list is checked before anything in it is used, and a link in it is never opened. No system profile is sent. Nothing is fetched until the user has chosen how updates are handled.
 
 ## Known limits
 
 - **Terminals that do not expose their text through Accessibility.** WriteRight cannot see there whether what you type is shown on screen. A hidden prompt (password, token) started by a program that is not on its list of commands that ask for secrets is treated as ordinary typing: it can be corrected, sent to the local model and shown in a suggestion card. The README says so and advises pausing WriteRight in such a terminal. A report of the same thing in a terminal that does expose its text, or after a command on the list, is very welcome.
 - **English only.** Words of other languages written in Latin letters can be changed by the live typo fixer. That is a known limit, not a security problem.
+
+- **The update key.** Whoever has the private update key and can also publish a file under this project's GitHub releases can ship an update to every copy that checks for updates. The key exists so that access to the GitHub account alone is not enough. If you believe either was compromised, report it as above.
+- **Version 1.1.0 and earlier have no updater** and do not learn about fixes by themselves.
 
 ## Supported versions
 

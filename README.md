@@ -16,6 +16,16 @@
 2. **Install:** Open `WriteRight.dmg` and drag **WriteRight** into **Applications**.
 3. **Launch & Enable Accessibility:** Open **WriteRight** from **Applications** and enable **WriteRight** in **System Settings → Privacy & Security → Accessibility**.
 
+## Updates
+
+From version 1.2.0 on, WriteRight updates itself. There is no file to download and nothing to drag.
+
+- **Update button:** in **Settings → Updates** and in the menu-bar menu. **Check for Updates** looks for a new version; **Update to …** downloads it, checks it, replaces the app and reopens it.
+- **Your choice, asked once:** *Install automatically* (a new version is downloaded in the background and installed while you are not typing; WriteRight reopens by itself, without a window), *Tell me* (a line in the window and in the menu; you press Update), or *Only when I ask*. You can change it any time under **Settings → Updates**. Until you have chosen, WriteRight does not connect to anything.
+- **What is checked:** an update is installed only when the list of versions and the download both carry the signature of this project's update key. A file that was changed on the way is refused, and an older version is never installed over a newer one.
+- **Version 1.1.0 and earlier** have no updater: install 1.2.0 once by hand, as above. macOS keeps the Accessibility permission, because every release is signed by the same developer.
+- **Builds you make yourself** without a Developer ID certificate have no updater; rebuild to update.
+
 ## Features
 
 - **Tier 1 — Instant Live Typo Auto-Correct (<2 ms):** Fixes common typing slips and 1-edit misspellings on Space/punctuation while skipping shell commands, `/slash` commands, code identifiers, paths, password fields, words typed with a capital letter (names), and non-ASCII scripts (e.g. Hebrew). It also capitalises the first word of a sentence and a lone "i", and puts a run of two or more ALL-CAPS words (Caps Lock left on) back into normal case; a single emphasised word such as "NOT" is kept. It only changes a word when it can read that word back from the text field you are typing in (the one exception is a terminal that does not let other apps read its text); see [Privacy & safety](#privacy--safety) for exactly where it stays out. Press **`⌫` (Backspace)** right after an auto-fix to undo it and ignore the word for the session.
@@ -35,7 +45,12 @@ WriteRight needs the **Accessibility** permission because it reads the text fiel
 
 **Where your text goes.** Sentences are proofread by a model running on your Mac: either a `llama-server` process that WriteRight starts itself, bound to `127.0.0.1`, protected by a random key created at every start and never shared with another program, or Apple's on-device model. WriteRight never uses a server it did not start, and never sends these requests through a proxy.
 
-**The only network connection.** WriteRight connects to the internet for one thing: downloading a model file from huggingface.co, and only when you ask for it. The Lite build asks before it downloads, every time: on first launch, and again if you later press **Retry** or **Start** or switch the engine back to the local model. The full build works with no connection at all and downloads only if you press **Download Gemma 3 1B** in Settings. Nothing you type ever leaves your Mac.
+**The only network connections.** WriteRight connects to the internet for two things, each only after you said yes:
+
+- **A model file** from huggingface.co, when you ask for it. The Lite build asks before it downloads, every time: on first launch, and again if you later press **Retry** or **Start** or switch the engine back to the local model. The full build works with no connection at all and downloads only if you press **Download Gemma 3 1B** in Settings.
+- **Updates** from this project's GitHub releases (see [Updates](#updates)). With *Install automatically* or *Tell me*, WriteRight fetches one small file, the list of versions, about once a day; **Check for Updates** fetches it at once. The request names the app and its version and carries nothing else about you or your Mac: no identifier and no system profile. GitHub sees your IP address, as with any download. The new version itself is downloaded only when you press **Update** or chose *Install automatically*. With *Only when I ask*, and before you have chosen, nothing is fetched by itself.
+
+Nothing you type ever leaves your Mac.
 
 **Where it stays out.**
 
@@ -43,7 +58,7 @@ WriteRight needs the **Accessibility** permission because it reads the text fiel
 - **Password managers, remote-desktop and virtual-machine apps: paused by default.** You can switch any app on or off from the menu bar while it is in front; the list is under Settings → Paused Apps.
 - Anything that is not an editable text field: canvases, lists, games, web pages you are only reading. A key pressed there is a command, not text.
 - **Code editors** (VS Code, Xcode, JetBrains, Zed...): no automatic typo fixing unless you turn it on in Settings. Grammar suggestions are still offered and applied only when you accept them.
-- **Terminals:** a line is left alone when it looks like a command, when it was changed by history recall, Tab completion or a paste, and when the terminal is not showing what you type (a `sudo` or `ssh` password prompt). Only Space ends a word there. This is a best effort: a command WriteRight does not recognise can still be "corrected" before you press Return. Checking what the terminal shows only works when the terminal lets other apps read its text through Accessibility. In one that does not, WriteRight cannot see a hidden prompt: it holds back only after a command that usually asks for a password (`sudo`, `ssh`, `git`...), so a hidden prompt from any other program is treated as ordinary typing, which can be corrected, proofread by the local model and shown in a suggestion card. If you type secrets or precise commands in a terminal a lot, pause WriteRight for that app, and consider turning on **Secure Keyboard Entry** in your terminal's menu.
+- **Terminals:** a line is left alone when it looks like a command, and when the terminal is not showing what you type (a `sudo` or `ssh` password prompt). A line counts as a command when it starts with a command name (`git`, `npm`, `go`, `make`, `open`...), contains shell punctuation, or was changed by history recall, Tab completion, a shortcut or a paste. It is corrected after all once it reads like a sentence, which takes a few everyday words ("the", "is", "when", "please"...): so "go publish when ready", typed to a command-line assistant, is treated as a sentence, and `go build ./...` is not. Lines that start with `/`, `./`, `~/` or `$` are never touched. Only Space ends a word there. **History → Not Corrected** lists when WriteRight held back and why (reasons and app names only, never your text, and only until you quit). This is a best effort: a command WriteRight does not recognise can still be "corrected" before you press Return. Checking what the terminal shows only works when the terminal lets other apps read its text through Accessibility. In one that does not, WriteRight cannot see a hidden prompt: it holds back only after a command that usually asks for a password (`sudo`, `ssh`, `git`...), so a hidden prompt from any other program is treated as ordinary typing, which can be corrected, proofread by the local model and shown in a suggestion card. If you type secrets or precise commands in a terminal a lot, pause WriteRight for that app, and consider turning on **Secure Keyboard Entry** in your terminal's menu.
 - While an input method (Japanese, Chinese, Korean...) is active: no live typo fixing, and the keys you press are not tracked. Outside terminals the text field is still read for grammar suggestions, which change nothing unless you accept them.
 
 **Applying a fix.** A live typo fix is typed as Backspaces plus the corrected word, and only after reading the word back from the field (see Terminals above for the one exception). An accepted grammar suggestion replaces only that sentence. When an app does not allow that through Accessibility, WriteRight pastes the sentence instead: your clipboard is restored right after, and the temporary entry is marked so clipboard managers skip it. If no way of applying the fix works, the corrected sentence is left on your clipboard for you to paste, replacing what was there, and a message says so. When **`⌥⇧Space`** cannot read your selection, it presses `⌘C` in the front app to copy it and then puts your previous clipboard back.
@@ -58,11 +73,11 @@ Requirements: Xcode 26 or later (the sources need Swift 6.2) on an Apple Silicon
 
 ```bash
 # Unit tests (no model, no network, nothing started)
-swift test
+swift test --disable-keychain
 
 # Also run the live model tests: starts its own llama-server on a separate port.
 # Needs Homebrew llama.cpp and a model in ~/Library/Application Support/WriteRight/models/
-WRITERIGHT_LIVE_TESTS=1 swift test
+WRITERIGHT_LIVE_TESTS=1 swift test --disable-keychain
 
 # Build self-contained DMGs into dist/ (embeds llama-server + Metal/CPU backends).
 # Always builds dist/WriteRight-Lite.dmg; also builds dist/WriteRight.dmg when the fine-tuned
@@ -74,9 +89,22 @@ WRITERIGHT_LIVE_TESTS=1 swift test
 WRITERIGHT_INSTALL=1 ./scripts/package_dmg.sh
 ```
 
-Without a **Developer ID Application** certificate the DMGs are ad-hoc signed: fine for your own Mac, not for distribution (Gatekeeper blocks them, and every update would need Accessibility to be granted again). With one in the keychain, the script signs everything with the hardened runtime, signs the DMG, and notarizes and staples it when notarytool credentials are stored (`WRITERIGHT_NOTARY_PROFILE`, default `WriteRightNotary`). `scripts/publish_release.sh` refuses to publish DMGs that are not notarized.
+The first build downloads [Sparkle](https://sparkle-project.org) 2.11.1, the updater, as a prebuilt package from its GitHub releases (the version is fixed in `Package.resolved`). `--disable-keychain` keeps SwiftPM from stopping to ask for a keychain password when it looks for a saved GitHub sign-in; without a saved sign-in you can leave it out. To build without Sparkle and without that download: `WRITERIGHT_NO_UPDATER=1 swift build --disable-keychain`.
+
+Without a **Developer ID Application** certificate the DMGs are ad-hoc signed: fine for your own Mac, not for distribution (Gatekeeper blocks them, and every update would need Accessibility to be granted again). Such a build is made without the updater: macOS does not let a self-signed app with the hardened runtime load the updater's library, and an update could not keep the Accessibility permission anyway. With one in the keychain, the script signs everything with the hardened runtime, signs the DMG, and notarizes and staples it when notarytool credentials are stored (`WRITERIGHT_NOTARY_PROFILE`, default `WriteRightNotary`). `scripts/publish_release.sh` refuses to publish DMGs that are not notarized.
 
 On first launch, grant **Accessibility** permission in **System Settings → Privacy & Security → Accessibility** for **WriteRight**.
+
+## Releasing
+
+For maintainers; you do not need this to build or use WriteRight.
+
+Installed copies trust one thing besides Apple's signature: the **update key**. Its public half is in `scripts/package_dmg.sh` and inside every released app. Its private half is in the maintainer's login keychain (account `writeright`, made with Sparkle's `generate_keys`) and nowhere else: not in this repository and not on GitHub. **Keep a copy of it somewhere safe** (`.build/artifacts/sparkle/Sparkle/bin/generate_keys --account writeright -x <file>`, then store the file offline and delete it from the Mac). Without the key no further update can be signed, and the copies people have installed would have to be replaced by hand.
+
+1. Describe the version under `## <version>` in [CHANGELOG.md](CHANGELOG.md), and raise `APP_VERSION` and `APP_BUILD` in `scripts/package_dmg.sh`. The build number must go up with every release: an installed copy only takes a higher one.
+2. `swift test --disable-keychain`, then `./scripts/test_update_flow.sh`. The second builds two versions of a test copy, with an identifier, settings and a signing key of its own, and has the older one update itself to the newer one from a feed served by this Mac: automatically, by the button, and not at all when the feed or the download was changed. About six minutes; it does not touch an installed WriteRight.
+3. Commit, then `./scripts/package_dmg.sh` (signs, notarizes and staples both DMGs).
+4. `./scripts/publish_release.sh` writes the two signed feeds (`appcast.xml` for the full build, `appcast-lite.xml` for Lite), makes small update files from the release before, creates the GitHub release with everything in one step, and then checks that the address installed copies look at serves the new feed.
 
 ## Shortcuts
 
@@ -89,4 +117,4 @@ On first launch, grant **Accessibility** permission in **System Settings → Pri
 ## License & Third-Party Notices
 
 - WriteRight source code is licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 Yaniv Erel`).
-- Distributed binaries include **`llama.cpp` / `ggml`** (MIT), **OpenSSL** and **LLVM OpenMP** (Apache-2.0), and fine-tuned **Google Gemma 3** model weights. Gemma is provided under and subject to the **[Gemma Terms of Use](https://gemma.ai/resources/terms)**, a copy of which is in [`licenses/`](licenses/GEMMA_TERMS_OF_USE.txt) and inside the app. See **[NOTICE](NOTICE)** for full details; the licence texts and exact component versions ship inside the app under `Contents/Resources/licenses/`, including the notices of the third-party code inside `llama.cpp` ([`licenses/llama.cpp-THIRD-PARTY-NOTICES.txt`](licenses/llama.cpp-THIRD-PARTY-NOTICES.txt)).
+- Distributed binaries include **`llama.cpp` / `ggml`** (MIT), **Sparkle** (MIT, the updater), **OpenSSL** and **LLVM OpenMP** (Apache-2.0), and fine-tuned **Google Gemma 3** model weights. Gemma is provided under and subject to the **[Gemma Terms of Use](https://gemma.ai/resources/terms)**, a copy of which is in [`licenses/`](licenses/GEMMA_TERMS_OF_USE.txt) and inside the app. See **[NOTICE](NOTICE)** for full details; the licence texts and exact component versions ship inside the app under `Contents/Resources/licenses/`, including the notices of the third-party code inside `llama.cpp` ([`licenses/llama.cpp-THIRD-PARTY-NOTICES.txt`](licenses/llama.cpp-THIRD-PARTY-NOTICES.txt)).

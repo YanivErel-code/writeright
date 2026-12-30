@@ -126,9 +126,7 @@ final class FirstRunTests: XCTestCase {
 
     @MainActor
     func testADownloadThatOutlivesASwitchToAppleIntelligenceDoesNotTakeOver() async throws {
-        let suite = "writeright-firstrun-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try TestDefaults.make(self)
         let settings = AppSettings(defaults: defaults)
         settings.engineMode = .localGGUF
 

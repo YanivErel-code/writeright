@@ -5,10 +5,26 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="WriteRight"
-BUNDLE_ID="com.yaniverel.writeright"
+# A test copy is packaged under a sub-identifier (com.yaniverel.writeright.<name>): it then keeps its
+# settings, models and server record apart from the installed app.
+BUNDLE_ID="${WRITERIGHT_BUNDLE_ID:-com.yaniverel.writeright}"
+APP_VERSION="${WRITERIGHT_VERSION:-1.2.0}"
+# The build number is what the updater compares. It must go up with every release.
+APP_BUILD="${WRITERIGHT_BUILD:-4}"
+
+# In-app updates. The two apps read different feeds, so each is updated with its own kind:
+#   WriteRight.dmg       -> ${UPDATE_FEED_BASE}/appcast.xml
+#   WriteRight-Lite.dmg  -> ${UPDATE_FEED_BASE}/appcast-lite.xml
+# The public key below belongs to the private key that scripts/publish_release.sh signs updates with
+# (kept in the login keychain of the release machine, see README "Releasing"). An app only installs
+# an update that this key has signed. Anyone who publishes builds of their own must replace the feed
+# address, the key and the bundle identifier.
+UPDATE_FEED_BASE="${WRITERIGHT_FEED_BASE:-https://github.com/YanivErel-code/writeright/releases/latest/download}"
+UPDATE_PUBLIC_KEY="${WRITERIGHT_UPDATE_KEY-nZStEKA+5EH+24n2AUvI60O+6/hXuc01ouTQYdvH4HA=}"
 INSTALL_PATH="/Applications/${APP_NAME}.app"
-DIST_DIR="${ROOT_DIR}/dist"
-STAGE_DIR="${ROOT_DIR}/.build/dmg_stage"
+# Both folders are emptied by this script. The update test builds into folders of its own.
+DIST_DIR="${WRITERIGHT_DIST_DIR:-${ROOT_DIR}/dist}"
+STAGE_DIR="${WRITERIGHT_STAGE_DIR:-${ROOT_DIR}/.build/dmg_stage}"
 ICON_BUILD_DIR="${ROOT_DIR}/.build/icon_gen"
 ICONSET_DIR="${ICON_BUILD_DIR}/AppIcon.iconset"
 ICNS_PATH="${ICON_BUILD_DIR}/AppIcon.icns"
@@ -19,6 +35,11 @@ DEV_ID_CERT="$(security find-identity -v -p codesigning | awk '/Developer ID App
 APPLE_DEV_CERT="$(security find-identity -v -p codesigning | awk '/Apple Development:/ {print $2; exit}')"
 DIST_SIGN_ID="${WRITERIGHT_SIGN_ID:-${DEV_ID_CERT:--}}"
 LOCAL_SIGN_ID="${WRITERIGHT_LOCAL_SIGN_ID:-${WRITERIGHT_SIGN_ID:-${DEV_ID_CERT:-${APPLE_DEV_CERT:--}}}}"
+
+# The updater is built in when the app is signed with a Developer ID. A self-signed build is made
+# without it (the reason is in Package.swift).
+WITH_UPDATER=0
+SPARKLE_FRAMEWORK="${ROOT_DIR}/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
 
 # True when the identity (a certificate hash or a name) is a Developer ID Application certificate.
 is_developer_id() {
@@ -61,6 +82,13 @@ sign_app_bundle() {
   for f in "${APP_TARGET}/Contents/Runtime/"*.so "${APP_TARGET}/Contents/Runtime/lib/"*.dylib "${APP_TARGET}/Contents/Runtime/llama-server"; do
     sign_one "$IDENTITY" "$f" runtime
   done
+  # The updater framework, innermost first: its two helpers, then the framework around them.
+  local SPARKLE="${APP_TARGET}/Contents/Frameworks/Sparkle.framework"
+  if [[ -d "$SPARKLE" ]]; then
+    sign_one "$IDENTITY" "${SPARKLE}/Versions/B/Autoupdate" runtime
+    sign_one "$IDENTITY" "${SPARKLE}/Versions/B/Updater.app" runtime
+    sign_one "$IDENTITY" "$SPARKLE" runtime
+  fi
   sign_one "$IDENTITY" "${APP_TARGET}/Contents/MacOS/${APP_NAME}" main
   sign_one "$IDENTITY" "$APP_TARGET" main
   codesign --verify --deep --strict --verbose=2 "$APP_TARGET"
@@ -88,8 +116,24 @@ fi
 
 cd "$ROOT_DIR"
 
-echo "==> Building ${APP_NAME} (Release)..."
-swift build -c release
+if is_developer_id "$DIST_SIGN_ID"; then
+  WITH_UPDATER=1
+  if [[ ! "$UPDATE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+    echo "ERROR: no valid update key. Set UPDATE_PUBLIC_KEY in this script (see README \"Releasing\")." >&2
+    exit 1
+  fi
+  if [[ "$UPDATE_FEED_BASE" != https://* && "${WRITERIGHT_ALLOW_LOCAL_FEED:-0}" != "1" ]]; then
+    echo "ERROR: the update feed must be an https address." >&2
+    exit 1
+  fi
+else
+  export WRITERIGHT_NO_UPDATER=1
+fi
+
+echo "==> Building ${APP_NAME} ${APP_VERSION} (${APP_BUILD}), Release, $([[ "$WITH_UPDATER" == "1" ]] && echo "with the updater" || echo "without the updater (self-signed)")..."
+# --disable-keychain: fetching the public Sparkle package needs no saved sign-in, and the lookup
+# stops an unattended build with a keychain question.
+swift build -c release --disable-keychain
 BIN_PATH="${ROOT_DIR}/.build/release/${APP_NAME}"
 if [[ ! -x "$BIN_PATH" ]]; then
   echo "ERROR: Built binary not found at $BIN_PATH" >&2
@@ -205,6 +249,34 @@ assemble_app() {
 
   cp "$BIN_PATH" "${APP_OUT}/Contents/MacOS/${APP_NAME}"
   chmod +x "${APP_OUT}/Contents/MacOS/${APP_NAME}"
+
+  # Where the app looks for libraries: the system's Swift libraries and its own Frameworks folder,
+  # nothing else. The build adds folders of the build machine, which would never exist on another
+  # Mac and would put the builder's folder names into a public file.
+  local EXE="${APP_OUT}/Contents/MacOS/${APP_NAME}"
+  local RPATH
+  while IFS= read -r RPATH; do
+    [[ -z "$RPATH" || "$RPATH" == "/usr/lib/swift" ]] && continue
+    install_name_tool -delete_rpath "$RPATH" "$EXE" 2>/dev/null
+  done < <(otool -l "$EXE" | awk '$1 == "cmd" && $2 == "LC_RPATH" { getline; getline; print $2 }')
+
+  if [[ "$WITH_UPDATER" == "1" ]]; then
+    if [[ ! -d "$SPARKLE_FRAMEWORK" ]]; then
+      echo "ERROR: ${SPARKLE_FRAMEWORK} is missing (it is fetched by swift build)." >&2
+      exit 1
+    fi
+    install_name_tool -add_rpath "@executable_path/../Frameworks" "$EXE" 2>/dev/null
+    mkdir -p "${APP_OUT}/Contents/Frameworks"
+    ditto "$SPARKLE_FRAMEWORK" "${APP_OUT}/Contents/Frameworks/Sparkle.framework"
+    # Not needed in an app: files for building against the framework, and the two XPC services,
+    # which are only used by sandboxed apps.
+    local SPARKLE_OUT="${APP_OUT}/Contents/Frameworks/Sparkle.framework"
+    rm -rf "${SPARKLE_OUT}/Versions/B/XPCServices" "${SPARKLE_OUT}/XPCServices" \
+           "${SPARKLE_OUT}/Versions/B/Headers" "${SPARKLE_OUT}/Headers" \
+           "${SPARKLE_OUT}/Versions/B/PrivateHeaders" "${SPARKLE_OUT}/PrivateHeaders" \
+           "${SPARKLE_OUT}/Versions/B/Modules" "${SPARKLE_OUT}/Modules"
+    cp "${ROOT_DIR}/.build/artifacts/sparkle/Sparkle/LICENSE" "${APP_OUT}/Contents/Resources/Sparkle-LICENSE.txt"
+  fi
   cp "$ICNS_PATH" "${APP_OUT}/Contents/Resources/AppIcon.icns"
   # Licence and notice files are required in every distributed build: the Gemma Terms of Use
   # (Section 3.1) and the MIT / Apache licences of the bundled runtime all require them.
@@ -218,6 +290,10 @@ assemble_app() {
   cp "${ROOT_DIR}/NOTICE" "${APP_OUT}/Contents/Resources/NOTICE"
   mkdir -p "${APP_OUT}/Contents/Resources/licenses"
   cp "${ROOT_DIR}/licenses/"*.txt "${APP_OUT}/Contents/Resources/licenses/"
+  if [[ -f "${APP_OUT}/Contents/Resources/Sparkle-LICENSE.txt" ]]; then
+    # The licence of the exact Sparkle release that is inside this app, next to the others.
+    mv "${APP_OUT}/Contents/Resources/Sparkle-LICENSE.txt" "${APP_OUT}/Contents/Resources/licenses/Sparkle-LICENSE.txt"
+  fi
 
   if [[ -n "$MODEL_TO_EMBED" && -f "$MODEL_TO_EMBED" ]]; then
     echo "    Embedding model $(basename "$MODEL_TO_EMBED")..."
@@ -246,9 +322,9 @@ assemble_app() {
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>${APP_BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
@@ -264,6 +340,26 @@ assemble_app() {
 </dict>
 </plist>
 PLIST
+
+  if [[ "$WITH_UPDATER" == "1" ]]; then
+    local PLIST="${APP_OUT}/Contents/Info.plist"
+    local FEED_NAME="appcast-lite.xml"
+    [[ -n "$MODEL_TO_EMBED" ]] && FEED_NAME="appcast.xml"
+    plutil -insert SUFeedURL -string "${UPDATE_FEED_BASE}/${FEED_NAME}" "$PLIST"
+    plutil -insert SUPublicEDKey -string "$UPDATE_PUBLIC_KEY" "$PLIST"
+    # A download is checked against the key above before it is unpacked, and the feed itself must
+    # carry a signature of that key as well.
+    plutil -insert SUVerifyUpdateBeforeExtraction -bool YES "$PLIST"
+    plutil -insert SURequireSignedFeed -bool YES "$PLIST"
+    # Nothing about the Mac is sent with a check. Whether and how often WriteRight looks for a new
+    # version is asked in the app; there is no default that connects anywhere.
+    plutil -insert SUEnableSystemProfiling -bool NO "$PLIST"
+    plutil -insert SUScheduledCheckInterval -integer 86400 "$PLIST"
+    if [[ "${WRITERIGHT_ALLOW_LOCAL_FEED:-0}" == "1" ]]; then
+      # Only for the update test, which serves a feed from this Mac.
+      plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$PLIST"
+    fi
+  fi
 
   echo "    Bundling self-contained llama-server + Metal/CPU backends (zero Homebrew deps)..."
   python3 - "$APP_OUT" <<'PY'
@@ -473,7 +569,9 @@ PY
   {
     echo "WriteRight build"
     echo "commit: $(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)$([[ -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]] && echo ' (with uncommitted changes)')"
+    echo "version: ${APP_VERSION} (${APP_BUILD})"
     echo "minimum macOS: ${RUNTIME_MIN:-unknown}"
+    echo "updater: $([[ "$WITH_UPDATER" == "1" ]] && echo "Sparkle $(defaults read "${APP_OUT}/Contents/Frameworks/Sparkle.framework/Versions/B/Resources/Info" CFBundleShortVersionString 2>/dev/null || echo unknown)" || echo none)"
     for model in "${APP_OUT}/Contents/Resources/"*.gguf; do
       [[ -f "$model" ]] && echo "model: $(basename "$model") sha256 $(shasum -a 256 "$model" | awk '{print $1}')"
     done
@@ -560,7 +658,10 @@ mkdir -p "$(dirname "$LITE_APP")"
 assemble_app "$LITE_APP" ""
 create_dmg "$LITE_APP" "${DIST_DIR}/WriteRight-Lite.dmg" "WriteRight-Lite"
 
-if [[ -n "$BUNDLE_MODEL" && -f "$BUNDLE_MODEL" ]]; then
+if [[ "${WRITERIGHT_LITE_ONLY:-0}" == "1" ]]; then
+  echo "==> Lite only (WRITERIGHT_LITE_ONLY=1): skipping the offline bundle DMG."
+  APP_TO_INSTALL="$LITE_APP"
+elif [[ -n "$BUNDLE_MODEL" && -f "$BUNDLE_MODEL" ]]; then
   echo "==> 2) Building All-in-One Offline app & dist/WriteRight.dmg (bundling $(basename "$BUNDLE_MODEL"))..."
   FULL_APP="${STAGE_DIR}/Full/${APP_NAME}.app"
   mkdir -p "$(dirname "$FULL_APP")"

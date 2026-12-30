@@ -807,6 +807,22 @@ public final class FastTypoCorrector {
         )
     }
 
+    /// True when `correctTrailingSpan` would change the text. Leaves the Caps-Lock streak as it is, so
+    /// a caller can ask "was there something to fix?" about a word it has decided not to touch.
+    public func wouldCorrectTrailingSpan(
+        in bufferText: String,
+        allowFieldStartCapitalization: Bool,
+        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
+    ) -> Bool {
+        var streak = capsLockStreakActive
+        return correctTrailingSpanInternal(
+            in: bufferText,
+            allowFieldStartCapitalization: allowFieldStartCapitalization,
+            personalDictionary: personalDictionary,
+            streakState: &streak
+        ) != nil
+    }
+
     private func correctTrailingSpanInternal(
         in bufferText: String,
         allowFieldStartCapitalization: Bool,

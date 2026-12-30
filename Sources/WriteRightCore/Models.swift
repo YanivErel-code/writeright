@@ -198,13 +198,34 @@ public struct AppStatusHeadline: Equatable, Sendable {
 public final class AppSettings: ObservableObject {
     public static let appAttribution = "Designed and built by Yaniv Erel"
 
+    public static let productionBundleIdentifier = "com.yaniverel.writeright"
+
+    /// Where new versions are published, for a copy that cannot update itself.
+    public static let downloadPage = "github.com/YanivErel-code/writeright/releases"
+
+    /// The folder in Application Support. A copy packaged under a sub-identifier of the real one
+    /// (`com.yaniverel.writeright.<name>`, as the update test does) gets a folder of its own, so it
+    /// can never touch the models or the server record of the installed app.
+    public static func appSupportFolderName(bundleIdentifier: String?) -> String {
+        let prefix = productionBundleIdentifier + "."
+        guard let bundleIdentifier, bundleIdentifier.hasPrefix(prefix) else { return "WriteRight" }
+        let suffix = bundleIdentifier.dropFirst(prefix.count)
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." }
+        return suffix.isEmpty ? "WriteRight" : "WriteRight-\(suffix)"
+    }
+
+    private static var appSupportDirectory: String {
+        let folder = appSupportFolderName(bundleIdentifier: Bundle.main.bundleIdentifier)
+        return (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/\(folder)")
+    }
+
     public static var appSupportModelsDirectory: String {
-        (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/WriteRight/models")
+        (appSupportDirectory as NSString).appendingPathComponent("models")
     }
 
     /// Per-user runtime state (the PID of the app's own model server).
     public static var appSupportRunDirectory: String {
-        (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/WriteRight/run")
+        (appSupportDirectory as NSString).appendingPathComponent("run")
     }
 
     public static let defaultServerPort = 18495

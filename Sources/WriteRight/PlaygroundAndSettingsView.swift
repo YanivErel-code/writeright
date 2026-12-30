@@ -219,6 +219,7 @@ public struct PlaygroundAndSettingsView: View {
     @ObservedObject var llamaManager: LlamaServerManager
     @ObservedObject var controller: EventTapController
     @ObservedObject var downloader: ModelDownloader
+    @ObservedObject var updates: UpdateController
 
     @State private var selectedTab: MainTab = .playground
     @State private var playgroundText: String = ""
@@ -236,16 +237,23 @@ public struct PlaygroundAndSettingsView: View {
     private let hoverSampleSentence = "hi, jgio do I change my setting?"
     private let typoSampleSentence = "i want an app omn my mac that will check my grammer and coreect my mistakes can oyu build it for me and install it on my mac to tetst it out?"
 
-    public init(settings: AppSettings, llamaManager: LlamaServerManager, controller: EventTapController) {
+    init(
+        settings: AppSettings,
+        llamaManager: LlamaServerManager,
+        controller: EventTapController,
+        updates: UpdateController
+    ) {
         self.settings = settings
         self.llamaManager = llamaManager
         self.controller = controller
         self.downloader = controller.downloader
+        self.updates = updates
     }
 
     public var body: some View {
         VStack(spacing: 0) {
             statusHeader
+            updateBanner
             Divider()
             TabView(selection: $selectedTab) {
                 playgroundTab
@@ -353,6 +361,82 @@ public struct PlaygroundAndSettingsView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    /// A strip under the header, shown only when there is something to say about updates: the
+    /// one-time question, a new version, the progress of an update, or its failure.
+    @ViewBuilder
+    private var updateBanner: some View {
+        if updates.isAvailable {
+            if !updates.preferenceAsked {
+                bannerRow(icon: "arrow.triangle.2.circlepath", tint: .blue) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep WriteRight up to date?")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("It can look for a new version on github.com once a day. Nothing about you or your typing is sent.")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                } buttons: {
+                    Button("Not Now") { updates.setPreference(.manual) }
+                    Button("Just Tell Me") { updates.setPreference(.notify) }
+                    Button("Update Automatically") { updates.setPreference(.automatic) }
+                        .buttonStyle(.borderedProminent)
+                }
+            } else if updates.phase.newerVersion != nil || updates.phase.isBusy {
+                bannerRow(icon: "arrow.down.circle.fill", tint: .blue) {
+                    updateProgressText
+                } buttons: {
+                    if updates.phase.action != nil {
+                        Button(updates.phase.buttonTitle) { updates.performAction() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                }
+            } else if case .failed = updates.phase {
+                bannerRow(icon: "exclamationmark.triangle.fill", tint: .orange) {
+                    updateProgressText
+                } buttons: {
+                    Button("Try Again") { updates.performAction() }
+                }
+            }
+        }
+    }
+
+    private var updateProgressText: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(updates.phase.statusLine(currentVersion: updates.currentVersion))
+                .font(.system(size: 12, weight: .medium))
+                .fixedSize(horizontal: false, vertical: true)
+            if updates.phase.isBusy {
+                if let progress = updates.phase.progress {
+                    ProgressView(value: progress)
+                        .frame(maxWidth: 260)
+                } else {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                        .frame(maxWidth: 260)
+                }
+            }
+        }
+    }
+
+    private func bannerRow<Content: View, Buttons: View>(
+        icon: String,
+        tint: Color,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder buttons: () -> Buttons
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundColor(tint)
+            content()
+            Spacer(minLength: 8)
+            buttons()
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .background(tint.opacity(0.08))
     }
 
     @ViewBuilder
@@ -726,13 +810,41 @@ public struct PlaygroundAndSettingsView: View {
                 }
             }
 
+            Section("Updates") {
+                HStack(alignment: .top) {
+                    updateProgressText
+                    Spacer()
+                    if updates.phase.action != nil {
+                        Button(updates.phase.buttonTitle) { updates.performAction() }
+                    }
+                }
+                if let before = updates.updatedFromVersion {
+                    Text("Updated from version \(before) to \(updates.currentVersion).")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                if updates.isAvailable {
+                    Picker("New versions", selection: Binding(
+                        get: { updates.preference },
+                        set: { updates.setPreference($0) }
+                    )) {
+                        ForEach(UpdatePreference.allCases, id: \.self) { choice in
+                            Text(choice.title).tag(choice)
+                        }
+                    }
+                    Text("A check fetches one small file from github.com and sends nothing about you or what you type. A new version is checked against the key inside this app and against the developer's Apple signature before it is installed. Automatic installs wait until you have not typed for half a minute.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
             Section("About") {
                 LabeledContent("Author") {
                     Text(AppSettings.appAttribution)
                         .foregroundColor(.secondary)
                 }
                 LabeledContent("Version") {
-                    Text("1.1.0")
+                    Text(updates.currentVersion)
                         .foregroundColor(.secondary)
                 }
             }
@@ -787,7 +899,7 @@ public struct PlaygroundAndSettingsView: View {
                 }
                 Spacer()
                 Button("Clear") { controller.clearHistory() }
-                    .disabled(controller.recentRecords.isEmpty)
+                    .disabled(controller.recentRecords.isEmpty && controller.skipLog.records.isEmpty)
             }
 
             if controller.recentRecords.isEmpty {
@@ -832,6 +944,50 @@ public struct PlaygroundAndSettingsView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
+
+            if !controller.skipLog.records.isEmpty {
+                skippedList
+            }
+        }
+    }
+
+    /// Why an instant fix was not made. Shows the reason, the app and the time; never the text.
+    private var skippedList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Not Corrected (Session Only)")
+                .font(.headline)
+            Text("Times WriteRight saw something it could fix and left it alone, and why. The words themselves are not kept.")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            List(controller.skipLog.records) { skip in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(skip.reason.title)
+                            .font(.system(size: 12.5, weight: .medium))
+                        if skip.count > 1 {
+                            Text("×\(skip.count)")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.15), in: Capsule())
+                        }
+                        Text(skip.appName)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text(skip.lastSeen, style: .time)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    Text(skip.reason.explanation)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(minHeight: 120, maxHeight: 190)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }
 

@@ -14,6 +14,8 @@ public final class EventTapController: ObservableObject {
     @Published public private(set) var grammarFixesCount: Int = 0
     @Published public var lastLatencyMs: Int?
     @Published public private(set) var recentRecords: [CorrectionRecord] = []
+    /// Instant fixes that were held back, with the reason. Never holds typed text.
+    @Published public private(set) var skipLog = SkipLog()
 
     public let settings: AppSettings
     public let llamaManager: LlamaServerManager
@@ -35,6 +37,7 @@ public final class EventTapController: ObservableObject {
     private var appObserver: NSObjectProtocol?
     private var globalScrollMonitor: Any?
     private var localScrollMonitor: Any?
+    private var lastStandingSkipNote: [SkipReason: Date] = [:]
 
     private static let delimiterSet: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
     private static let maxOnDemandCharacters = 1500
@@ -110,6 +113,30 @@ public final class EventTapController: ObservableObject {
 
     public func clearHistory() {
         recentRecords.removeAll()
+        skipLog.clear()
+    }
+
+    /// True while a suggestion card or badge is on screen.
+    public var isShowingSuggestion: Bool {
+        floatingPill.isVisible
+    }
+
+    /// Adds a row to the "not corrected" list. Called from inside the key listener, so the change
+    /// to published state is made after the key has been passed on.
+    private func noteSkip(_ reason: SkipReason) {
+        let appLabel = frontmostAppName
+        DispatchQueue.main.async { [weak self] in
+            self?.skipLog.note(reason, appName: appLabel)
+        }
+    }
+
+    /// For states that last (secure keyboard entry, an input method): one note every ten seconds
+    /// instead of one for every key.
+    private func noteStandingSkip(_ reason: SkipReason) {
+        let now = Date()
+        if let last = lastStandingSkipNote[reason], now.timeIntervalSince(last) < 10 { return }
+        lastStandingSkipNote[reason] = now
+        noteSkip(reason)
     }
 
     public func recordCorrection(original: String, corrected: String, kind: CorrectionKind, appName: String) {
@@ -135,7 +162,17 @@ public final class EventTapController: ObservableObject {
             installEventTap()
         } else if !trusted && eventTap != nil {
             teardownTap()
+        } else if trusted, let tap = eventTap, !CGEvent.tapIsEnabled(tap: tap) {
+            // macOS switches a listener off when it was slow to answer, and tells it so with an
+            // event. That event can be missed. Without this check the listener would then stay
+            // off, and nothing would be corrected in any app, until WriteRight is restarted.
+            buffer.reset()
+            lastAutoCorrection = nil
+            CGEvent.tapEnable(tap: tap, enable: true)
+            noteSkip(.listenerRestarted)
         }
+        // The notification about a changed keyboard layout can be missed as well.
+        inputSource.refresh()
     }
 
     private func bindExternalPillCallbacks() {
@@ -249,6 +286,7 @@ public final class EventTapController: ObservableObject {
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
+            noteSkip(.listenerRestarted)
             return Unmanaged.passUnretained(event)
         }
 
@@ -297,6 +335,7 @@ public final class EventTapController: ObservableObject {
         if IsSecureEventInputEnabled() {
             buffer.reset(appBundleId: activeBundleId)
             floatingPill.hideAll()
+            noteStandingSkip(.secureInput)
             return Unmanaged.passUnretained(event)
         }
 
@@ -418,6 +457,7 @@ public final class EventTapController: ObservableObject {
             buffer.reset(appBundleId: activeBundleId)
             lastAutoCorrection = nil
             floatingPill.hideOverlaysOnly()
+            noteStandingSkip(.inputMethod)
             if !buffer.isTerminalApp {
                 inspectFocusedField(delayMs: 350, preferAXField: true)
             }
@@ -436,11 +476,15 @@ public final class EventTapController: ObservableObject {
 
         // Word boundary delimiter -> Tier 1 live typo, Caps-Lock & sentence-start capitalization
         if Self.delimiterSet.contains(typed) {
-            if settings.liveTypoAutoCorrect
-                && liveCorrectionAllowed(afterDelimiter: typed, in: activeBundleId)
-                && !buffer.isShellCommandLine(guardEnabled: settings.smartTerminalCommandGuard),
-               let span = verifiedLiveCorrection()
-            {
+            var liveSpan: (oldLength: Int, original: String, replacement: String)?
+            if settings.liveTypoAutoCorrect {
+                switch liveCorrection(afterDelimiter: typed, in: activeBundleId) {
+                case .fix(let span): liveSpan = span
+                case .heldBack(let reason): noteSkip(reason)
+                case .nothingToFix: break
+                }
+            }
+            if let span = liveSpan {
                 lastAutoCorrection = LastAutoCorrection(
                     originalWord: span.original,
                     correctedWord: span.replacement,
@@ -491,19 +535,15 @@ public final class EventTapController: ObservableObject {
         corrector.resetCapsLockStreak()
     }
 
-    /// Cheap checks made before a word is looked at.
-    private func liveCorrectionAllowed(afterDelimiter delimiter: String, in bundleId: String) -> Bool {
-        // In a terminal a dot, colon or comma is far more often part of a file name, host, URL or
-        // token than the end of a sentence, so only Space ends a word there.
-        if buffer.isTerminalApp && delimiter != " " { return false }
-        if !settings.autoCorrectInCodeEditors && AppSettings.isCodeEditor(bundleId) { return false }
-        // "i.e.", "e.g.", "a.m.": a single letter followed by a dot is an abbreviation, not a word
-        if delimiter == ".", (buffer.trailingToken?.count ?? 0) <= 1 { return false }
-        return true
+    private enum LiveCorrection {
+        case fix((oldLength: Int, original: String, replacement: String))
+        /// There was something to fix, and it was left alone for this reason.
+        case heldBack(SkipReason)
+        case nothingToFix
     }
 
-    /// The correction for the word just typed, or nil. A correction is typed as Backspaces followed
-    /// by the new word, so it is only made with positive proof of what those Backspaces will delete:
+    /// The correction for the word just typed. A correction is typed as Backspaces followed by the
+    /// new word, so it is only made with positive proof of what those Backspaces will delete:
     ///
     /// - In a terminal, the line must be echoed on screen (a password prompt echoes nothing).
     /// - Everywhere else, the focused element must be an editable text element (not a password
@@ -511,20 +551,43 @@ public final class EventTapController: ObservableObject {
     ///   read back from that element right before the caret, not from this app's own record of
     ///   keystrokes, which goes stale on every click, arrow key, paste or autocomplete. If that
     ///   text cannot be read, or does not yet end with the word just typed, nothing is changed.
-    private func verifiedLiveCorrection() -> (oldLength: Int, original: String, replacement: String)? {
+    private func liveCorrection(afterDelimiter delimiter: String, in bundleId: String) -> LiveCorrection {
+        // In a terminal a dot, colon or comma is far more often part of a file name, host, URL or
+        // token than the end of a sentence, so only Space ends a word there.
+        if buffer.isTerminalApp && delimiter != " " { return .nothingToFix }
+        // "i.e.", "e.g.", "a.m.": a single letter followed by a dot is an abbreviation, not a word
+        if delimiter == ".", (buffer.trailingToken?.count ?? 0) <= 1 { return .nothingToFix }
+
         let dictionary = settings.personalDictionary
+
+        // Places where words are left alone on purpose. It is said in the "not corrected" list,
+        // but only when there was something to fix, so the list does not fill up with every word.
+        var heldBack: SkipReason?
+        if !settings.autoCorrectInCodeEditors && AppSettings.isCodeEditor(bundleId) {
+            heldBack = .codeEditor
+        } else if let guardReason = buffer.commandGuardReason(guardEnabled: settings.smartTerminalCommandGuard) {
+            heldBack = (guardReason == .editedLine) ? .editedLine : .commandLine
+        }
+        if let heldBack {
+            let wouldFix = corrector.wouldCorrectTrailingSpan(
+                in: buffer.text,
+                allowFieldStartCapitalization: false,
+                personalDictionary: dictionary
+            )
+            return wouldFix ? .heldBack(heldBack) : .nothingToFix
+        }
 
         if buffer.isTerminalApp {
             guard let span = corrector.correctTrailingSpan(
                 in: buffer.text,
                 allowFieldStartCapitalization: false,
                 personalDictionary: dictionary
-            ) else { return nil }
+            ) else { return .nothingToFix }
             guard terminalDisplaysTypedLine(buffer.text) else {
                 corrector.resetCapsLockStreak()
-                return nil
+                return .heldBack(.notOnScreen)
             }
-            return span
+            return .fix(span)
         }
 
         // First pass on the keystroke log. Most words need no fix, and then no other app is queried.
@@ -533,7 +596,7 @@ public final class EventTapController: ObservableObject {
             in: buffer.text,
             allowFieldStartCapitalization: true,
             personalDictionary: dictionary
-        ) != nil else { return nil }
+        ) != nil else { return .nothingToFix }
 
         let caret = AccessibilityContext.caretContext()
         guard caret.kind == .editableText,
@@ -542,16 +605,17 @@ public final class EventTapController: ObservableObject {
               textBeforeCaret.hasSuffix(typedWord)
         else {
             corrector.resetCapsLockStreak()
-            return nil
+            return .heldBack(.fieldNotReadable)
         }
         // A leading capital at the start of a field only where the field really starts here, and
         // only in multi-line text: not in a search box, address bar, user-name or file-name field.
-        return corrector.correctTrailingSpan(
+        guard let span = corrector.correctTrailingSpan(
             in: textBeforeCaret,
             allowFieldStartCapitalization: caret.reachesFieldStart && caret.isMultiLineText,
             personalDictionary: dictionary,
             resumingCapsLockStreak: streakBefore
-        )
+        ) else { return .nothingToFix }
+        return .fix(span)
     }
 
     /// Terminals do not echo secrets (sudo / ssh password prompts, `read -s`), yet those keystrokes still

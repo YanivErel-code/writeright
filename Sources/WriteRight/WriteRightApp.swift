@@ -19,8 +19,12 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         downloader: downloader
     )
 
+    private let updates = UpdateController()
+
     private var statusItem: NSStatusItem?
     private var mainWindow: NSWindow?
+    /// True on the start that follows an automatic update: stay out of the way.
+    private var isQuietRelaunch = false
     private var cancellables: Set<AnyCancellable> = []
 
     static func main() {
@@ -38,8 +42,13 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
         // A build without a model (Lite) needs one large download. The server manager asks through
         // this before every such download, whichever button led to it.
+        // WriteRight reopens by itself after an automatic update. That start must look like nothing
+        // happened: no window, no question, no keyboard focus taken from the app in front.
+        isQuietRelaunch = UpdateLaunchNotes.consumeQuietRelaunch(in: .standard)
+
         llamaManager.confirmModelDownload = { [weak self] in
-            self?.confirmModelDownload() ?? false
+            guard let self, !self.isQuietRelaunch else { return false }
+            return self.confirmModelDownload()
         }
 
         controller.start()
@@ -49,12 +58,23 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
                 settings: settings,
                 downloader: downloader
             )
+            // Only the start itself is quiet. A download asked for later is confirmed as usual.
+            isQuietRelaunch = false
         }
+
+        updates.ownWindowIsOpen = { [weak self] in self?.mainWindow?.isVisible ?? false }
+        updates.suggestionIsShowing = { [weak self] in self?.controller.isShowingSuggestion ?? false }
+        updates.modelIsDownloading = { [weak self] in
+            if case .downloading = self?.llamaManager.state { return true }
+            return false
+        }
+        updates.start()
 
         // Open the Playground & Settings window on every manual launch so users immediately see
         // WriteRight (even when Accessibility was already granted or the menu bar is crowded).
-        // Stay quietly in the menu bar only when macOS auto-starts WriteRight as a Login Item.
-        if !isLaunchedAsLoginItem() {
+        // Stay quietly in the menu bar when macOS auto-starts WriteRight as a Login Item, and after
+        // an automatic update.
+        if !isLaunchedAsLoginItem() && !isQuietRelaunch {
             openPlaygroundWindow()
         }
     }
@@ -259,6 +279,30 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         aboutItem.target = self
         menu.addItem(aboutItem)
 
+        if updates.isAvailable {
+            // What the last check found, or how far an update is. Without this line a check started
+            // from this menu would end without a visible answer.
+            if updates.phase != .idle {
+                let updateStatus = NSMenuItem(
+                    title: updates.phase.statusLine(currentVersion: updates.currentVersion),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                updateStatus.isEnabled = false
+                menu.addItem(updateStatus)
+            }
+            // The Update button: "Check for Updates" or "Update to 1.2.1".
+            if updates.phase.action != nil {
+                let updateItem = NSMenuItem(
+                    title: updates.phase.buttonTitle,
+                    action: #selector(updateAction),
+                    keyEquivalent: ""
+                )
+                updateItem.target = self
+                menu.addItem(updateItem)
+            }
+        }
+
         menu.addItem(.separator())
 
         let creditItem = NSMenuItem(title: AppSettings.appAttribution, action: nil, keyEquivalent: "")
@@ -319,6 +363,10 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         ])
     }
 
+    @objc private func updateAction() {
+        updates.performAction()
+    }
+
     @objc private func quitAction() {
         NSApp.terminate(nil)
     }
@@ -334,7 +382,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         let contentView = PlaygroundAndSettingsView(
             settings: settings,
             llamaManager: llamaManager,
-            controller: controller
+            controller: controller,
+            updates: updates
         )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 580),

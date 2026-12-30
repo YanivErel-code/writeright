@@ -64,6 +64,21 @@ needed to run them from inside the app: library names and search paths, the
 folder ggml looks in for its backends, and the code signature.
 
 
+Sparkle
+-------
+Builds signed with a Developer ID bundle the Sparkle framework
+(https://sparkle-project.org), which downloads and installs updates.
+Copyright (c) 2006-2013 Andy Matuschak, 2009-2013 Elgato Systems GmbH,
+2011-2014 Kornel Lesinski, 2015-2017 Mayur Pawashe, 2014 C.W. Betts,
+2014 Petroules Corporation, 2014 Big Nerd Ranch.
+Licensed under the MIT License. Full text, including the licences of the
+third-party code inside Sparkle (bsdiff, the ed25519 library and others,
+listed there under "External Licenses"): licenses/Sparkle-LICENSE.txt.
+The framework is the project's own prebuilt release, unchanged apart from
+leaving out the parts WriteRight does not use (its XPC services and header
+files) and the code signature.
+
+
 OpenSSL
 -------
 Distributed builds bundle libssl and libcrypto from the OpenSSL Project

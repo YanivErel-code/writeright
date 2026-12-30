@@ -44,6 +44,29 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         "nvm", "pyenv", "rbenv"
     ]
 
+    /// Command names that are also everyday English words. "go publish when ready", "make it shorter"
+    /// and "open the settings" are sentences, typed all day into chat tools that run in a terminal.
+    public static let everydayCommandWords: Set<String> = [
+        "go", "make", "open", "find", "kill", "top", "less", "head", "tail", "touch", "source",
+        "echo", "export", "for", "while", "until", "done", "local", "function", "cat", "swift",
+        "node", "ruby", "java", "python", "vault", "gem", "rake", "cargo", "brew", "trap", "alias",
+        "declare", "claude", "yarn", "helm", "poetry", "defaults", "dig", "tee", "tar"
+    ]
+
+    /// Words that hold an English sentence together and that are not arguments of commands.
+    /// Left out on purpose: shell keywords ("in", "do", "if", "then", "else"), single letters
+    /// (`for i in a b c`) and words commands do take ("up", "now", "all", "on", "off", "yes", "no",
+    /// "at", "as", "by", "just").
+    public static let proseWords: Set<String> = [
+        "the", "this", "that", "these", "those", "it", "its", "is", "are", "was", "were", "be",
+        "been", "am", "and", "but", "or", "not", "of", "to", "with", "from", "when", "why", "what",
+        "how", "where", "who", "my", "your", "our", "their", "me", "you", "we", "they", "he", "she",
+        "him", "her", "us", "them", "can", "could", "should", "would", "will", "please", "have",
+        "has", "had", "does", "did", "about", "into", "also", "because", "than",
+        "it's", "i'm", "i've", "i'll", "don't", "doesn't", "didn't", "can't", "won't", "isn't",
+        "aren't", "wasn't", "that's", "what's", "let's", "we're", "you're"
+    ]
+
     /// Commands that commonly stop to ask for a password, passphrase or token. Used only as a fallback
     /// for terminals that do not expose their text through Accessibility (see `mayPromptForSecret`).
     public static let credentialPromptingCommands: Set<String> = [
@@ -169,29 +192,82 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         return token.isEmpty ? nil : token
     }
 
+    /// Why the current terminal line is left alone, or nil when it reads as a sentence.
+    public enum CommandGuardReason: Equatable, Sendable {
+        /// The line was changed by something this buffer did not see in full (see `lineTainted`).
+        case editedLine
+        /// The line starts with a command name.
+        case commandWord
+        /// The line starts with a path, a variable or a slash command, or holds flags, pipes or paths.
+        case commandSyntax
+    }
+
     /// Returns true when in a terminal and the current line looks like a shell command or slash command.
     public func isShellCommandLine(guardEnabled: Bool) -> Bool {
-        guard isTerminalApp && guardEnabled else { return false }
-        if lineTainted { return true }
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return false }
+        commandGuardReason(guardEnabled: guardEnabled) != nil
+    }
 
+    /// Decides between a command and a sentence.
+    ///
+    /// A terminal is as often a chat with a coding assistant as it is a shell, and there people
+    /// write "go publish when ready" or "git push fails with this error". So a sign of a command
+    /// (its first word, its syntax, or a line this buffer has not seen in full) does not settle it:
+    /// it sets how many ordinary sentence words the line must hold to count as a sentence.
+    public func commandGuardReason(guardEnabled: Bool) -> CommandGuardReason? {
+        guard isTerminalApp && guardEnabled else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let tokens = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if tokens.isEmpty { return lineTainted ? .editedLine : nil }
+
+        // A slash command, a path to run or a variable at the very start is never a sentence.
         if trimmed.hasPrefix("/")
             || trimmed.hasPrefix("./")
             || trimmed.hasPrefix("../")
             || trimmed.hasPrefix("~/")
             || trimmed.hasPrefix("$")
         {
-            return true
+            return .commandSyntax
         }
 
-        let firstToken = trimmed
-            .split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
-            .first
-            .map { String($0).lowercased() } ?? ""
-
-        return Self.shellCommandTokens.contains(firstToken) || Self.containsShellSyntax(trimmed)
+        var reason: CommandGuardReason?
+        var wordsNeeded = 0
+        if lineTainted {
+            // The words typed since may sit in the middle of a recalled command, and the first of
+            // them may be the tail of a word that was already there.
+            guard tokens.count >= 4 else { return .editedLine }
+            reason = .editedLine
+            wordsNeeded = 2
+        } else if let first = tokens.first?.lowercased() {
+            if Self.everydayCommandWords.contains(first) {
+                reason = .commandWord
+                wordsNeeded = 1
+            } else if Self.shellCommandTokens.contains(first) {
+                reason = .commandWord
+                wordsNeeded = 2
+            }
+        }
+        if Self.containsShellSyntax(trimmed) {
+            reason = reason ?? .commandSyntax
+            wordsNeeded = max(wordsNeeded, 3)
+        }
+        guard let reason else { return nil }
+        return Self.proseWordCount(in: tokens) >= wordsNeeded ? nil : reason
     }
+
+    /// How many different sentence words (see `proseWords`) the tokens hold.
+    public static func proseWordCount(in tokens: [String]) -> Int {
+        var found: Set<String> = []
+        for token in tokens {
+            let word = token
+                .lowercased()
+                .replacingOccurrences(of: "\u{2019}", with: "'")
+                .trimmingCharacters(in: Self.proseTrimCharacters)
+            if proseWords.contains(word) { found.insert(word) }
+        }
+        return found.count
+    }
+
+    private static let proseTrimCharacters = CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}()[]{}.,!?;:")
 
     /// True when a line carries syntax that prose does not: flags, paths, pipes, redirections,
     /// variables or assignments. Such a line is a command even if its first word is plain English.
@@ -274,12 +350,33 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         // Every one of the last few words must be on screen, not just one of them: a word of a
         // passphrase can happen to be visible already (the prompt itself says "password").
         // Words are looked up one by one because a terminal wraps long lines between them.
-        let probes = typed
+        let lastWords = typed
             .split(whereSeparator: { $0.isWhitespace })
             .suffix(3)
             .map(String.init)
-            .filter { $0.count >= 3 }
-        guard !probes.isEmpty else { return false }
-        return probes.allSatisfy { visibleTail.contains($0) }
+        let probes = lastWords.filter { $0.count >= 3 }
+        if !probes.isEmpty {
+            return probes.allSatisfy { visibleTail.contains($0) }
+        }
+        // Only very short words ("ok i", "so do i"). Each of them is on any screen somewhere, so
+        // they count only when they stand together, in order, as whole words. One short word alone
+        // proves nothing.
+        guard lastWords.count >= 2 else { return false }
+        return containsWholeWords(lastWords.joined(separator: " "), in: visibleTail)
+    }
+
+    /// True when `phrase` occurs in `text` with no letter or digit right before or after it.
+    static func containsWholeWords(_ phrase: String, in text: String) -> Bool {
+        guard !phrase.isEmpty else { return false }
+        var searchRange = text.startIndex..<text.endIndex
+        while let found = text.range(of: phrase, range: searchRange) {
+            let before = found.lowerBound > text.startIndex ? text[text.index(before: found.lowerBound)] : nil
+            let after = found.upperBound < text.endIndex ? text[found.upperBound] : nil
+            let boundedBefore = before.map { !($0.isLetter || $0.isNumber) } ?? true
+            let boundedAfter = after.map { !($0.isLetter || $0.isNumber) } ?? true
+            if boundedBefore && boundedAfter { return true }
+            searchRange = text.index(after: found.lowerBound)..<text.endIndex
+        }
+        return false
     }
 }
