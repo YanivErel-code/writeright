@@ -309,9 +309,15 @@ changed_feed_was_ignored
 # 8 -------------------------------------------------------------------------------------------
 cp -R "${WORK}/good" "${WORK}/changed-files"
 for f in "${WORK}/changed-files"/*.delta "${WORK}/changed-files/WriteRight-Lite.dmg"; do
-  # One byte in the middle, same length.
+  # One byte in the middle is turned into its opposite, same length. (A fixed value would leave the
+  # file as it was whenever the byte already had that value: one build in 256.)
   SIZE="$(stat -f %z "$f")"
-  printf '\x5a' | dd of="$f" bs=1 seek="$(( SIZE / 2 ))" conv=notrunc 2>/dev/null
+  WAS="$(xxd -s "$(( SIZE / 2 ))" -l 1 -p "$f")"
+  printf "\\x$(printf '%02x' "$(( 0x${WAS} ^ 0xff ))")" | dd of="$f" bs=1 seek="$(( SIZE / 2 ))" conv=notrunc 2>/dev/null
+  if cmp -s "$f" "${WORK}/good/$(basename "$f")"; then
+    say "ERROR: the test did not manage to change $(basename "$f")"
+    exit 1
+  fi
 done
 serve "${WORK}/changed-files"
 scenario "8. A download that was changed after signing" old 0 0 install
