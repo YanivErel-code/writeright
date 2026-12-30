@@ -22,6 +22,9 @@ WriteRight.dmg bundles `writeright-gemma3-270m-gec-Q4_K_M.gguf`.
   THIS FILE HAS BEEN MODIFIED. It is not Google's original model. It is a
   version of Google's `google/gemma-3-270m-it` that the WriteRight author
   fine-tuned for grammar correction and converted to quantized GGUF format.
+  The fine-tune started from the MLX conversion of that model published by
+  mlx-community (`mlx-community/gemma-3-270m-it-bf16`), which the file's
+  own metadata names as its base.
   It is a "Model Derivative" under the Gemma Terms of Use.
 
 WriteRight-Lite.dmg bundles no model. On request it downloads
@@ -50,8 +53,15 @@ Copyright (c) 2023-2026 The ggml authors.
 Licensed under the MIT License. Full text: licenses/llama.cpp-LICENSE.txt and
 licenses/ggml-LICENSE.txt.
 
-llama.cpp itself includes third-party components under permissive licenses;
-they are listed in the `licenses/` directory of the llama.cpp repository.
+The llama.cpp files contain third-party software of their own: C/C++ libraries
+(JSON for Modern C++, cpp-httplib, Wuffs, miniaudio, subprocess.h, xxHash and
+others) and the web interface that is compiled into llama-server, which
+WriteRight keeps switched off. Their notices are in
+licenses/llama.cpp-THIRD-PARTY-NOTICES.txt.
+
+The bundled files are the Homebrew builds. WriteRight changes only what is
+needed to run them from inside the app: library names and search paths, the
+folder ggml looks in for its backends, and the code signature.
 
 
 OpenSSL
@@ -61,6 +71,8 @@ Distributed builds bundle libssl and libcrypto from the OpenSSL Project
 Copyright (c) The OpenSSL Project Authors.
 Licensed under the Apache License, Version 2.0.
 Full text: licenses/openssl@4-LICENSE.txt.
+The Homebrew build is used unchanged apart from library names, search paths
+and the code signature.
 
 
 LLVM OpenMP runtime
@@ -69,6 +81,8 @@ Distributed builds bundle libomp from the LLVM Project (https://llvm.org),
 a dependency of the ggml CPU backends.
 Licensed under the Apache License v2.0 with LLVM Exceptions.
 Full text: licenses/libomp-LICENSE.txt.
+The Homebrew build is used unchanged apart from library names, search paths
+and the code signature.
 
 
 Bundled versions

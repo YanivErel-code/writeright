@@ -248,7 +248,7 @@ assemble_app() {
     <key>CFBundleShortVersionString</key>
     <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
@@ -427,6 +427,18 @@ for formula, keg in sorted(kegs.items()):
         raise SystemExit(f"No licence file found in {keg}; refusing to bundle {formula} without it.")
     shutil.copy2(candidates[0], licenses_dir / f"{formula}-LICENSE.txt")
     version_lines.append(f"{formula} {keg.name}")
+
+# llama.cpp contains third-party code of its own (vendored libraries, the web interface). Their
+# notices are kept in the repository for one llama.cpp version: refuse to ship them with another.
+notices = licenses_dir / "llama.cpp-THIRD-PARTY-NOTICES.txt"
+if "llama.cpp" in kegs:
+    bundled_llama = kegs["llama.cpp"].name.split("_")[0]
+    if not notices.is_file() or f"Prepared for llama.cpp {bundled_llama} " not in notices.read_text(encoding="utf-8"):
+        raise SystemExit(
+            f"licenses/llama.cpp-THIRD-PARTY-NOTICES.txt is missing or was written for another version "
+            f"than the bundled llama.cpp {bundled_llama}. Run ./scripts/update_llama_notices.py "
+            f"v{bundled_llama}, read the result and commit it."
+        )
 
 llama_version = subprocess.run(
     [str(llama_bin_src), "--version"], capture_output=True, text=True

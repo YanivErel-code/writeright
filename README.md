@@ -35,7 +35,7 @@ WriteRight needs the **Accessibility** permission because it reads the text fiel
 
 **Where your text goes.** Sentences are proofread by a model running on your Mac: either a `llama-server` process that WriteRight starts itself, bound to `127.0.0.1`, protected by a random key created at every start and never shared with another program, or Apple's on-device model. WriteRight never uses a server it did not start, and never sends these requests through a proxy.
 
-**The only network connection.** WriteRight connects to the internet for one thing: downloading a model file from huggingface.co, and only when you ask for it. The Lite build asks on first launch. If you answer "Not Now", the **Retry** and **Start** buttons, and switching the engine back to the local model, start that download without asking again. The full build works with no connection at all and downloads only if you press **Download Gemma 3 1B** in Settings. Nothing you type ever leaves your Mac.
+**The only network connection.** WriteRight connects to the internet for one thing: downloading a model file from huggingface.co, and only when you ask for it. The Lite build asks before it downloads, every time: on first launch, and again if you later press **Retry** or **Start** or switch the engine back to the local model. The full build works with no connection at all and downloads only if you press **Download Gemma 3 1B** in Settings. Nothing you type ever leaves your Mac.
 
 **Where it stays out.**
 
@@ -89,4 +89,4 @@ On first launch, grant **Accessibility** permission in **System Settings → Pri
 ## License & Third-Party Notices
 
 - WriteRight source code is licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 Yaniv Erel`).
-- Distributed binaries include **`llama.cpp` / `ggml`** (MIT), **OpenSSL** and **LLVM OpenMP** (Apache-2.0), and fine-tuned **Google Gemma 3** model weights. Gemma is provided under and subject to the **[Gemma Terms of Use](https://gemma.ai/resources/terms)**, a copy of which is in [`licenses/`](licenses/GEMMA_TERMS_OF_USE.txt) and inside the app. See **[NOTICE](NOTICE)** for full details; the licence texts and exact component versions ship inside the app under `Contents/Resources/licenses/`.
+- Distributed binaries include **`llama.cpp` / `ggml`** (MIT), **OpenSSL** and **LLVM OpenMP** (Apache-2.0), and fine-tuned **Google Gemma 3** model weights. Gemma is provided under and subject to the **[Gemma Terms of Use](https://gemma.ai/resources/terms)**, a copy of which is in [`licenses/`](licenses/GEMMA_TERMS_OF_USE.txt) and inside the app. See **[NOTICE](NOTICE)** for full details; the licence texts and exact component versions ship inside the app under `Contents/Resources/licenses/`, including the notices of the third-party code inside `llama.cpp` ([`licenses/llama.cpp-THIRD-PARTY-NOTICES.txt`](licenses/llama.cpp-THIRD-PARTY-NOTICES.txt)).
