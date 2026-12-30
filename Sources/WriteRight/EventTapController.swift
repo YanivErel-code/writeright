@@ -51,6 +51,9 @@ public final class EventTapController: ObservableObject {
         bindExternalPillCallbacks()
 
         updateFrontmostApp(NSWorkspace.shared.frontmostApplication)
+        // If that is a terminal, nothing is known about the line the person is on (WriteRight may
+        // have been restarted by an update in the middle of it).
+        buffer.startUnknownLine()
         appObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
             object: nil,
@@ -166,7 +169,7 @@ public final class EventTapController: ObservableObject {
             // macOS switches a listener off when it was slow to answer, and tells it so with an
             // event. That event can be missed. Without this check the listener would then stay
             // off, and nothing would be corrected in any app, until WriteRight is restarted.
-            buffer.reset()
+            forgetLineAfterMissedKeys()
             lastAutoCorrection = nil
             CGEvent.tapEnable(tap: tap, enable: true)
             noteSkip(.listenerRestarted)
@@ -182,6 +185,22 @@ public final class EventTapController: ObservableObject {
         floatingPill.model.onDismiss = { [weak self] in
             self?.dismissCurrentSuggestion()
         }
+    }
+
+    /// Keys were typed that this buffer did not see. In a terminal the words typed next may be the
+    /// middle of a command, so the line counts as edited until Return; elsewhere start clean.
+    private func forgetLineAfterMissedKeys() {
+        if buffer.isTerminalApp {
+            buffer.invalidateLine()
+        } else {
+            buffer.reset()
+        }
+    }
+
+    /// True while a terminal is in front and a line is being typed or edited there. A restart of
+    /// WriteRight at that moment would forget what the line began with.
+    var hasOpenTerminalLine: Bool {
+        buffer.isTerminalApp && (!buffer.text.isEmpty || buffer.lineTainted)
     }
 
     private func updateFrontmostApp(_ app: NSRunningApplication?) {
@@ -281,7 +300,7 @@ public final class EventTapController: ObservableObject {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             // Keys typed while the tap was off never reached the buffer, so it no longer matches the
             // text on screen. Start clean instead of counting Backspaces from stale text.
-            buffer.reset()
+            forgetLineAfterMissedKeys()
             lastAutoCorrection = nil
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)

@@ -7,7 +7,7 @@ private enum MainTab: String, CaseIterable, Identifiable {
     case playground = "Playground"
     case settings = "Settings"
     case dictionary = "Dictionary"
-    case history = "Recent Fixes"
+    case history = "History"
 
     var id: String { rawValue }
 
@@ -791,25 +791,6 @@ public struct PlaygroundAndSettingsView: View {
                 }
             }
 
-            Section("Paused Apps") {
-                if settings.ignoredApps.isEmpty {
-                    Text("No apps are paused. You can pause any app from the menu bar.")
-                        .foregroundColor(.secondary)
-                } else {
-                    ForEach(Array(settings.ignoredApps).sorted(), id: \.self) { bundleId in
-                        HStack {
-                            Text(bundleId)
-                                .font(.system(.body, design: .monospaced))
-                            Spacer()
-                            Button("Resume") {
-                                settings.toggleIgnoredApp(bundleId)
-                            }
-                            .controlSize(.small)
-                        }
-                    }
-                }
-            }
-
             Section("Updates") {
                 HStack(alignment: .top) {
                     updateProgressText
@@ -832,9 +813,28 @@ public struct PlaygroundAndSettingsView: View {
                             Text(choice.title).tag(choice)
                         }
                     }
-                    Text("A check fetches one small file from github.com and sends nothing about you or what you type. A new version is checked against the key inside this app and against the developer's Apple signature before it is installed. Automatic installs wait until you have not typed for half a minute.")
+                    Text("A check fetches one small file from github.com and sends nothing about you or what you type. A new version is installed only when it is signed with this project's update key. Automatic installs wait until you have not typed for half a minute.")
                         .font(.caption)
                         .foregroundColor(.secondary)
+                }
+            }
+
+            Section("Paused Apps") {
+                if settings.ignoredApps.isEmpty {
+                    Text("No apps are paused. You can pause any app from the menu bar.")
+                        .foregroundColor(.secondary)
+                } else {
+                    ForEach(Array(settings.ignoredApps).sorted(), id: \.self) { bundleId in
+                        HStack {
+                            Text(bundleId)
+                                .font(.system(.body, design: .monospaced))
+                            Spacer()
+                            Button("Resume") {
+                                settings.toggleIgnoredApp(bundleId)
+                            }
+                            .controlSize(.small)
+                        }
+                    }
                 }
             }
 

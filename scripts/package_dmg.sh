@@ -118,6 +118,8 @@ cd "$ROOT_DIR"
 
 if is_developer_id "$DIST_SIGN_ID"; then
   WITH_UPDATER=1
+  # A leftover from a manual `WRITERIGHT_NO_UPDATER=1 swift build` must not reach this build.
+  unset WRITERIGHT_NO_UPDATER
   if [[ ! "$UPDATE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
     echo "ERROR: no valid update key. Set UPDATE_PUBLIC_KEY in this script (see README \"Releasing\")." >&2
     exit 1
@@ -137,6 +139,17 @@ swift build -c release --disable-keychain
 BIN_PATH="${ROOT_DIR}/.build/release/${APP_NAME}"
 if [[ ! -x "$BIN_PATH" ]]; then
   echo "ERROR: Built binary not found at $BIN_PATH" >&2
+  exit 1
+fi
+# What was built must be what is about to be packaged: an app that ships the updater but was
+# compiled without it (or the other way round) could never update itself.
+LINKED_LIBRARIES="$(otool -L "$BIN_PATH")"
+if [[ "$WITH_UPDATER" == "1" && "$LINKED_LIBRARIES" != *"Sparkle.framework"* ]]; then
+  echo "ERROR: this build is meant to have the updater, but the binary was compiled without it." >&2
+  exit 1
+fi
+if [[ "$WITH_UPDATER" != "1" && "$LINKED_LIBRARIES" == *"Sparkle.framework"* ]]; then
+  echo "ERROR: this build is meant to have no updater, but the binary was compiled with it." >&2
   exit 1
 fi
 

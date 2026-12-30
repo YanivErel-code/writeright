@@ -7,18 +7,19 @@ The section of a version is copied into its release notes by `scripts/publish_re
 **WriteRight now updates itself.**
 
 - **Settings → Updates** and the menu-bar menu have an **Update** button: one click downloads the new version, checks it, replaces the app and reopens it. No file to download, nothing to drag.
-- You choose once how updates are handled: **install automatically** (downloaded in the background and installed while you are not typing), **tell me** (a line in the window and the menu, you press Update), or **only when I ask**. Until you have chosen, WriteRight connects to nothing.
+- You choose once how updates are handled: **install automatically** (downloaded in the background and installed while you are not typing and no terminal line is half written), **tell me** (a line in the window and the menu, you press Update), or **only when I ask**. Until you have chosen, WriteRight connects to nothing.
 - An update is installed only when it carries the signature of the project's update key. The check asks GitHub for one small file and sends nothing about you or your Mac.
 - Builds you sign yourself (no Developer ID certificate) are made without the updater.
 
 **Typing sentences in a terminal.**
 
-- A line that starts with a word that is also a command name ("go publish when ready", "make it faster", "open the file and check") was skipped as a shell command. Such a line is now corrected once it reads like a sentence. Real commands are left alone as before.
-- After a keyboard shortcut, an arrow key, Tab or a paste, the rest of the line was never corrected. It is corrected again once a few ordinary words follow.
-- A short line such as "ok i" can now be checked against what the terminal shows.
+- A line that starts with a word that is also a command name ("go publish when ready", "make it faster", "open the file and check") was skipped as a shell command. Such a line is now corrected once it reads like a sentence. A line with a pipe, `&&`, `;` or a redirection is always a command, and words inside quotes (a commit message, a query) never count towards a sentence.
+- After a keyboard shortcut, an arrow key, Tab or a paste, the rest of the line was never corrected. It is corrected again once a few ordinary words follow, unless the line had already begun as a command.
+- A short line such as "ok i" can now be checked against what the terminal shows. Short code tokens ("x = i", "if i") are not.
 - If macOS switches the key listener off, WriteRight switches it back on by itself and says so.
 - **History** has a new list, **Not Corrected**: when WriteRight held back, it shows where and why (a command line, a code editor, a password prompt, a field it could not read). It keeps reasons and app names only, never what you typed, and only until you quit.
 
 **Smaller things**
 
 - About shows the real version number.
+- The **Recent Fixes** tab is now called **History**: it holds two lists, Recent Fixes and Not Corrected.

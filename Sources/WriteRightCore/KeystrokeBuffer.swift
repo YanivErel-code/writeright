@@ -88,6 +88,14 @@ public struct KeystrokeBuffer: Equatable, Sendable {
     /// history recall, Tab completion, a paste, a readline shortcut. The first word in the buffer is
     /// then not the first word of the line, so until Return the line is treated as a command.
     public private(set) var lineTainted: Bool = false
+    /// True when the part of the line that was typed before it was edited (see `lineTainted`) had
+    /// already settled the question: it started with a path, a slash or a variable, or held a pipe,
+    /// `&&`, `;` or a redirection. No number of ordinary words typed afterwards makes such a line a
+    /// sentence. Lasts until Return.
+    public private(set) var lineIsCommandForGood: Bool = false
+    /// True from the start of WriteRight, with a terminal in front, until the first Return there:
+    /// nothing is known about the line or the prompt the person is at (see `startUnknownLine`).
+    public private(set) var promptIsUnknown: Bool = false
 
     public init(text: String = "", cursorMoved: Bool = false, appBundleId: String = "") {
         self.text = text
@@ -130,6 +138,8 @@ public struct KeystrokeBuffer: Equatable, Sendable {
             if appBundleId != self.appBundleId {
                 lastSubmittedLine = ""
                 lineTainted = false
+                lineIsCommandForGood = false
+                promptIsUnknown = false
             }
             self.appBundleId = appBundleId
         }
@@ -137,6 +147,14 @@ public struct KeystrokeBuffer: Equatable, Sendable {
 
     /// The line on screen no longer matches what was typed here (see `lineTainted`).
     public mutating func invalidateLine() {
+        // What was typed so far is about to be forgotten. If it already made the line a command
+        // beyond doubt, keep that.
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        if Self.startsLikeACommandForGood(typed)
+            || Self.containsControlOperator(typed.split(whereSeparator: { $0.isWhitespace }).map(String.init))
+        {
+            lineIsCommandForGood = true
+        }
         text = ""
         cursorMoved = false
         lineTainted = true
@@ -147,6 +165,17 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         text = ""
         cursorMoved = false
         lineTainted = false
+        lineIsCommandForGood = false
+        promptIsUnknown = false
+    }
+
+    /// WriteRight has just started (after an update, say) and a terminal is in front. It has not
+    /// seen what is on the line, nor which command was run last, so the line counts as edited and
+    /// the prompt as one that may be asking for a password, until the first Return, Ctrl+C or Ctrl+U.
+    public mutating func startUnknownLine() {
+        guard isTerminalApp else { return }
+        invalidateLine()
+        promptIsUnknown = true
     }
 
     /// The run of non-whitespace characters at the end of the buffer: what was typed since the last space.
@@ -161,12 +190,15 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         text = ""
         cursorMoved = false
         lineTainted = false
+        lineIsCommandForGood = false
+        promptIsUnknown = false
     }
 
     /// Fallback for terminals whose text cannot be read through Accessibility: true when the line just
     /// submitted starts a command that commonly asks for a password next, so what is typed now may be
     /// a secret that the terminal is not echoing.
     public var mayPromptForSecret: Bool {
+        if promptIsUnknown { return true }
         let tokens = lastSubmittedLine
             .split(whereSeparator: { $0.isWhitespace })
             .prefix(4)
@@ -217,15 +249,16 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         guard isTerminalApp && guardEnabled else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         let tokens = trimmed.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if lineIsCommandForGood { return .commandSyntax }
         if tokens.isEmpty { return lineTainted ? .editedLine : nil }
 
         // A slash command, a path to run or a variable at the very start is never a sentence.
-        if trimmed.hasPrefix("/")
-            || trimmed.hasPrefix("./")
-            || trimmed.hasPrefix("../")
-            || trimmed.hasPrefix("~/")
-            || trimmed.hasPrefix("$")
-        {
+        if Self.startsLikeACommandForGood(trimmed) {
+            return .commandSyntax
+        }
+        // Neither is a line that chains, pipes or redirects. Sentence words before `&&`, `;` or `|`
+        // say nothing about the command that comes after it ("... && npm i").
+        if Self.containsControlOperator(tokens) {
             return .commandSyntax
         }
 
@@ -251,7 +284,64 @@ public struct KeystrokeBuffer: Equatable, Sendable {
             wordsNeeded = max(wordsNeeded, 3)
         }
         guard let reason else { return nil }
-        return Self.proseWordCount(in: tokens) >= wordsNeeded ? nil : reason
+        // Words inside a quoted argument are data for the command (a commit message, an SQL query,
+        // a script), not proof of a sentence.
+        return Self.proseWordCount(in: Self.tokensOutsideQuotes(tokens)) >= wordsNeeded ? nil : reason
+    }
+
+    /// True for a line that begins with a slash command, a path to run or a variable.
+    static func startsLikeACommandForGood(_ trimmedLine: String) -> Bool {
+        trimmedLine.hasPrefix("/")
+            || trimmedLine.hasPrefix("./")
+            || trimmedLine.hasPrefix("../")
+            || trimmedLine.hasPrefix("~/")
+            || trimmedLine.hasPrefix("$")
+    }
+
+    /// True when the tokens chain, pipe or redirect commands: `&&`, `||`, `|`, `;`, `&`, `>`, `<`.
+    public static func containsControlOperator(_ tokens: [String]) -> Bool {
+        for token in tokens {
+            if token == "|" || token == "&" || token == ";" { return true }
+            if token.contains("&&") || token.contains("||") { return true }
+            if token.count > 1, token.hasSuffix(";") { return true }
+            if token.hasPrefix(">") || token.hasPrefix("<") || token.hasPrefix("2>") || token.hasPrefix("&>") { return true }
+            if token.count > 1, token.hasSuffix("|") || token.hasPrefix("|") { return true }
+        }
+        return false
+    }
+
+    /// The tokens that are not part of a quoted argument ("..." or '...'). A quote that is opened
+    /// and never closed hides everything after it, which errs on the side of "command".
+    /// An apostrophe inside a word (don't) is not a quote.
+    public static func tokensOutsideQuotes(_ tokens: [String]) -> [String] {
+        var outside: [String] = []
+        var inDouble = false
+        var inSingle = false
+        for token in tokens {
+            let startedInside = inDouble || inSingle
+            var touchesQuote = false
+            if inSingle {
+                if endsWithQuote(token, "'") { inSingle = false }
+            } else {
+                let doubles = token.filter { $0 == "\"" }.count
+                if doubles > 0 {
+                    touchesQuote = true
+                    if doubles % 2 == 1 { inDouble.toggle() }
+                }
+                if token.contains("\u{201C}") { touchesQuote = true; inDouble = true }
+                if token.contains("\u{201D}") { touchesQuote = true; inDouble = false }
+                if !startedInside, doubles == 0, token.count > 1, token.first == "'" {
+                    touchesQuote = true
+                    if !endsWithQuote(String(token.dropFirst()), "'") { inSingle = true }
+                }
+            }
+            if !startedInside && !touchesQuote { outside.append(token) }
+        }
+        return outside
+    }
+
+    private static func endsWithQuote(_ token: String, _ quote: Character) -> Bool {
+        token.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?)]}")).last == quote
     }
 
     /// How many different sentence words (see `proseWords`) the tokens hold.
@@ -362,8 +452,23 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         // they count only when they stand together, in order, as whole words. One short word alone
         // proves nothing.
         guard lastWords.count >= 2 else { return false }
+        // Short tokens are also what code is made of ("x = i", "if (( i", "j in i"). Only plain
+        // words count, and none of the short keywords and command names that stand before a
+        // variable.
+        let plainWords = lastWords.allSatisfy { word in
+            let lowered = word.lowercased()
+            return word.allSatisfy { $0.isLetter || $0 == "'" || $0 == "\u{2019}" }
+                && (lowered == "i" || lowered == "a" || word.count >= 2)
+                && !shortCodeWords.contains(lowered)
+                && !shellCommandTokens.contains(lowered)
+                && !everydayCommandWords.contains(lowered)
+        }
+        guard plainWords else { return false }
         return containsWholeWords(lastWords.joined(separator: " "), in: visibleTail)
     }
+
+    /// Two-letter words that are keywords in shells and programming languages.
+    private static let shortCodeWords: Set<String> = ["if", "in", "or", "as", "is", "fi"]
 
     /// True when `phrase` occurs in `text` with no letter or digit right before or after it.
     static func containsWholeWords(_ phrase: String, in text: String) -> Bool {

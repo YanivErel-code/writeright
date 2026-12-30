@@ -17,11 +17,13 @@ final class UpdateController: NSObject, ObservableObject {
     var ownWindowIsOpen: () -> Bool = { false }
     var suggestionIsShowing: () -> Bool = { false }
     var modelIsDownloading: () -> Bool = { false }
+    var terminalLineIsOpen: () -> Bool = { false }
     var isAvailable: Bool { false }
 
     func start() {}
     func setPreference(_ newValue: UpdatePreference) {}
     func performAction() {}
+    func noteQuietStart() {}
 }
 
 #else
@@ -57,10 +59,11 @@ final class UpdateController: NSObject, ObservableObject {
 
     let currentVersion: String
 
-    /// Asked before an automatic install. All three are set by the app delegate.
+    /// Asked before an automatic install. All four are set by the app delegate.
     var ownWindowIsOpen: () -> Bool = { false }
     var suggestionIsShowing: () -> Bool = { false }
     var modelIsDownloading: () -> Bool = { false }
+    var terminalLineIsOpen: () -> Bool = { false }
 
     private static let log = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? AppSettings.productionBundleIdentifier,
@@ -76,6 +79,11 @@ final class UpdateController: NSObject, ObservableObject {
     /// Sparkle's "install now and reopen" for a version that is downloaded and unpacked.
     private var heldInstall: (() -> Void)?
     private var quietInstallTimer: Timer?
+    /// Set when a list of versions was turned down because its signature did not verify, until the
+    /// check that fetched it has ended.
+    private var feedRejected = false
+    private static let rejectedFeedMessage =
+        "The list of versions is not signed by this project, so it was ignored. Nothing was downloaded."
     private var shownVersion = ""
     private var receivedBytes: Int64 = 0
     private var expectedBytes: Int64 = 0
@@ -107,6 +115,9 @@ final class UpdateController: NSObject, ObservableObject {
             defaults.set(false, forKey: "SUAutomaticallyUpdate")
         }
         let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
+        // macOS adds the languages set on this Mac to every web request. A check needs none of
+        // that: every copy sends the same value.
+        updater.httpHeaders = ["Accept-Language": "en"]
         do {
             try updater.start()
         } catch {
@@ -171,7 +182,13 @@ final class UpdateController: NSObject, ObservableObject {
     }
 
     func checkNow() {
-        guard let updater, updater.canCheckForUpdates else { return }
+        guard let updater else { return }
+        guard updater.canCheckForUpdates else {
+            // A check or a download is already running in the background, where it shows nothing.
+            // Say so; the phase moves on when that work reports or ends.
+            if updater.sessionInProgress { phase = .checking }
+            return
+        }
         installRequested = false
         updater.checkForUpdates()
     }
@@ -184,9 +201,19 @@ final class UpdateController: NSObject, ObservableObject {
             return
         }
         // While a background download is running there is nothing to start: it is installed as soon
-        // as it is ready, because `installRequested` is set.
-        guard updater.canCheckForUpdates else { return }
+        // as it is ready, because `installRequested` is set. Show that the press was taken.
+        guard updater.canCheckForUpdates else {
+            if updater.sessionInProgress {
+                phase = shownVersion.isEmpty ? .checking : .preparing(version: shownVersion, progress: 0)
+            }
+            return
+        }
         updater.checkForUpdates()
+    }
+
+    /// WriteRight reopened without a window after an automatic install.
+    func noteQuietStart() {
+        Self.log.notice("update: quiet start, version \(self.currentVersion, privacy: .public)")
     }
 
     // MARK: - Installing a downloaded version
@@ -219,7 +246,8 @@ final class UpdateController: NSObject, ObservableObject {
             secondsSinceLastKeyPress: sinceLastKey,
             ownWindowOpen: ownWindowIsOpen(),
             suggestionShowing: suggestionIsShowing(),
-            modelDownloading: modelIsDownloading()
+            modelDownloading: modelIsDownloading(),
+            terminalLineOpen: terminalLineIsOpen()
         ) else { return }
         runHeldInstall(quiet: true)
     }
@@ -290,6 +318,12 @@ extension UpdateController: SPUUserDriver {
 
     func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
         installRequested = false
+        if feedRejected {
+            feedRejected = false
+            phase = .failed(message: Self.rejectedFeedMessage)
+            acknowledgement()
+            return
+        }
         let nsError = error as NSError
         let reason = (nsError.userInfo[SPUNoUpdateFoundReasonKey] as? NSNumber)
             .flatMap { SPUNoUpdateFoundReason(rawValue: OSStatus($0.int32Value)) }
@@ -305,7 +339,8 @@ extension UpdateController: SPUUserDriver {
 
     func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
         installRequested = false
-        phase = .failed(message: Self.message(for: error))
+        phase = .failed(message: feedRejected ? Self.rejectedFeedMessage : Self.message(for: error))
+        feedRejected = false
         acknowledgement()
     }
 
@@ -390,6 +425,25 @@ extension UpdateController: SPUUpdaterDelegate {
         feedAddress
     }
 
+    /// The list of versions must carry this project's signature. Sparkle checks that, but it does
+    /// not drop a list that fails for good: after some weeks of failures it hands the items over in
+    /// a reduced "fallback" form. WriteRight takes nothing from such a list, ever: the version is
+    /// not shown, not downloaded and not installed.
+    func updater(
+        _ updater: SPUUpdater,
+        shouldProceedWithUpdate updateItem: SUAppcastItem,
+        updateCheck: SPUUpdateCheck
+    ) throws {
+        guard updateItem.signingValidationStatus != .succeeded else { return }
+        feedRejected = true
+        Self.log.notice("update: list of versions rejected, its signature did not verify")
+        throw NSError(
+            domain: "WriteRight.updates",
+            code: 1,
+            userInfo: [NSLocalizedDescriptionKey: Self.rejectedFeedMessage]
+        )
+    }
+
     /// Nothing about the Mac is ever sent with a check.
     func allowedSystemProfileKeys(for updater: SPUUpdater) -> [String]? {
         []
@@ -417,11 +471,14 @@ extension UpdateController: SPUUpdaterDelegate {
         if heldInstall == nil {
             installRequested = false
         }
+        let rejected = feedRejected
+        feedRejected = false
         // A background check that failed (no network, say) is not worth a message; one the person
         // started has already been reported through `showUpdaterError`.
         switch phase {
         case .checking, .downloading, .preparing:
-            phase = .idle
+            // The exception: the person was waiting for this check, and the list was turned down.
+            phase = rejected ? .failed(message: Self.rejectedFeedMessage) : .idle
         case .unavailable, .idle, .upToDate, .available, .readyToInstall, .installing, .failed:
             break
         }

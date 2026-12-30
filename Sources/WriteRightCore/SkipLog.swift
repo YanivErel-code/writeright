@@ -35,8 +35,8 @@ public enum SkipReason: String, CaseIterable, Sendable {
     public var explanation: String {
         switch self {
         case .commandLine:
-            return "In a terminal, a line that starts with a command name or holds flags, paths or pipes is left alone. "
-                + "A sentence is recognised again once it has a few ordinary words in it."
+            return "In a terminal, a line that starts with a command name or holds flags or paths is left alone until "
+                + "it has a few ordinary words in it. A line with a pipe, &&, a semicolon or a redirection always is."
         case .editedLine:
             return "After an arrow key, a shortcut, a paste or Tab in a terminal, WriteRight no longer knows the whole "
                 + "line. It waits for a few ordinary words, or for the next line."

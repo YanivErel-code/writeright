@@ -71,10 +71,11 @@ final class TerminalSentenceTests: XCTestCase {
     }
 
     func testSyntaxNeedsStrongerProofOfASentence() {
-        // One or two sentence words do not outweigh a flag, a path or a pipe.
+        // One or two sentence words do not outweigh a flag or a path.
         XCTAssertEqual(reason("run it with --verbose"), .commandSyntax)
         XCTAssertEqual(reason("grep -r the src"), .commandWord)
-        XCTAssertEqual(reason("cat notes.txt | wc"), .commandWord)
+        // A pipe settles it whatever else the line holds.
+        XCTAssertEqual(reason("cat notes.txt | wc"), .commandSyntax)
         // A real sentence that mentions a flag or a file is still a sentence.
         XCTAssertNil(reason("please run the tests with --verbose and tell me what fails"))
         XCTAssertNil(reason("read /tmp/notes.txt and tell me what it is about"))
@@ -134,6 +135,118 @@ final class TerminalSentenceTests: XCTestCase {
     }
 
     // MARK: - "Was there something to fix?"
+
+    func testShortCodeTokensAreNotCheckedAsWords() {
+        // All of these are on screen exactly as typed, and none may count: the fix such a tail
+        // gets is a lone "i" turned into "I", which breaks the code.
+        for (typed, screen) in [
+            ("if (( i", "$ if (( i"),
+            ("x = i", ">>> x = i"),
+            ("n += i", ">>> n += i"),
+            ("if i", ">>> if i"),
+            ("j in i", ">>> for j in i"),
+            ("a or i", ">>> a or i"),
+            ("x is i", ">>> x is i"),
+            ("cd i", "$ cd i"),
+            ("x i", "> f x i")
+        ] {
+            XCTAssertFalse(KeystrokeBuffer.isTypedTextEchoed(typed, inVisibleTail: screen), typed)
+        }
+    }
+
+    func testACommandAfterAnOperatorIsNeverASentence() {
+        // Sentence words in the first half used to switch the guard off for the second half:
+        // "... && npm i" became "... && npm I".
+        for line in [
+            "git commit -m \"this is the fix\" && npm i",
+            "git commit -m this is the fix && npm i",
+            "echo \"this is the list\" && for i in a b c; do echo $i; done",
+            "mycli --message \"this is the fix\" && npm i",
+            "make it and this or that | tee the log",
+            "cat the file with this name > out.txt",
+            "go get the thing with this; ls",
+            "why is this not the one || true"
+        ] {
+            XCTAssertEqual(reason(line), .commandSyntax, line)
+        }
+        // On an edited line too.
+        XCTAssertEqual(reason("this is the list of them && npm i", edited: true), .commandSyntax)
+    }
+
+    func testWordsInsideQuotesAreNotProofOfASentence() {
+        // SQL, commit messages and one-line scripts are full of "from", "where", "is", "not".
+        for line in [
+            "sqlite3 app.db \"select * from items where note = 'DO NOT SHIP'\"",
+            "sqlite3 app.db \"select * from items where note = 'DO NOT",
+            "psql -c \"select the name from users where it is not null\"",
+            "git commit -m \"fix the thing when it is broken\"",
+            "git commit -m 'fix the thing when it is broken'",
+            "python -c \"print(the, this, that)\" and",
+            "echo \"this is not",
+            "ssh host 'cat the log and this'"
+        ] {
+            XCTAssertNotNil(reason(line), line)
+        }
+        // The words outside the quotes still count.
+        XCTAssertNil(reason("git commit says \"nothing to commit\" when i run it with this"))
+        // A quoted query typed after Tab completion: the buffer starts inside the command.
+        XCTAssertNotNil(reason("\"select * from items where it is not null\"", edited: true))
+
+        XCTAssertEqual(KeystrokeBuffer.tokensOutsideQuotes(["say", "\"this", "is\"", "the", "'one'", "don't"]), ["say", "the", "don't"])
+        XCTAssertEqual(KeystrokeBuffer.tokensOutsideQuotes(["a", "'b", "c',", "d"]), ["a", "d"])
+        XCTAssertEqual(KeystrokeBuffer.tokensOutsideQuotes(["a", "\"b", "c", "d"]), ["a"])
+        XCTAssertEqual(KeystrokeBuffer.tokensOutsideQuotes(["--message=\"this", "is\"", "it"]), ["it"])
+    }
+
+    func testAnEditedLineRemembersThatItBeganAsACommand() {
+        // "./dep" + Tab: the shell completes the path and the buffer forgets it.
+        var buffer = KeystrokeBuffer(appBundleId: "com.apple.Terminal")
+        buffer.append("./dep")
+        buffer.invalidateLine()
+        buffer.append("this is the last one i ")
+        XCTAssertEqual(buffer.commandGuardReason(guardEnabled: true), .commandSyntax)
+        // The same for a pipe typed before the Tab.
+        buffer.submitLine()
+        buffer.append("cat notes | grep ")
+        buffer.invalidateLine()
+        buffer.append("this is the one with that")
+        XCTAssertEqual(buffer.commandGuardReason(guardEnabled: true), .commandSyntax)
+        // Return ends it.
+        buffer.submitLine()
+        buffer.append("this is the last one")
+        XCTAssertNil(buffer.commandGuardReason(guardEnabled: true))
+        // An edited line that did not begin as a command still becomes a sentence.
+        buffer.submitLine()
+        buffer.append("please fi")
+        buffer.invalidateLine()
+        buffer.append("this is the last one")
+        XCTAssertNil(buffer.commandGuardReason(guardEnabled: true))
+    }
+
+    func testNothingIsAssumedAboutALineWriteRightDidNotSeeBegin() {
+        // WriteRight starts (after an update, say) while a terminal is in front.
+        var buffer = KeystrokeBuffer(appBundleId: "com.apple.Terminal")
+        XCTAssertFalse(buffer.mayPromptForSecret)
+        buffer.startUnknownLine()
+        // The prompt may be asking for a password, and the line may be the middle of a command.
+        XCTAssertTrue(buffer.mayPromptForSecret)
+        buffer.append("tets old-logs")
+        XCTAssertEqual(buffer.commandGuardReason(guardEnabled: true), .editedLine)
+        // The first Return ends both.
+        buffer.submitLine()
+        XCTAssertFalse(buffer.mayPromptForSecret)
+        buffer.append("please fix this")
+        XCTAssertNil(buffer.commandGuardReason(guardEnabled: true))
+        // Ctrl+C ends them as well.
+        buffer.startUnknownLine()
+        buffer.startFreshLine()
+        XCTAssertFalse(buffer.mayPromptForSecret)
+        // Outside a terminal there is nothing to be careful about.
+        var notes = KeystrokeBuffer(appBundleId: "com.apple.Notes")
+        notes.startUnknownLine()
+        XCTAssertFalse(notes.mayPromptForSecret)
+        XCTAssertFalse(notes.lineTainted)
+    }
 
     func testAskingWhetherAFixExistsChangesNothing() {
         let corrector = FastTypoCorrector()

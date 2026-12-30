@@ -62,7 +62,13 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
             isQuietRelaunch = false
         }
 
-        updates.ownWindowIsOpen = { [weak self] in self?.mainWindow?.isVisible ?? false }
+        // A window minimized to the Dock is still open: an install would close it and lose what
+        // is typed in the Playground.
+        updates.ownWindowIsOpen = { [weak self] in
+            guard let window = self?.mainWindow else { return false }
+            return window.isVisible || window.isMiniaturized
+        }
+        updates.terminalLineIsOpen = { [weak self] in self?.controller.hasOpenTerminalLine ?? false }
         updates.suggestionIsShowing = { [weak self] in self?.controller.isShowingSuggestion ?? false }
         updates.modelIsDownloading = { [weak self] in
             if case .downloading = self?.llamaManager.state { return true }
@@ -74,7 +80,9 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         // WriteRight (even when Accessibility was already granted or the menu bar is crowded).
         // Stay quietly in the menu bar when macOS auto-starts WriteRight as a Login Item, and after
         // an automatic update.
-        if !isLaunchedAsLoginItem() && !isQuietRelaunch {
+        if isQuietRelaunch {
+            updates.noteQuietStart()
+        } else if !isLaunchedAsLoginItem() {
             openPlaygroundWindow()
         }
     }

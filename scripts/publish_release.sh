@@ -119,9 +119,13 @@ fi
 # an update only when the build number is higher than its own.
 rm -rf "$FEED_DIR" "$PREVIOUS_DIR"
 mkdir -p "$FEED_DIR" "$PREVIOUS_DIR"
-PREVIOUS_TAG="$(gh release view --repo "$REPO" --json tagName -q .tagName 2>/dev/null || true)"
-if [[ -n "$PREVIOUS_TAG" ]] \
-  && gh release view "$PREVIOUS_TAG" --repo "$REPO" --json assets -q '.assets[].name' | grep -qx 'appcast.xml'; then
+# Both lookups stop the script when GitHub cannot be asked: carrying on would skip the check below.
+PREVIOUS_TAG="$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName // ""')"
+PREVIOUS_ASSETS=""
+if [[ -n "$PREVIOUS_TAG" ]]; then
+  PREVIOUS_ASSETS="$(gh release view "$PREVIOUS_TAG" --repo "$REPO" --json assets -q '.assets[].name')"
+fi
+if grep -qx 'appcast.xml' <<< "$PREVIOUS_ASSETS"; then
   echo "==> Fetching ${PREVIOUS_TAG} to make small update files from it..."
   gh release download "$PREVIOUS_TAG" --repo "$REPO" --dir "$PREVIOUS_DIR" \
     --pattern WriteRight.dmg --pattern WriteRight-Lite.dmg --pattern appcast.xml

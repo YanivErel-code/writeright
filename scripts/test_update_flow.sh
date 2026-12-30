@@ -11,7 +11,8 @@
 #   4. The Check button on the newest version: says so.
 #   5. Before the "keep up to date?" question is answered, nothing is fetched at all.
 #   6. Answering it with "automatically" leads to an update.
-#   7. A feed that was changed after signing is ignored.
+#   7. A feed that was changed after signing is ignored: by the button, in the background, and
+#      also once the updater's own fallback for feeds that keep failing would let it through.
 #   8. A download that was changed after signing is refused.
 #   9. An older version is never installed over a newer one.
 #  10. A feed address that another program wrote into the settings is not used.
@@ -104,6 +105,9 @@ scenario() {
   fi
   if [[ -n "${PLANTED_FEED:-}" ]]; then
     defaults write "$TEST_ID" SUFeedURL -string "$PLANTED_FEED"
+  fi
+  if [[ -n "${PLANTED_FAILURE_DATE:-}" ]]; then
+    defaults write "$TEST_ID" SUInitialFailedFeedSigningValidationDate -date "$PLANTED_FAILURE_DATE"
   fi
   # Start without a window, like the start after an automatic update.
   defaults write "$TEST_ID" wr.update.quietRelaunchUntil -float "$(( $(date +%s) + 120 ))"
@@ -204,8 +208,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory="serve", **kwargs)
     def log_message(self, format, *args):
         sent = sorted(name.lower() for name in self.headers.keys())
-        sys.stderr.write("%s GET %s | agent=%s | headers=%s\n" % (
-            self.log_date_time_string(), self.path, self.headers.get("User-Agent", ""), ",".join(sent)))
+        sys.stderr.write("%s GET %s | agent=%s | language=%s | headers=%s\n" % (
+            self.log_date_time_string(), self.path, self.headers.get("User-Agent", ""),
+            self.headers.get("Accept-Language", ""), ",".join(sent)))
         sys.stderr.flush()
 http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
 ' "$PORT" >> "${WORK}/http.log" 2>&1 ) &
@@ -220,8 +225,9 @@ scenario "1. Install automatically" old 1 1
 expect_updated 240
 [[ "$(requests WriteRight-Lite-)" -ge 1 && "$(requests WriteRight-Lite.dmg)" == 0 ]] \
   && pass "only the small delta was downloaded" || fail "expected the delta and not the whole DMG"
-[[ -z "$(defaults read "$TEST_ID" wr.update.quietRelaunchUntil 2>/dev/null)" ]] \
-  && pass "the reopened copy took the note to start without a window" || fail "the quiet-start note was not used"
+# The app logs this line at the place where it skips opening its window.
+update_log | grep -qF "quiet start, version ${NEW_VERSION}" \
+  && pass "the reopened copy started without a window" || fail "the reopened copy did not start quietly; log: $(update_log | tr '\n' ';')"
 
 # 2 -------------------------------------------------------------------------------------------
 scenario "2. Tell me when a new version is out" old 1 0
@@ -236,6 +242,9 @@ expect_updated 120
 for step in "checking" "installing ${NEW_VERSION}"; do
   update_log | grep -qF "$step" && pass "went through \"$step\"" || fail "never reached \"$step\""
 done
+# The person pressed the button, so this reopening is not a quiet one: the window comes back.
+update_log | grep -qF "quiet start, version ${NEW_VERSION}" \
+  && fail "the reopened copy hid its window after an update the person asked for" || pass "the reopened copy shows its window again"
 
 # 4 -------------------------------------------------------------------------------------------
 scenario "4. The Check button on the newest version" new 0 0 check
@@ -256,11 +265,40 @@ cp -R "${WORK}/good" "${WORK}/changed-feed"
 sed -i '' -e "s/<title>${NEW_VERSION}<\/title>/<title>${NEW_VERSION} <\/title>/" "${WORK}/changed-feed/appcast-lite.xml"
 cmp -s "${WORK}/good/appcast-lite.xml" "${WORK}/changed-feed/appcast-lite.xml" && fail "the feed was not changed"
 serve "${WORK}/changed-feed"
+# Nothing from such a feed may be shown, downloaded or installed.
+changed_feed_was_ignored() {
+  [[ "$(requests appcast-lite.xml)" -ge 1 ]] && pass "the feed was fetched" || fail "the feed was not even fetched"
+  [[ "$(requests WriteRight-Lite)" == 0 ]] && pass "nothing was downloaded" || fail "a download was started from a changed feed"
+  if update_log | grep -qE "available |downloading |preparing [0-9]|ready to install|installing "; then
+    fail "a version from the changed feed was taken up; log: $(update_log | tr '\n' ';')"
+  else
+    pass "no version from it was offered"
+  fi
+  expect_not_updated "$OLD_BUILD"
+}
 scenario "7. A feed that was changed after signing" old 1 1
 sleep 30
-[[ "$(requests appcast-lite.xml)" -ge 1 ]] && pass "the feed was fetched" || fail "the feed was not even fetched"
-[[ "$(requests WriteRight-Lite)" == 0 ]] && pass "nothing was downloaded" || fail "a download was started from a changed feed"
-expect_not_updated "$OLD_BUILD"
+changed_feed_was_ignored
+
+scenario "7b. The Update button against the changed feed" old 0 0 install
+wait_for 40 "failed (" && pass "refused: $(update_log | grep -F 'failed (' | tail -1 | cut -c1-110)" || fail "no refusal; log: $(update_log | tr '\n' ';')"
+changed_feed_was_ignored
+
+# After some weeks of failed signatures Sparkle stops dropping such a feed and hands its versions
+# over in a reduced form. It keeps the date of the first failure in the app's settings, where any
+# program can write. With an old date there, the app itself has to turn the feed down.
+PLANTED_FAILURE_DATE="2026-01-01T00:00:00Z"
+scenario "7c. The same, with a first failure that lies months back" old 0 0 install
+PLANTED_FAILURE_DATE=""
+wait_for 40 "failed (" && pass "refused: $(update_log | grep -F 'failed (' | tail -1 | cut -c1-110)" || fail "no refusal; log: $(update_log | tr '\n' ';')"
+update_log | grep -qF "list of versions rejected" && pass "turned down by the app's own check" || fail "the app's own check did not run"
+changed_feed_was_ignored
+
+PLANTED_FAILURE_DATE="2026-01-01T00:00:00Z"
+scenario "7d. The same, with updates set to install automatically" old 1 1
+PLANTED_FAILURE_DATE=""
+sleep 30
+changed_feed_was_ignored
 
 # 8 -------------------------------------------------------------------------------------------
 cp -R "${WORK}/good" "${WORK}/changed-files"
@@ -297,12 +335,14 @@ if grep -q ' GET /' "${WORK}/http.log" && ! grep ' GET /' "${WORK}/http.log" | g
 else
   fail "a request carried parameters: $(grep ' GET /[^ ]*?' "${WORK}/http.log" | head -1)"
 fi
-AGENTS="$(sed -n 's/.* | agent=\(.*\) | headers=.*/\1/p' "${WORK}/http.log" | sort -u)"
+AGENTS="$(sed -n 's/.* | agent=\(.*\) | language=.*/\1/p' "${WORK}/http.log" | sort -u)"
 if [[ -n "$AGENTS" ]] && ! printf '%s\n' "$AGENTS" | grep -qvE '^WriteRight/[0-9.]+ Sparkle/[0-9.]+$'; then
   pass "it names itself as: $(printf '%s' "$AGENTS" | tr '\n' ';')"
 else
   fail "unexpected User-Agent: $(printf '%s' "$AGENTS" | tr '\n' ';')"
 fi
+LANGUAGES="$(sed -n 's/.* | language=\(.*\) | headers=.*/\1/p' "${WORK}/http.log" | sort -u | tr '\n' ';')"
+[[ "$LANGUAGES" == "en;" ]] && pass "the languages set on this Mac were not sent (every copy sends \"en\")" || fail "languages sent: ${LANGUAGES}"
 HEADERS="$(sed -n 's/.* | headers=//p' "${WORK}/http.log" | tr ',' '\n' | sort -u | tr '\n' ' ')"
 UNEXPECTED="$(printf '%s' "$HEADERS" | tr ' ' '\n' | grep -vxE 'accept|accept-encoding|accept-language|cache-control|connection|host|user-agent|if-modified-since|if-none-match|range|if-range|pragma|priority' || true)"
 [[ -z "$UNEXPECTED" ]] && pass "headers sent: ${HEADERS}" || fail "unexpected headers: ${UNEXPECTED}"

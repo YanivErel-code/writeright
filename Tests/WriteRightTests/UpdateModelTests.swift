@@ -77,12 +77,13 @@ final class UpdateModelTests: XCTestCase {
     // MARK: - When an update may install by itself
 
     func testAnAutomaticInstallWaitsForAQuietMoment() {
-        func may(_ seconds: TimeInterval, window: Bool = false, suggestion: Bool = false, model: Bool = false) -> Bool {
+        func may(_ seconds: TimeInterval, window: Bool = false, suggestion: Bool = false, model: Bool = false, terminal: Bool = false) -> Bool {
             UpdateInstallPolicy.mayInstallNow(
                 secondsSinceLastKeyPress: seconds,
                 ownWindowOpen: window,
                 suggestionShowing: suggestion,
-                modelDownloading: model
+                modelDownloading: model,
+                terminalLineOpen: terminal
             )
         }
         XCTAssertTrue(may(UpdateInstallPolicy.quietSeconds))
@@ -92,6 +93,7 @@ final class UpdateModelTests: XCTestCase {
         XCTAssertFalse(may(3600, window: true), "the WriteRight window is open")
         XCTAssertFalse(may(3600, suggestion: true), "a suggestion is waiting for an answer")
         XCTAssertFalse(may(3600, model: true), "a model download would be cut off")
+        XCTAssertFalse(may(3600, terminal: true), "a half-typed terminal line would lose its beginning")
         XCTAssertFalse(may(.nan))
         XCTAssertFalse(may(.infinity))
     }

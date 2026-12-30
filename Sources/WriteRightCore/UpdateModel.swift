@@ -99,7 +99,9 @@ extension UpdatePhase {
         case .preparing(let version, _):
             return "Checking and unpacking version \(version)…"
         case .readyToInstall(let version):
-            return "Version \(version) is downloaded and will be installed when WriteRight is not in use."
+            // True whatever the person chose: once a version is downloaded, the updater installs
+            // it when WriteRight quits at the latest.
+            return "Version \(version) is downloaded. It is installed the next time WriteRight restarts, or now with Update."
         case .installing(let version):
             return "Installing version \(version). WriteRight will reopen by itself."
         case .failed(let message):
@@ -143,13 +145,17 @@ public enum UpdateInstallPolicy {
         secondsSinceLastKeyPress: TimeInterval,
         ownWindowOpen: Bool,
         suggestionShowing: Bool,
-        modelDownloading: Bool
+        modelDownloading: Bool,
+        terminalLineOpen: Bool
     ) -> Bool {
         guard secondsSinceLastKeyPress.isFinite else { return false }
         return secondsSinceLastKeyPress >= quietSeconds
             && !ownWindowOpen
             && !suggestionShowing
             && !modelDownloading
+            // A restart forgets how a half-typed terminal line began (a command? a password
+            // prompt?), and what is typed next would be judged without it.
+            && !terminalLineOpen
     }
 }
 
