@@ -4,10 +4,16 @@ import AppKit
 /// as a template image. macOS colours a template image itself, so it is right on a light and on a
 /// dark menu bar and while the menu is open.
 ///
-/// The three states differ in shape, not in colour, and use the signs the window uses for them:
+/// The mark is the same in all three states. While WriteRight is not working, the mark is drawn
+/// faint and carries a badge at its lower right, at full strength:
 /// - working: the check and the cursor;
-/// - permission missing: a warning triangle in place of the check;
-/// - switched off: a pause sign in place of the check.
+/// - permission missing: the faint mark with a warning triangle;
+/// - switched off: the faint mark with a pause sign.
+/// These are the signs the window uses for the two states. The states differ in shape and in
+/// strength, never in colour, and each picture has a spoken description that names its state.
+///
+/// A sign standing in place of the check was tried first. Next to the cursor it read as a letter
+/// pair ("AI", "OI"), so the sign became a badge and the mark stays whole.
 ///
 /// The image carries one bitmap for ordinary and one for Retina screens. Each is drawn for its own
 /// pixel grid: the stem of the cursor and all level edges lie on whole pixels.
@@ -21,16 +27,29 @@ public enum MenuBarIcon {
     /// In points. The menu bar is 24 points high.
     public static let size = NSSize(width: 19, height: 16)
 
+    /// How strongly the mark is drawn while WriteRight is not working. The badge is always at 1.
+    static let faintMark: CGFloat = 0.5
+
+    /// What VoiceOver says for the picture.
+    public static func spokenDescription(for state: State) -> String {
+        switch state {
+        case .active: return "WriteRight, active"
+        case .needsPermission: return "WriteRight, needs permission"
+        case .paused: return "WriteRight, paused"
+        }
+    }
+
     public static func image(for state: State) -> NSImage {
         let image = NSImage(size: size)
         for scale in [1, 2] {
             image.addRepresentation(bitmap(for: state, scale: scale))
         }
         image.isTemplate = true
+        image.accessibilityDescription = spokenDescription(for: state)
         return image
     }
 
-    /// One rendition, `scale` pixels to the point. Black on clear: only the shape counts.
+    /// One rendition, `scale` pixels to the point. Black on clear: only shape and strength count.
     static func bitmap(for state: State, scale: Int) -> NSBitmapImageRep {
         let width = Int(size.width) * scale, height = Int(size.height) * scale
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -39,21 +58,32 @@ public enum MenuBarIcon {
         // y down, one unit = one point
         ctx.translateBy(x: 0, y: CGFloat(height))
         ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
-        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
-        ctx.setStrokeColor(CGColor(gray: 0, alpha: 1))
 
         let mark = Mark(pixelsPerPoint: CGFloat(scale))
-        ctx.addPath(mark.cursor)
-        ctx.fillPath()
+        let badge: Mark.Badge?
         switch state {
-        case .active:
-            ctx.addPath(mark.check)
-            ctx.fillPath()
-        case .needsPermission:
-            ctx.addPath(mark.warning)
-            ctx.fillPath(using: .evenOdd)
-        case .paused:
-            ctx.addPath(mark.pause)
+        case .active: badge = nil
+        case .needsPermission: badge = mark.warning
+        case .paused: badge = mark.pause
+        }
+
+        // The two shapes are filled as one path, so where they are faint they do not add up.
+        ctx.setFillColor(CGColor(gray: 0, alpha: badge == nil ? 1 : faintMark))
+        ctx.addPath(mark.cursor)
+        ctx.addPath(mark.check)
+        ctx.fillPath(using: .winding)
+
+        if let badge {
+            // Room around the badge: nothing of the mark touches it.
+            ctx.saveGState()
+            ctx.setBlendMode(.clear)
+            for part in badge.room {
+                ctx.addPath(part)
+                ctx.fillPath(using: .winding)
+            }
+            ctx.restoreGState()
+            ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+            ctx.addPath(badge.sign)
             ctx.fillPath(using: .evenOdd)
         }
 
@@ -64,13 +94,33 @@ public enum MenuBarIcon {
 }
 
 /// The shapes of the mark for one pixel grid, in points with y pointing down.
-private struct Mark {
+struct Mark {
+    /// A sign at the lower right of the mark.
+    struct Badge {
+        /// The sign: a filled shape with its symbol cut out of it (fill with the even-odd rule).
+        let sign: CGPath
+        /// What is taken away from the mark before the sign is drawn: the sign itself, a margin
+        /// around it, and what would be left of the cursor beside and below it. Each part is
+        /// cleared by itself; as one path their overlaps would cancel out.
+        let room: [CGPath]
+    }
+
+    /// The square the badges stand in: the lower right corner of the picture, one point in from
+    /// its edges.
+    static let badgeSide: CGFloat = 8
+    static var badgeBox: CGRect {
+        CGRect(x: MenuBarIcon.size.width - 1 - badgeSide, y: MenuBarIcon.size.height - 1 - badgeSide,
+               width: badgeSide, height: badgeSide)
+    }
+    /// Clear space between a badge and the mark.
+    static let badgeMargin: CGFloat = 1
+
     let cursor: CGPath
     let check: CGPath
-    /// A filled triangle with an exclamation mark cut out of it (fill with the even-odd rule).
-    let warning: CGPath
-    /// A filled disc with the two bars of a pause sign cut out of it (fill with the even-odd rule).
-    let pause: CGPath
+    /// A triangle with an exclamation mark cut out of it.
+    let warning: Badge
+    /// A disc with the two bars of a pause sign cut out of it.
+    let pause: Badge
 
     init(pixelsPerPoint k: CGFloat) {
         func whole(_ v: CGFloat) -> CGFloat { (v * k).rounded() / k }
@@ -99,41 +149,56 @@ private struct Mark {
         cursor = Mark.cursorOutline(x: stemLeft + stem / 2, top: top, bottom: bottom, stem: stem,
                                     reach: stem / 2 + beyond, tip: tip, sweep: 2, dip: k >= 2 ? 0.35 : 0, radius: 0.35)
 
-        // The two signs take the place of the check: as high as the check, and ending where it ends.
-        let signTop = capTop, signSide = baseline - capTop
-        let signLeft = whole(placed.right - signSide)
-        let middle = signLeft + signSide / 2
-        let bar = pixels(1.5)                                   // two pixels, three on a Retina screen
+        // The badges. Both stand in the same square, and both cut the cursor off at the same
+        // height, so the mark behind them is the same picture in either state.
+        let box = Mark.badgeBox
+        let margin = Mark.badgeMargin
+        let cursorLeft = stemLeft - beyond
+        func room(around outline: CGPath) -> [CGPath] {
+            [
+                outline,
+                outline.copy(strokingWithWidth: 2 * margin, lineCap: .round, lineJoin: .round, miterLimit: 4),
+                // the cursor ends level, a margin above the badge
+                CGPath(rect: CGRect(x: cursorLeft - margin, y: box.minY - margin,
+                                    width: canvas.width - cursorLeft + margin, height: canvas.height - box.minY + margin),
+                       transform: nil)
+            ]
+        }
 
-        // the triangle; its top corner is drawn above the box, as the rounding takes it back down
-        let barLeft = whole(middle - bar / 2)
+        // the triangle: one point wider than the square, so that its middle falls on the middle
+        // of a pixel and the exclamation mark, one pixel wide there, stands on its axis
+        let bar = pixels(1)                                     // one pixel, two on a Retina screen
+        let base = CGRect(x: box.minX - 1, y: box.minY, width: box.width + 1, height: box.height)
+        let barLeft = whole(base.midX - bar / 2)
         let axis = barLeft + bar / 2
-        let sign = CGMutablePath()
-        sign.addPath(Mark.roundedPolygon([
-            CGPoint(x: axis, y: signTop - 1.6),
-            CGPoint(x: axis + signSide / 2 + 0.5, y: baseline),
-            CGPoint(x: axis - signSide / 2 - 0.5, y: baseline)
-        ], radii: [1.2, 1.2, 1.2]))
-        let dotTop = whole(baseline - 1.5) - bar
-        let barTop = whole(signTop + 3)
-        sign.addRoundedRect(in: CGRect(x: barLeft, y: barTop, width: bar, height: whole(dotTop - 1) - barTop),
-                            cornerWidth: 0.4, cornerHeight: 0.4)
-        sign.addRoundedRect(in: CGRect(x: barLeft, y: dotTop, width: bar, height: bar),
-                            cornerWidth: 0.4, cornerHeight: 0.4)
-        warning = sign
+        let triangle = Mark.roundedPolygon([
+            CGPoint(x: axis, y: base.minY - 0.8),               // the rounding takes the top back down
+            CGPoint(x: base.maxX, y: base.maxY),
+            CGPoint(x: base.minX, y: base.maxY)
+        ], radii: [0.9, 0.9, 0.9])
+        let dotTop = whole(base.maxY - 1) - bar
+        let barTop = whole(base.minY + 2.5)
+        let warningSign = CGMutablePath()
+        warningSign.addPath(triangle)
+        warningSign.addRect(CGRect(x: barLeft, y: barTop, width: bar, height: whole(dotTop - 1 / k) - barTop))
+        warningSign.addRect(CGRect(x: barLeft, y: dotTop, width: bar, height: bar))
+        warning = Badge(sign: warningSign, room: room(around: triangle))
 
         // the disc and its two bars; the space between the bars is chosen so that they sit on
         // whole pixels with the same margin on either side
-        var between = pixels(2)
-        if Int(((signSide - 2 * bar - between) * k).rounded()) % 2 != 0 { between -= 1 / k }
-        let barsLeft = signLeft + (signSide - 2 * bar - between) / 2
-        let barsTop = whole(signTop + signSide * 0.29), barsHeight = signSide - 2 * (barsTop - signTop)
         let disc = CGMutablePath()
-        disc.addEllipse(in: CGRect(x: signLeft, y: signTop, width: signSide, height: signSide))
-        for x in [barsLeft, barsLeft + bar + between] {
-            disc.addRoundedRect(in: CGRect(x: x, y: barsTop, width: bar, height: barsHeight), cornerWidth: 0.4, cornerHeight: 0.4)
+        disc.addEllipse(in: box)
+        let pauseBar = stem                                     // as wide as the stem of the cursor
+        var between = pixels(2)
+        if Int(((box.width - 2 * pauseBar - between) * k).rounded()) % 2 != 0 { between += 1 / k }
+        let barsLeft = box.minX + (box.width - 2 * pauseBar - between) / 2
+        let barsTop = whole(box.minY + box.height * 0.28), barsHeight = box.height - 2 * (barsTop - box.minY)
+        let pauseSign = CGMutablePath()
+        pauseSign.addPath(disc)
+        for x in [barsLeft, barsLeft + pauseBar + between] {
+            pauseSign.addRect(CGRect(x: x, y: barsTop, width: pauseBar, height: barsHeight))
         }
-        pause = disc
+        pause = Badge(sign: pauseSign, room: room(around: disc))
     }
 
     /// The check, drawn like a letter: both strokes are cut level at the top and it stands on a

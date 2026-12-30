@@ -190,9 +190,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         // The language model reports its state often; the picture only changes with these three.
         guard state != shownStatusIcon else { return }
         shownStatusIcon = state
-        let image = MenuBarIcon.image(for: state)
-        image.accessibilityDescription = "WriteRight"
-        button.image = image
+        // The image carries its own spoken description, which names the state.
+        button.image = MenuBarIcon.image(for: state)
     }
 
     func menuWillOpen(_ menu: NSMenu) {

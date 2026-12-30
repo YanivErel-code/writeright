@@ -29,8 +29,8 @@ final class MenuBarIconTests: XCTestCase {
         }
     }
 
-    /// The state is told by shape alone, so the three pictures must differ by far more than a few
-    /// soft pixels.
+    /// The state is told by shape and strength, never by colour, so the three pictures must differ
+    /// by far more than a few soft pixels. The two that are not working differ in their badge.
     func testTheThreeStatesAreDifferentPictures() {
         for scale in [1, 2] {
             let pictures = MenuBarIcon.State.allCases.map { coverage($0, scale: scale) }
@@ -68,39 +68,91 @@ final class MenuBarIconTests: XCTestCase {
     }
 
     /// The stem of the cursor is one pixel wide, three on a Retina screen. Half a pixel off the
-    /// grid and it turns into a grey smear twice as wide.
+    /// grid and it turns into a grey smear twice as wide. Looked at four points from the top, where
+    /// the stem stands in every state.
     func testStemOfTheCursorLiesOnWholePixels() {
         for (scale, stem) in [(1, 1), (2, 3)] {
             for state in MenuBarIcon.State.allCases {
+                let strength = state == .active ? 255 : faint
                 let picture = coverage(state, scale: scale)
-                let row = picture[picture.count / 2]
+                let row = picture[4 * scale]
                 guard let right = row.lastIndex(where: { $0 > 0 }) else {
-                    XCTFail("\(state) \(scale)x: no cursor in the middle row")
+                    XCTFail("\(state) \(scale)x: no cursor four points from the top")
                     continue
                 }
                 let solid = Array(row[(right - stem + 1)...right])
-                XCTAssertEqual(solid, Array(repeating: 255, count: stem), "\(state) \(scale)x: \(row)")
+                XCTAssertEqual(solid, Array(repeating: strength, count: stem), "\(state) \(scale)x: \(row)")
                 XCTAssertEqual(row[right - stem], 0, "\(state) \(scale)x: \(row)")
             }
         }
     }
 
-    /// The cursor is what the three pictures share. It must not move or change when the state
-    /// does, or the picture would seem to jump in the menu bar.
-    func testCursorIsTheSameInEveryState() {
+    /// 255 times the strength of the faint mark.
+    private var faint: Int { Int((MenuBarIcon.faintMark * 255).rounded()) }
+
+    /// True for a pixel that belongs to the corner of the badge or to the room cleared around it.
+    private func isNearBadge(x: Int, y: Int, scale: Int) -> Bool {
+        let box = Mark.badgeBox
+        let reach = Mark.badgeMargin + 1            // the triangle is a point wider than the square
+        return CGFloat(x + 1) > (box.minX - reach - 1) * CGFloat(scale) && CGFloat(y + 1) > (box.minY - reach) * CGFloat(scale)
+    }
+
+    /// The mark is what the three pictures share. Away from the badge it is the same shape in
+    /// every state, only fainter while WriteRight is not working: it must not move or change, or
+    /// the picture would seem to jump in the menu bar.
+    func testTheMarkIsTheSameInEveryStateOnlyFainter() {
         for scale in [1, 2] {
-            let pictures = MenuBarIcon.State.allCases.map { coverage($0, scale: scale) }
-            // the columns of the cursor: from the far end of its left flares to the right edge
-            let top = pictures[0][scale]
-            guard let first = top.firstIndex(where: { $0 > 0 }) else {
-                XCTFail("\(scale)x: no flare in the top row of the cursor")
-                continue
-            }
-            for picture in pictures.dropFirst() {
+            let active = coverage(.active, scale: scale)
+            for state in [MenuBarIcon.State.needsPermission, .paused] {
+                let picture = coverage(state, scale: scale)
+                var compared = 0
                 for y in 0..<picture.count {
-                    XCTAssertEqual(Array(picture[y][first...]), Array(pictures[0][y][first...]), "\(scale)x, row \(y)")
+                    for x in 0..<picture[y].count where !isNearBadge(x: x, y: y, scale: scale) {
+                        let expected = Double(active[y][x]) * Double(MenuBarIcon.faintMark)
+                        XCTAssertEqual(Double(picture[y][x]), expected, accuracy: 1.5, "\(state) \(scale)x at \(x), \(y)")
+                        if active[y][x] == 255 { compared += 1 }
+                    }
                 }
+                // most of the check and the top of the cursor lie outside the corner of the badge
+                XCTAssertGreaterThan(compared, 12 * scale * scale, "\(state) \(scale)x")
             }
+        }
+    }
+
+    /// The badge says why WriteRight is not working. It stands at full strength in the lower
+    /// right corner, with clear pixels between it and the faint mark. Nothing else in such a
+    /// picture is at full strength.
+    func testTheBadgeIsStrongAndStandsClearOfTheMark() {
+        for scale in [1, 2] {
+            for state in [MenuBarIcon.State.needsPermission, .paused] {
+                let picture = coverage(state, scale: scale)
+                let box = Mark.badgeBox
+                var strong = 0
+                for y in 0..<picture.count {
+                    for x in 0..<picture[y].count where picture[y][x] == 255 {
+                        strong += 1
+                        // every full-strength pixel belongs to the badge
+                        XCTAssertGreaterThanOrEqual(CGFloat(x + 1), (box.minX - 1) * CGFloat(scale), "\(state) \(scale)x at \(x), \(y)")
+                        XCTAssertGreaterThanOrEqual(CGFloat(y + 1), (box.minY - 1) * CGFloat(scale), "\(state) \(scale)x at \(x), \(y)")
+                    }
+                }
+                XCTAssertGreaterThan(strong, 20 * scale * scale, "\(state) \(scale)x: the badge")
+
+                // the row just above the badge's square is empty over the columns of the cursor
+                let above = picture[Int(box.minY) * scale - 1]
+                let cursorColumns = above[(Int(box.midX) * scale)...]
+                XCTAssertEqual(Array(cursorColumns), Array(repeating: 0, count: cursorColumns.count), "\(state) \(scale)x: \(above)")
+            }
+        }
+    }
+
+    /// Without colour, a person who cannot see the picture needs the state in words.
+    func testEveryStateIsSpokenByName() {
+        XCTAssertEqual(MenuBarIcon.spokenDescription(for: .active), "WriteRight, active")
+        XCTAssertEqual(MenuBarIcon.spokenDescription(for: .needsPermission), "WriteRight, needs permission")
+        XCTAssertEqual(MenuBarIcon.spokenDescription(for: .paused), "WriteRight, paused")
+        for state in MenuBarIcon.State.allCases {
+            XCTAssertEqual(MenuBarIcon.image(for: state).accessibilityDescription, MenuBarIcon.spokenDescription(for: state))
         }
     }
 }
