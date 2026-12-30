@@ -10,9 +10,9 @@ public enum GrammarEngineMode: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .localGGUF:
-            return "WriteRight Local Model (Default · ~44 ms)"
+            return "WriteRight model (about 44 ms)"
         case .appleIntelligence:
-            return "Apple Intelligence (Optional · Built-in 0 MB)"
+            return "Apple Intelligence (built in, 0 MB)"
         }
     }
 }
@@ -124,15 +124,15 @@ public enum LlamaServerState: Equatable, Sendable {
     public var statusText: String {
         switch self {
         case .stopped:
-            return "Local AI Stopped"
+            return "Language model stopped"
         case .downloading(_, let detail):
             return detail
         case .starting:
-            return "Starting Local AI..."
+            return "Starting the language model…"
         case .ready(let modelName):
             return "Ready (\(modelName))"
         case .failed(let reason):
-            return "Local AI Error: \(reason)"
+            return "Language model problem: \(reason)"
         }
     }
 
@@ -148,11 +148,11 @@ public enum LlamaServerState: Equatable, Sendable {
         case .ready:
             return ""
         case .starting:
-            return "Local AI is still starting..."
+            return "The language model is still starting…"
         case .downloading:
-            return "The language model is still downloading..."
+            return "The language model is still downloading…"
         case .stopped:
-            return "Local AI is stopped. Start it in WriteRight's window."
+            return "The language model is stopped. Start it in WriteRight's window."
         case .failed(let reason):
             return reason
         }
@@ -182,15 +182,15 @@ public struct AppStatusHeadline: Equatable, Sendable {
         if !accessibilityGranted {
             return AppStatusHeadline(
                 tone: .needsPermission,
-                title: "Accessibility Permission Needed",
-                detail: "Enable WriteRight in System Settings → Privacy & Security → Accessibility"
+                title: "Needs Permission",
+                detail: "WriteRight cannot read or correct what you type until you allow it in System Settings."
             )
         }
         if !isEnabled {
             return AppStatusHeadline(
                 tone: .paused,
                 title: "Paused",
-                detail: "WriteRight is switched off: it reads nothing and changes nothing. Turn it on in Settings or from the menu bar icon."
+                detail: "WriteRight is switched off: it reads nothing and changes nothing."
             )
         }
         // "Active" would be untrue while no key reaches WriteRight.
@@ -199,8 +199,8 @@ public struct AppStatusHeadline: Equatable, Sendable {
         }
         return AppStatusHeadline(
             tone: .active,
-            title: "Active Everywhere on Your Mac",
-            detail: "Hover red underlines or the [✦ 1] badge in Chrome/Gmail, Notes, Slack, Mail & Terminal"
+            title: "Active",
+            detail: "WriteRight is checking what you type. Everything stays on this Mac."
         )
     }
 }
@@ -210,8 +210,11 @@ public final class AppSettings: ObservableObject {
 
     public static let productionBundleIdentifier = "com.yaniverel.writeright"
 
+    /// Where the source code is published.
+    public static let sourcePage = "github.com/YanivErel-code/writeright"
+
     /// Where new versions are published, for a copy that cannot update itself.
-    public static let downloadPage = "github.com/YanivErel-code/writeright/releases"
+    public static let downloadPage = sourcePage + "/releases"
 
     /// The folder in Application Support. A copy packaged under a sub-identifier of the real one
     /// (`com.yaniverel.writeright.<name>`, as the update test does) gets a folder of its own, so it

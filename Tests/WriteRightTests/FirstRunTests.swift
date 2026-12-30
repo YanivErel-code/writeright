@@ -227,7 +227,7 @@ final class FirstRunTests: XCTestCase {
     // MARK: - Status texts
 
     func testNotReadyHintSaysWhatIsActuallyWrong() {
-        XCTAssertEqual(LlamaServerState.starting.notReadyHint, "Local AI is still starting...")
+        XCTAssertEqual(LlamaServerState.starting.notReadyHint, "The language model is still starting…")
         XCTAssertEqual(LlamaServerState.ready(modelName: "m").notReadyHint, "")
         // With no model, "still starting" would be a promise that never comes true
         let noModel = LlamaServerState.failed(LlamaServerManager.noModelMessage)

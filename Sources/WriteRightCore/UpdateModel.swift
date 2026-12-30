@@ -173,9 +173,9 @@ public enum UpdatePreference: String, CaseIterable, Sendable {
 
     public var title: String {
         switch self {
-        case .automatic: return "Install new versions automatically"
-        case .notify: return "Tell me when a new version is out"
-        case .manual: return "Only when I press Check for Updates"
+        case .automatic: return "Install automatically"
+        case .notify: return "Tell me"
+        case .manual: return "Only when I ask"
         }
     }
 
