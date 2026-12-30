@@ -51,9 +51,20 @@ if [[ -n "$(git status --porcelain)" ]]; then
   echo "ERROR: The working tree has uncommitted changes. Commit them and rebuild the DMGs first." >&2
   exit 1
 fi
-if [[ "$BUILT_FROM" != "$(git rev-parse HEAD)" ]] || grep -q "uncommitted changes" "${DIST_DIR}/BUILD_INFO.txt" 2>/dev/null; then
-  echo "ERROR: The DMGs in dist/ were not built from the current commit. Re-run ./scripts/package_dmg.sh." >&2
+if [[ -z "$BUILT_FROM" ]] || grep -q "uncommitted changes" "${DIST_DIR}/BUILD_INFO.txt" 2>/dev/null; then
+  echo "ERROR: The DMGs in dist/ were not built from a clean commit. Re-run ./scripts/package_dmg.sh." >&2
   exit 1
+fi
+# Everything that ends up inside the app. Commits made after the build may change other files
+# (README, SECURITY.md, this script, tests) without a rebuild; the release tag still goes on the built commit.
+PACKAGED_PATHS=(Package.swift Sources scripts/package_dmg.sh LICENSE NOTICE licenses)
+if [[ "$BUILT_FROM" != "$(git rev-parse HEAD)" ]]; then
+  if ! git merge-base --is-ancestor "$BUILT_FROM" HEAD 2>/dev/null \
+    || ! git diff --quiet "$BUILT_FROM" HEAD -- "${PACKAGED_PATHS[@]}"; then
+    echo "ERROR: The DMGs in dist/ were built from ${BUILT_FROM:0:7}, and the app's files changed since then. Re-run ./scripts/package_dmg.sh." >&2
+    exit 1
+  fi
+  echo "==> DMGs were built from ${BUILT_FROM:0:7}; later commits changed no file that goes into the app."
 fi
 
 echo "==> Pushing main to origin..."
@@ -65,6 +76,8 @@ NOTES="$(cat <<EOF
 **Designed and built by Yaniv Erel.**
 
 100% local, privacy-first macOS menu-bar and hover-to-pop writing assistant for Apple Silicon Macs (macOS ${MIN_MACOS:-15} or later).
+
+**English only.** If you also write another language in Latin letters, switch off **Auto-fix obvious typos as I type** in Settings or pause WriteRight in that app.
 
 ### Downloads
 - **\`WriteRight.dmg\` (245 MB — Recommended All-in-One Offline):** Bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone \`llama.cpp\` runtime. No Homebrew and no internet connection needed.
@@ -87,6 +100,7 @@ gh release create "$TAG" \
   "$FULL_DMG" \
   "$LITE_DMG" \
   "${DIST_DIR}/SHA256SUMS.txt" \
+  --target "$BUILT_FROM" \
   --title "WriteRight ${TAG} — Standalone Offline macOS Release" \
   --notes "$NOTES"
 

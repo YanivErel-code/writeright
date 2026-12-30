@@ -27,10 +27,15 @@ Anything that lets someone other than the user benefit from WriteRight's permiss
 The README's **Privacy & safety** section describes the behaviour. In short:
 
 - Text is only ever sent to a model server that WriteRight started itself, on `127.0.0.1`, with a random key created for each start and passed to the server through its environment. A server that was already listening is never used, and requests never go through a proxy.
-- A live correction is made only after reading the word back from an editable text field through Accessibility, or, in a terminal, after confirming the line is echoed on screen.
+- A live correction is made only after reading the word back from an editable text field through Accessibility, or, in a terminal, after confirming the line is echoed on screen. A terminal that does not expose its text through Accessibility cannot be checked that way: there WriteRight holds back only after a command that commonly asks for a password (see Known limits).
 - The model's reply is treated as untrusted: it must be a recognisable rewrite of the original sentence, without added line breaks or control characters, and not cut off.
 - The downloadable model is one fixed file, verified by size and SHA-256 before it is installed.
 - Released builds are signed with the hardened runtime and only run the `llama.cpp` runtime shipped inside the app.
+
+## Known limits
+
+- **Terminals that do not expose their text through Accessibility.** WriteRight cannot see there whether what you type is shown on screen. A hidden prompt (password, token) started by a program that is not on its list of commands that ask for secrets is treated as ordinary typing: it can be corrected, sent to the local model and shown in a suggestion card. The README says so and advises pausing WriteRight in such a terminal. A report of the same thing in a terminal that does expose its text, or after a command on the list, is very welcome.
+- **English only.** Words of other languages written in Latin letters can be changed by the live typo fixer. That is a known limit, not a security problem.
 
 ## Supported versions
 

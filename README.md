@@ -4,19 +4,21 @@
 
 100% local, privacy-first macOS menu-bar and hover-to-pop writing assistant — instant live typo correction plus local AI grammar & sentence proofreading across browsers (Chrome/Gmail, Safari), Electron apps (Slack, WhatsApp, Claude, VS Code), native Mac apps (Notes, Mail, Messages), and Terminal/CLIs (`agy`, `codex`).
 
+**English only.** WriteRight corrects English. If you also write another language in Latin letters (German, French, Spanish...), switch off **Auto-fix obvious typos as I type** in Settings or pause WriteRight in that app; otherwise short words of that language can be changed into English ones.
+
 ## 1-Click Download & Install (Apple Silicon)
 
-**Requirements:** an Apple Silicon Mac. The prebuilt DMGs bundle a `llama.cpp` runtime built for the macOS version of the release machine, so each release states its minimum macOS version (currently macOS 27); on an older system macOS says so when you open the app. Building from source works on macOS 15 or later.
+**Requirements:** an Apple Silicon Mac. The prebuilt DMGs bundle a `llama.cpp` runtime built for the macOS version of the release machine, so each release states its minimum macOS version (currently macOS 27); on an older system macOS says so when you open the app. Building from source works on macOS 15 or later with Xcode 26 or later.
 
 1. **Download:**
    - **[WriteRight.dmg (245 MB — Recommended All-in-One Offline)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight.dmg)** — bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone `llama.cpp` runtime. No Homebrew and no internet connection needed.
-   - *(Optional)* **[WriteRight-Lite.dmg (15 MB)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight-Lite.dmg)** — standalone `llama.cpp` runtime without an embedded model. On first launch it asks before downloading Gemma 3 1B (806 MB, one fixed file from huggingface.co, checked against a SHA-256 built into the app); or switch to built-in Apple Intelligence (0 MB) in Settings.
+   - *(Optional)* **[WriteRight-Lite.dmg (15 MB)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight-Lite.dmg)** — standalone `llama.cpp` runtime without an embedded model. On first launch it asks before downloading Gemma 3 1B (769 MB, one fixed file from huggingface.co, checked against a SHA-256 built into the app); or switch to built-in Apple Intelligence (0 MB) in Settings.
 2. **Install:** Open `WriteRight.dmg` and drag **WriteRight** into **Applications**.
 3. **Launch & Enable Accessibility:** Open **WriteRight** from **Applications** and enable **WriteRight** in **System Settings → Privacy & Security → Accessibility**.
 
 ## Features
 
-- **Tier 1 — Instant Live Typo Auto-Correct (<2 ms):** Fixes common typing slips and 1-edit misspellings on Space/punctuation while skipping shell commands, `/slash` commands, code identifiers, paths, password fields, words typed with a capital letter (names), and non-ASCII scripts (e.g. Hebrew). It only changes a word when it can read that word back from the text field you are typing in; see [Privacy & safety](#privacy--safety) for exactly where it stays out. Press **`⌫` (Backspace)** right after an auto-fix to undo it and ignore the word for the session.
+- **Tier 1 — Instant Live Typo Auto-Correct (<2 ms):** Fixes common typing slips and 1-edit misspellings on Space/punctuation while skipping shell commands, `/slash` commands, code identifiers, paths, password fields, words typed with a capital letter (names), and non-ASCII scripts (e.g. Hebrew). It also capitalises the first word of a sentence and a lone "i", and puts a run of two or more ALL-CAPS words (Caps Lock left on) back into normal case; a single emphasised word such as "NOT" is kept. It only changes a word when it can read that word back from the text field you are typing in (the one exception is a terminal that does not let other apps read its text); see [Privacy & safety](#privacy--safety) for exactly where it stays out. Press **`⌫` (Backspace)** right after an auto-fix to undo it and ignore the word for the session.
 - **Tier 2 — Inline Red Underlines + Hover-to-Pop Grammar Card (100% Local AI):**
   - Defaults to our bundled standalone **`llama.cpp` Metal runtime** (zero Homebrew required!) running our fine-tuned **WriteRight Gemma 3 270M GEC v2 (`241 MB`, `44 ms` median, `424 MB` RAM, `16/17` Hybrid vs. built-in Apple Intelligence `14/17` at `10.7×` the speed, on our own 17-sentence test set)**, with an optional switch in Settings to **Apple Intelligence (`FoundationModels`, 0 MB, prewarmed `~470 ms`)** and an optional 1-click **`Gemma 3 1B` (`769 MB`)** download.
   - Draws click-through red underlines + subtle pink sentence tint directly over mistakes (including Chromium/Gmail `contenteditable` fields via `AXStaticText` leaf bounds).
@@ -33,7 +35,7 @@ WriteRight needs the **Accessibility** permission because it reads the text fiel
 
 **Where your text goes.** Sentences are proofread by a model running on your Mac: either a `llama-server` process that WriteRight starts itself, bound to `127.0.0.1`, protected by a random key created at every start and never shared with another program, or Apple's on-device model. WriteRight never uses a server it did not start, and never sends these requests through a proxy.
 
-**The only network connection.** The Lite build downloads its model once, after asking you. The full build makes none.
+**The only network connection.** WriteRight connects to the internet for one thing: downloading a model file from huggingface.co, and only when you ask for it. The Lite build asks on first launch. If you answer "Not Now", the **Retry** and **Start** buttons, and switching the engine back to the local model, start that download without asking again. The full build works with no connection at all and downloads only if you press **Download Gemma 3 1B** in Settings. Nothing you type ever leaves your Mac.
 
 **Where it stays out.**
 
@@ -41,10 +43,10 @@ WriteRight needs the **Accessibility** permission because it reads the text fiel
 - **Password managers, remote-desktop and virtual-machine apps: paused by default.** You can switch any app on or off from the menu bar while it is in front; the list is under Settings → Paused Apps.
 - Anything that is not an editable text field: canvases, lists, games, web pages you are only reading. A key pressed there is a command, not text.
 - **Code editors** (VS Code, Xcode, JetBrains, Zed...): no automatic typo fixing unless you turn it on in Settings. Grammar suggestions are still offered and applied only when you accept them.
-- **Terminals:** a line is left alone when it looks like a command, when it was changed by history recall, Tab completion or a paste, and when the terminal is not showing what you type (a `sudo` or `ssh` password prompt). Only Space ends a word there. This is a best effort: a command WriteRight does not recognise can still be "corrected" before you press Return. If you type secrets or precise commands in a terminal a lot, pause WriteRight for that app, and consider turning on **Secure Keyboard Entry** in your terminal's menu.
-- While an input method (Japanese, Chinese, Korean...) is active.
+- **Terminals:** a line is left alone when it looks like a command, when it was changed by history recall, Tab completion or a paste, and when the terminal is not showing what you type (a `sudo` or `ssh` password prompt). Only Space ends a word there. This is a best effort: a command WriteRight does not recognise can still be "corrected" before you press Return. Checking what the terminal shows only works when the terminal lets other apps read its text through Accessibility. In one that does not, WriteRight cannot see a hidden prompt: it holds back only after a command that usually asks for a password (`sudo`, `ssh`, `git`...), so a hidden prompt from any other program is treated as ordinary typing, which can be corrected, proofread by the local model and shown in a suggestion card. If you type secrets or precise commands in a terminal a lot, pause WriteRight for that app, and consider turning on **Secure Keyboard Entry** in your terminal's menu.
+- While an input method (Japanese, Chinese, Korean...) is active: no live typo fixing, and the keys you press are not tracked. Outside terminals the text field is still read for grammar suggestions, which change nothing unless you accept them.
 
-**Applying a fix.** A live typo fix is typed as Backspaces plus the corrected word, and only after reading the word back from the field. An accepted grammar suggestion replaces only that sentence. When an app does not allow that through Accessibility, WriteRight pastes the sentence instead: your clipboard is restored right after, and the temporary entry is marked so clipboard managers skip it.
+**Applying a fix.** A live typo fix is typed as Backspaces plus the corrected word, and only after reading the word back from the field (see Terminals above for the one exception). An accepted grammar suggestion replaces only that sentence. When an app does not allow that through Accessibility, WriteRight pastes the sentence instead: your clipboard is restored right after, and the temporary entry is marked so clipboard managers skip it. If no way of applying the fix works, the corrected sentence is left on your clipboard for you to paste, replacing what was there, and a message says so. When **`⌥⇧Space`** cannot read your selection, it presses `⌘C` in the front app to copy it and then puts your previous clipboard back.
 
 **Paused means off.** While paused, WriteRight passes every key through untouched and reads nothing.
 
@@ -52,7 +54,7 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Build, Test & Standalone `.dmg` Packaging
 
-Requirements: Xcode (Swift 6 toolchain) on an Apple Silicon Mac. Packaging also needs Homebrew's `llama.cpp` (`brew install llama.cpp`), which is copied into the app.
+Requirements: Xcode 26 or later (the sources need Swift 6.2) on an Apple Silicon Mac. Packaging also needs Homebrew's `llama.cpp` (`brew install llama.cpp`), which is copied into the app.
 
 ```bash
 # Unit tests (no model, no network, nothing started)
