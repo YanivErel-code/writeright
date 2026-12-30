@@ -122,10 +122,19 @@ public struct CorrectionRecord: Identifiable, Equatable, Sendable {
     }
 }
 
+/// What the language model computes on.
+public enum ComputeDevice: Equatable, Sendable {
+    case graphicsProcessor
+    case mainProcessor
+}
+
 public enum LlamaServerState: Equatable, Sendable {
     case stopped
     case downloading(progress: Double, detail: String)
     case starting
+    /// Starting, and it takes longer than usual: normally the first start on a Mac, where macOS
+    /// has to translate the model's graphics code.
+    case preparing
     case ready(modelName: String)
     case failed(String)
 
@@ -137,12 +146,17 @@ public enum LlamaServerState: Equatable, Sendable {
             return detail
         case .starting:
             return "Starting the language model…"
+        case .preparing:
+            return "Preparing the language model…"
         case .ready(let modelName):
             return "Ready (\(modelName))"
         case .failed(let reason):
             return "Language model problem: \(reason)"
         }
     }
+
+    /// For the places with room for a sentence.
+    public static let preparingLine = "Preparing the language model for this Mac. This can take a minute or two, normally only the first time."
 
     public var isReady: Bool {
         if case .ready = self { return true }
@@ -157,6 +171,8 @@ public enum LlamaServerState: Equatable, Sendable {
             return ""
         case .starting:
             return "The language model is still starting…"
+        case .preparing:
+            return Self.preparingLine
         case .downloading:
             return "The language model is still downloading…"
         case .stopped:
@@ -177,7 +193,7 @@ public enum ModelLocation {
         switch state {
         case .ready:
             return usesAppleIntelligence ? appleIntelligence : local(port: port)
-        case .starting:
+        case .starting, .preparing:
             // The address it is being started on.
             return usesAppleIntelligence ? notRunning : local(port: port)
         case .stopped, .downloading, .failed:
@@ -223,6 +239,11 @@ public struct AppStatusHeadline: Equatable, Sendable {
         case needsPermission
         /// Switched on and allowed, but macOS is hiding the typing (see `HiddenTypingNotice`).
         case typingHidden
+        /// Switched on and allowed, but the language model is not running, and will not be until
+        /// somebody does something about it.
+        case modelMissing
+        /// The same while the model is being downloaded or prepared.
+        case modelOnItsWay
     }
 
     public let tone: Tone
@@ -232,7 +253,9 @@ public struct AppStatusHeadline: Equatable, Sendable {
     public static func make(
         accessibilityGranted: Bool,
         isEnabled: Bool,
-        hiddenTyping: HiddenTypingNotice? = nil
+        hiddenTyping: HiddenTypingNotice? = nil,
+        model: LlamaServerState = .ready(modelName: ""),
+        fixesTypos: Bool = true
     ) -> AppStatusHeadline {
         if !accessibilityGranted {
             return AppStatusHeadline(
@@ -251,6 +274,20 @@ public struct AppStatusHeadline: Equatable, Sendable {
         // "Active" would be untrue while no key reaches WriteRight.
         if let hiddenTyping {
             return AppStatusHeadline(tone: .typingHidden, title: hiddenTyping.title, detail: hiddenTyping.detail)
+        }
+        // Without the model no sentence is checked, so "Active" would promise too much. The typo
+        // fixer works without it. A start is over in a moment (one that is not turns into
+        // `.preparing`), and does not change the headline.
+        let withoutModel = fixesTypos
+            ? "Obvious typos are still fixed as you type. Sentences are not checked until the model runs."
+            : "Nothing is corrected until the model runs."
+        switch model {
+        case .stopped, .failed:
+            return AppStatusHeadline(tone: .modelMissing, title: "Language Model Not Running", detail: withoutModel)
+        case .downloading, .preparing:
+            return AppStatusHeadline(tone: .modelOnItsWay, title: "Language Model Not Ready Yet", detail: withoutModel)
+        case .ready, .starting:
+            break
         }
         return AppStatusHeadline(
             tone: .active,

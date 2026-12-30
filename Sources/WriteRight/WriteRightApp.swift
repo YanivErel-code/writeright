@@ -204,8 +204,11 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
             statusText = "Needs Permission"
         } else if let hidden = controller.hiddenTyping {
             statusText = hidden.menuLine
-        } else {
+        } else if llamaManager.state.isReady || llamaManager.state == .starting {
             statusText = "Active · \(llamaManager.state.statusText)"
+        } else {
+            // Not "Active": without the model no sentence is checked.
+            statusText = llamaManager.state.statusText
         }
 
         let header = NSMenuItem(title: "WriteRight: \(statusText)", action: nil, keyEquivalent: "")

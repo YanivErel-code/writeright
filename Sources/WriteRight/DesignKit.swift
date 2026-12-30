@@ -26,6 +26,7 @@ struct StatusSymbol: View {
         case paused
         case attention
         case hidden
+        case waiting
         case problem
     }
 
@@ -41,7 +42,8 @@ struct StatusSymbol: View {
         switch tone {
         case .active: kind = .working
         case .paused: kind = .paused
-        case .needsPermission: kind = .attention
+        case .needsPermission, .modelMissing: kind = .attention
+        case .modelOnItsWay: kind = .waiting
         case .typingHidden: kind = .hidden
         }
         self.size = size
@@ -53,6 +55,7 @@ struct StatusSymbol: View {
         case .paused: return "pause.circle.fill"
         case .attention: return "exclamationmark.triangle.fill"
         case .hidden: return "eye.slash.circle.fill"
+        case .waiting: return "ellipsis.circle.fill"
         case .problem: return "xmark.octagon.fill"
         }
     }
@@ -60,7 +63,7 @@ struct StatusSymbol: View {
     private var color: Color {
         switch kind {
         case .working: return .green
-        case .paused: return .secondary
+        case .paused, .waiting: return .secondary
         case .attention, .hidden: return .orange
         case .problem: return .red
         }
@@ -119,17 +122,20 @@ struct Caption: View {
 
 /// A message of unknown length in a place with little room, such as what a failed process printed.
 /// It shows at most `lines` lines. When that is not all of it, a "Details" button opens the whole
-/// text, selectable, and the tooltip carries it too.
+/// text, selectable, and the tooltip carries it too. `details` is more that belongs to the message
+/// but not into the window, such as the output of a program; the button then always shows.
 struct LimitedText: View {
     let text: String
+    var details: String?
     var lines: Int = 3
     var font: Font = .subheadline
 
     @State private var isCut = false
     @State private var showsAll = false
 
-    init(_ text: String, lines: Int = 3, font: Font = .subheadline) {
+    init(_ text: String, details: String? = nil, lines: Int = 3, font: Font = .subheadline) {
         self.text = text
+        self.details = details
         self.lines = lines
         self.font = font
     }
@@ -144,13 +150,13 @@ struct LimitedText: View {
                 .textSelection(.enabled)
                 .help(text)
                 .background(measure)
-            if isCut {
+            if isCut || details != nil {
                 Button("Details") { showsAll = true }
                     .buttonStyle(.link)
                     .font(.caption)
                     .accessibilityLabel("Details of the message")
                     .popover(isPresented: $showsAll, arrowEdge: .bottom) {
-                        FullMessage(text: text)
+                        FullMessage(text: details.map { "\(text)\n\n\($0)" } ?? text)
                     }
             }
         }

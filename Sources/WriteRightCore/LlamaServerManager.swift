@@ -34,6 +34,20 @@ public final class LlamaServerManager: ObservableObject {
 
     nonisolated public static let noModelMessage = "No language model installed. Download one in Settings, or switch to Apple Intelligence."
 
+    /// Both starts failed, on the graphics processor and on the main processor. What the model's
+    /// process printed is in `failureDetails`.
+    nonisolated public static let couldNotStartMessage = "The language model could not be started. Try again in WriteRight's window, or restart this Mac."
+
+    /// Shown with a ready model that had to be started without the graphics processor.
+    nonisolated public static let mainProcessorNote = "It could not be started on the graphics processor, so it runs on the main processor. A check may take a little longer."
+
+    /// What the server computes on. Every start tries the graphics processor first.
+    @Published public private(set) var device: ComputeDevice = .graphicsProcessor
+
+    /// What the model's process printed before it gave up, for someone who wants to look into it;
+    /// nil when the present state has no such text.
+    @Published public private(set) var failureDetails: String?
+
     /// The model's process ended by itself while it was in use.
     nonisolated public static func stoppedUnexpectedlyMessage(exitStatus: Int32) -> String {
         "The language model stopped unexpectedly (exit \(exitStatus))."
@@ -88,6 +102,15 @@ public final class LlamaServerManager: ObservableObject {
     private var startGeneration: Int = 0
     private var stderrBuffer: String = ""
 
+    /// How long one start may take while its process is alive (one that has ended is noticed at
+    /// once). The runtime brings its graphics code as source, and macOS translates it at the first
+    /// start and keeps the result: a start takes well under a second after that, but the first one
+    /// was measured at 5 to 9 seconds on a fast Mac and at half a minute in a small virtual
+    /// machine. Giving up early would leave exactly the slow Macs without a model.
+    let startTimeLimit: TimeInterval
+    /// After this long a start counts as slow, and the status says that it can take a minute.
+    private let slowStartAfter: TimeInterval
+
     /// Loopback requests must never be handed to a proxy (a system proxy or PAC file could otherwise
     /// forward the user's text off the machine).
     private let session: URLSession = {
@@ -120,12 +143,16 @@ public final class LlamaServerManager: ObservableObject {
         binaryPath: String? = nil,
         stateDirectory: String = AppSettings.appSupportRunDirectory,
         liteModel: DownloadableModelSpec = ModelDownloader.defaultLiteModel,
+        startTimeLimit: TimeInterval = 150,
+        slowStartAfter: TimeInterval = 3,
         otherInstalledModels: @escaping @MainActor () -> [String] = LlamaServerManager.bundledAndDownloadedModels
     ) {
         self.port = port
         self.preferredPort = port
         self.stateDirectory = stateDirectory
         self.liteModel = liteModel
+        self.startTimeLimit = startTimeLimit
+        self.slowStartAfter = slowStartAfter
         self.otherInstalledModels = otherInstalledModels
         self.modelPath = modelPath
         if let binaryPath {
@@ -147,6 +174,7 @@ public final class LlamaServerManager: ObservableObject {
         settings: AppSettings? = nil,
         downloader: ModelDownloader? = nil
     ) async {
+        failureDetails = nil
         // 1. Explicit Apple Intelligence mode
         if engineMode == .appleIntelligence {
             let appleReady = await AppleFoundationGrammarEngine.probeAvailability(forceRefresh: true)
@@ -231,6 +259,7 @@ public final class LlamaServerManager: ObservableObject {
         startGeneration &+= 1
         let generation = startGeneration
         stop()
+        failureDetails = nil
         terminateLeftoverServer()
 
         let fm = FileManager.default
@@ -242,12 +271,66 @@ public final class LlamaServerManager: ObservableObject {
             state = .failed("Model not found at \(modelPath)")
             return
         }
+
+        var nextDevice: ComputeDevice? = .graphicsProcessor
+        var problems: [String] = []
+        while let device = nextDevice {
+            switch await startServer(on: device, modelName: modelName, generation: generation) {
+            case .settled:
+                return
+            case .failed(let problem):
+                problems.append(problem)
+                nextDevice = Self.deviceToTry(afterFailureOn: device)
+            }
+        }
+        state = .failed(Self.couldNotStartMessage)
+        failureDetails = problems.joined(separator: "\n\n")
+    }
+
+    /// What to start the server on after a start on `device` failed (its process ended, or was not
+    /// ready in time): once more without the graphics processor, and after that nothing.
+    nonisolated static func deviceToTry(afterFailureOn device: ComputeDevice) -> ComputeDevice? {
+        switch device {
+        case .graphicsProcessor: return .mainProcessor
+        case .mainProcessor: return nil
+        }
+    }
+
+    nonisolated static func serverArguments(modelPath: String, port: Int, device: ComputeDevice) -> [String] {
+        let common = [
+            "-m", modelPath,
+            "--host", "127.0.0.1",
+            "--port", String(port),
+            "-c", "2048",
+            "-np", "1",
+            "--no-webui",
+            "--no-slots",
+            "--reasoning-budget", "0"
+        ]
+        switch device {
+        case .graphicsProcessor: return common + ["-ngl", "99"]
+        // "-ngl 0" would still set up the graphics processor, which is what failed.
+        case .mainProcessor: return common + ["--device", "none"]
+        }
+    }
+
+    private enum StartOutcome {
+        /// Ready, replaced by a newer request, or failed for a reason that is the same on every
+        /// device. `state` says which; there is nothing more to do.
+        case settled
+        /// The process ended or was not ready in time, with what it printed.
+        case failed(String)
+    }
+
+    /// One start of the server, until it is ready, has ended or has taken too long.
+    private func startServer(on device: ComputeDevice, modelName: String, generation: Int) async -> StartOutcome {
         guard let chosenPort = Self.availableLoopbackPort(preferred: preferredPort) else {
             state = .failed("No free local port for the grammar model")
-            return
+            return .settled
         }
 
         state = .starting
+        self.device = device
         stderrBuffer = ""
         port = chosenPort
         let key = Self.makeAPIKey()
@@ -255,17 +338,7 @@ public final class LlamaServerManager: ObservableObject {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
-        proc.arguments = [
-            "-m", modelPath,
-            "--host", "127.0.0.1",
-            "--port", String(chosenPort),
-            "-c", "2048",
-            "-np", "1",
-            "--no-webui",
-            "--no-slots",
-            "--reasoning-budget", "0",
-            "-ngl", "99"
-        ]
+        proc.arguments = Self.serverArguments(modelPath: modelPath, port: chosenPort, device: device)
         if let runtimeDirectoryPath {
             proc.currentDirectoryURL = URL(fileURLWithPath: runtimeDirectoryPath, isDirectory: true)
         }
@@ -317,37 +390,48 @@ public final class LlamaServerManager: ObservableObject {
         } catch {
             apiKey = ""
             state = .failed("Failed to launch llama-server: \(error.localizedDescription)")
-            return
+            return .settled
         }
 
-        for _ in 0..<100 {
+        // Time the Mac spends asleep does not count.
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        while true {
             // A newer start request replaced this one (and stopped this process)
-            guard generation == startGeneration, self.process === proc else { return }
+            guard generation == startGeneration, self.process === proc else { return .settled }
             if !proc.isRunning {
-                let tail = stderrBuffer
-                    .split(separator: "\n")
-                    .suffix(3)
-                    .joined(separator: " | ")
-                state = .failed("llama-server exited (\(proc.terminationStatus)): \(tail)")
-                self.process = nil
-                self.runningModelPath = nil
-                self.apiKey = ""
-                removePidFile()
-                return
+                // Its last lines may still be on their way through the pipe.
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard generation == startGeneration, self.process === proc else { return .settled }
+                endProcess()
+                return .failed(startProblem("ended with exit code \(proc.terminationStatus)", on: device))
             }
             // Ready only when OUR child holds the listening socket. A health answer alone could come
             // from any other process that grabbed the port first.
             if Self.processIsListening(pid: proc.processIdentifier, port: chosenPort), await isHealthy() {
-                guard generation == startGeneration, self.process === proc, proc.isRunning else { return }
+                guard generation == startGeneration, self.process === proc else { return .settled }
+                // Ended right after its answer: the next round reports it.
+                guard proc.isRunning else { continue }
                 state = .ready(modelName: modelName)
-                return
+                return .settled
+            }
+            // The health check above may have taken a moment, and somebody may have pressed Stop.
+            guard generation == startGeneration, self.process === proc else { return .settled }
+            let waited = ProcessInfo.processInfo.systemUptime - startedAt
+            if waited >= startTimeLimit {
+                endProcess()
+                return .failed(startProblem("was not ready after \(Int(waited)) seconds", on: device))
+            }
+            if waited >= slowStartAfter, state == .starting {
+                state = .preparing
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
+    }
 
-        guard generation == startGeneration, self.process === proc else { return }
-        stop()
-        state = .failed("Timed out waiting for llama-server on 127.0.0.1:\(chosenPort)")
+    private func startProblem(_ whatHappened: String, on device: ComputeDevice) -> String {
+        let place = device == .graphicsProcessor ? "graphics processor" : "main processor"
+        let lastLines = stderrBuffer.split(separator: "\n").suffix(12).joined(separator: "\n")
+        return "On the \(place), llama-server \(whatHappened).\n\(lastLines)"
     }
 
     public func restart(
@@ -366,12 +450,19 @@ public final class LlamaServerManager: ObservableObject {
     }
 
     public func stop() {
-        guard let proc = process else {
-            if case .starting = state {
+        guard process != nil else {
+            if state == .starting || state == .preparing {
                 state = .stopped
             }
             return
         }
+        endProcess()
+        state = .stopped
+    }
+
+    /// Ends the server process, if there is one, and forgets it. The state is the caller's to set.
+    private func endProcess() {
+        guard let proc = process else { return }
         // Clear first so the termination handler treats this exit as expected
         process = nil
         runningModelPath = nil
@@ -387,7 +478,6 @@ public final class LlamaServerManager: ObservableObject {
             }
         }
         removePidFile()
-        state = .stopped
     }
 
     /// The server process ended on its own (crash, killed, out of memory).

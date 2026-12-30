@@ -19,7 +19,9 @@ struct StatusHeader: View {
         AppStatusHeadline.make(
             accessibilityGranted: controller.isAccessibilityGranted,
             isEnabled: settings.isEnabled,
-            hiddenTyping: controller.hiddenTyping
+            hiddenTyping: controller.hiddenTyping,
+            model: llamaManager.state,
+            fixesTypos: settings.liveTypoAutoCorrect
         )
     }
 
@@ -86,7 +88,7 @@ struct StatusHeader: View {
             setUpButton
         case .paused:
             Button("Turn On") { settings.isEnabled = true }
-        case .active, .typingHidden:
+        case .active, .typingHidden, .modelMissing, .modelOnItsWay:
             SessionCount(typos: controller.typosFixedCount, sentences: controller.grammarFixesCount)
         }
     }
@@ -130,10 +132,15 @@ struct ModelStatusRow: View {
             switch llamaManager.state {
             case .ready(let modelName):
                 icon("cpu", color: .secondary)
-                Text(modelName)
-                    .font(.subheadline)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: Design.lineSpacing) {
+                    Text(modelName)
+                        .font(.subheadline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if llamaManager.device == .mainProcessor && !llamaManager.isUsingAppleIntelligence {
+                        Caption(LlamaServerManager.mainProcessorNote)
+                    }
+                }
                 Spacer(minLength: 12)
                 Text(readyText)
                     .font(.subheadline)
@@ -161,6 +168,15 @@ struct ModelStatusRow: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
+            case .preparing:
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 26)
+                Text(LlamaServerState.preparingLine)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             case .stopped:
                 icon("stop.circle", color: .secondary)
                 Text("The language model is stopped.")
@@ -169,8 +185,8 @@ struct ModelStatusRow: View {
                 Button("Start") { startModel() }
             case .failed(let message):
                 icon("exclamationmark.triangle.fill", color: .orange)
-                // What the model's process said when it gave up can be many lines long.
-                LimitedText(message)
+                // What the model's process said when it gave up is behind "Details".
+                LimitedText(message, details: llamaManager.failureDetails)
                 Spacer(minLength: 12)
                 Button("Retry") { startModel() }
             }
