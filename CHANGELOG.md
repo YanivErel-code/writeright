@@ -2,6 +2,22 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.1
+
+**The instant typo fixer reads the sentence before it chooses between similar words.**
+
+- A mistyped word is often one letter away from several real words: "peece" can be "piece" or "peace". The fixer took the spell checker's first choice, and that choice does not look at the sentence, so "gave me the biggest peece" became "gave me the biggest peace". Now, when more than one word is that close, the model on your Mac is asked which of them fits the sentence so far. Your word is changed when the model is sure ("gave me the biggest piece"), or when it clearly leans to one word and the spell checker's own first guess for this sentence is the same word. Otherwise the word stays as you typed it.
+- A word that stays as typed is not put right by the sentence check that follows a typing pause either. On our test sentences that check proposed the right word for about three in ten of these words and a different word for about six in ten. (Its proposals are shown for you to accept; they change nothing on their own.) The model was trained to proofread sentences, not to guess a badly mistyped word from its sentence; that would take a training run of its own, which this version does not contain.
+- **Without the local model** (while it loads, with Apple Intelligence as the engine, with Gemma 3 1B, in the Lite build before a model is there, or with grammar suggestions switched off) such a word is changed only where the spell checker's two own answers agree: its first choice, and the first close word of its list, which does follow the sentence. Where they differ, the word is left alone. "gave me the biggest peece" then stays as typed; it never becomes "peace".
+- **A name typed without its capital is never turned into another word.** "ann" is one letter away from "and", "kim" from "him". Where the spell checker offers the name before anything else ("france", "monday") it gets its capital as before; otherwise it gets its capital only when the model is sure of the name, and else stays as typed. This holds for names the macOS spell checker knows. A name it does not know is, as before, treated like any mistyped word.
+- macOS knows swear words and some other words but never suggests them, so a typo of one was turned into its harmless neighbour. These words now count as possible answers. With the model the sentence decides; without it, a word that close to one of them is left as typed.
+- **Typing does not wait.** The usual answer takes about 10 ms. The wait for the model is given up after 80 ms (it takes up to 5 ms more to notice); the word then stays as typed, because a correction made that late would land behind the keys you pressed in the meantime. After a late or failed answer the model is not asked again for 10 seconds, and it is not asked while it proofreads a sentence.
+- **What is sent, and where:** the current sentence up to the word (its last 24 words at most), to the model server WriteRight runs on your Mac for proofreading, and only where the instant fixer may correct the word anyway. Nothing is stored or logged. With grammar suggestions switched off (**Suggest Grammar Corrections** in the menu), typing sends nothing to the model. See *Privacy & safety* in the README.
+- On our 430 test sentences of this kind (sentences we wrote; each typo appears in sentences that ask for different words): before, 166 came out right and 262 were changed into the wrong word. Now, with the model, 278 right, 1 wrong and 151 left as typed; without it, 152 right, 8 wrong and 270 left as typed.
+- Ordinary typos with one sensible answer often have a rare word just as close ("comming": coming, combing), so in a sentence of four words or more they go through the same choice. Of the 148 in the test set, 33 of them in such sentences, 147 are corrected with the model and all 148 without it. That is not the whole picture: on 141 other ordinary typos in longer sentences, 118 were corrected, 22 left as typed and 1 changed into the wrong word (before this version: 113, 17 and 11).
+
+What stays as it was: a word with one close spelling, the built-in list of common slips ("teh"), and words typed with a capital letter. One thing to know: slips on the built-in list are still corrected without a look at the sentence.
+
 ## 1.3.0
 
 **A new look, and a first window that says what the permission is for.**

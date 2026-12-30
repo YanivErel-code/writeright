@@ -45,7 +45,40 @@ public final class LlamaServerManager: ObservableObject {
 
     /// True while the app's own server process is alive and ready. Text is only sent when this holds.
     public var isServing: Bool {
-        state.isReady && !isUsingAppleIntelligence && (process?.isRunning ?? false)
+        Self.isServing(
+            ready: state.isReady,
+            usingAppleIntelligence: isUsingAppleIntelligence,
+            ownProcessRunning: process?.isRunning ?? false
+        )
+    }
+
+    /// The rule behind `isServing`, on its own.
+    nonisolated static func isServing(ready: Bool, usingAppleIntelligence: Bool, ownProcessRunning: Bool) -> Bool {
+        ready && !usingAppleIntelligence && ownProcessRunning
+    }
+
+    /// Where the instant typo fixer may ask which of several equally close words a sentence calls
+    /// for: this app's own server while it is running, and only with the fine-tuned model the
+    /// confidence rule was measured on. Nil in every other case (starting, stopped, Apple
+    /// Intelligence, another model), and the fixer then decides without the model.
+    public var wordJudgeEndpoint: (port: Int, apiKey: String)? {
+        Self.wordJudgeEndpoint(isServing: isServing, port: port, apiKey: apiKey, modelPath: modelPath)
+    }
+
+    /// The rule behind `wordJudgeEndpoint`, on its own. `isServing` is false with Apple
+    /// Intelligence as the engine, whatever else is running.
+    nonisolated static func wordJudgeEndpoint(
+        isServing: Bool,
+        port: Int,
+        apiKey: String,
+        modelPath: String
+    ) -> (port: Int, apiKey: String)? {
+        guard isServing, !apiKey.isEmpty, isMeasuredJudgeModel(path: modelPath) else { return nil }
+        return (port, apiKey)
+    }
+
+    nonisolated public static func isMeasuredJudgeModel(path: String) -> Bool {
+        (path as NSString).lastPathComponent.lowercased().contains("writeright-gemma3-270m-gec")
     }
 
     private var preferredPort: Int

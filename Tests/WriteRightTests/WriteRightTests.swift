@@ -252,12 +252,17 @@ final class WriteRightTests: XCTestCase {
     func testLiveLocalModelGrammarProofreading() async throws {
         try requireLiveTestsEnabled()
         let livePort = Self.liveTestPort
+        let stateFolder = TestStateFolder(named: "writeright-live-test")
         let manager = await MainActor.run {
             LlamaServerManager(
                 port: livePort,
                 modelPath: AppSettings.defaultModelPath,
-                stateDirectory: NSTemporaryDirectory() + "writeright-live-test-\(ProcessInfo.processInfo.processIdentifier)"
+                stateDirectory: stateFolder.path
             )
+        }
+        addTeardownBlock {
+            await MainActor.run { manager.stop() }
+            stateFolder.remove()
         }
         let binaryPath = await MainActor.run { manager.binaryPath }
         let modelPath = await MainActor.run { manager.modelPath }

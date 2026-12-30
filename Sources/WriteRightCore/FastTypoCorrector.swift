@@ -5,6 +5,31 @@ public final class FastTypoCorrector {
     public var sessionIgnoredWords: Set<String> = []
     private let spellDocumentTag: Int
 
+    /// Asked when several real words are equally close to what was typed ("peece": piece or
+    /// peace?). Without one, see `correctWord`. Only `correctTrailingSpan`, `correctWord` and
+    /// `applyLiveCorrectionsToSentence` ever ask it; `mayCorrectTrailingSpan` and
+    /// `wouldCorrectTrailingSpan` never do.
+    public var wordJudge: WordChoiceJudge?
+
+    /// Set while a whole sentence is cleaned in one go: how much the judge may still be asked.
+    /// One finished word costs at most one question, which has its own time limit. A pasted text
+    /// full of unknown words must not add those up, so a sentence gets a few questions and a
+    /// little time, and the words after that are decided as without a judge.
+    private var sentenceAllowance: (questions: Int, seconds: TimeInterval)?
+    static let judgeQuestionsPerSentence = 6
+    /// No new question once this much was spent waiting; with the judge's own limit of 80 ms for
+    /// the question under way, cleaning a sentence never waits longer than 150 ms.
+    static let judgeSecondsPerSentence: TimeInterval = 0.07
+
+    /// What to do with a word that has several equally close corrections.
+    enum CloseWordsHandling {
+        /// Decide: ask the judge when there is one, else follow the rule for having none.
+        case decide
+        /// Only find out whether there is anything to decide. Nobody is asked, and such a word
+        /// counts as one that may be corrected.
+        case probe
+    }
+
     public static let developerLexicon: Set<String> = [
         "git", "gh", "ssh", "scp", "rsync", "zsh", "bash", "brew",
         "npm", "npx", "pnpm", "yarn", "bun", "pip", "uv", "pytest",
@@ -466,10 +491,37 @@ public final class FastTypoCorrector {
         }
     }
 
+    /// The correction for one finished word, or nil to leave it as typed.
+    ///
+    /// When the spell checker has one close word for what was typed, that word is taken. When
+    /// several real words are equally close (one edit away each), no fixed choice can be right:
+    /// "peece" is "piece" in one sentence and "peace" in the next. Then the sentence decides:
+    /// - with a `wordJudge`, the word it is sure of is taken. A word it only finds likely is taken
+    ///   when the spell checker's guess list, which is ordered by the sentence, starts with the
+    ///   same word. Nothing is changed when it is not sure, or when it was asked and gave up;
+    /// - without one (or when there was nobody to ask), the word is changed only if the spell
+    ///   checker's two own answers agree: its first choice, which ignores the sentence, and the
+    ///   first close word of its guess list. Where they differ, the first choice was the wrong
+    ///   word in almost every measured case, and nothing is changed.
+    /// Two kinds of words keep an agreement from counting, because the spell checker's order says
+    /// nothing about them: a word it never offers (`UnofferedWords`) that is as close as its
+    /// guesses, and the typed letters themselves when they are a name without its capital ("ann",
+    /// "kim"). Next to a never-offered word only an answer the judge is sure of changes anything.
+    /// A name is never turned into another word: it gets its capital where the spell checker
+    /// offers that first or the judge is sure of the name, and is otherwise left as typed.
     public func correctWord(
         _ word: String,
         inSentence sentenceContext: String = "",
         personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
+    ) -> String? {
+        correctWord(word, inSentence: sentenceContext, personalDictionary: personalDictionary, closeWords: .decide)
+    }
+
+    func correctWord(
+        _ word: String,
+        inSentence sentenceContext: String,
+        personalDictionary: Set<String>,
+        closeWords handling: CloseWordsHandling
     ) -> String? {
         guard !word.isEmpty else { return nil }
 
@@ -636,6 +688,71 @@ public final class FastTypoCorrector {
             }
         }
 
+        // Several real words are equally close to what was typed. Which one is right depends on
+        // the sentence, so the choice above (made without it) does not stand.
+        let close = closeWords(to: word, lower: lower, guesses: guesses, firstChoice: rawCorrection)
+        if !close.caseFixLeads {
+            var candidates = close.candidates
+            var others = 0
+            if let first = chosen, !candidates.contains(first) {
+                if Self.isPlainLowercaseWord(first) {
+                    candidates.append(first)
+                } else {
+                    others = 1 // "web-hook", "web hook": a rival, but not a word to compare
+                }
+            }
+            if candidates.count + others >= 2 {
+                switch handling {
+                case .probe:
+                    chosen = close.near.first ?? candidates.first ?? chosen
+                case .decide:
+                    var verdict = WordChoiceVerdict.unavailable
+                    let mayAsk = sentenceAllowance.map { $0.questions > 0 && $0.seconds > 0 } ?? true
+                    if candidates.count >= 2, mayAsk, let judge = wordJudge,
+                       let sentence = WordChoiceContext.sentenceInFront(ofTrailingWord: word, in: contextString)
+                    {
+                        let asked = DispatchTime.now().uptimeNanoseconds
+                        verdict = judge.choose(among: candidates, after: sentence)
+                        if let allowance = sentenceAllowance {
+                            let waited = Double(DispatchTime.now().uptimeNanoseconds - asked) / 1_000_000_000
+                            sentenceAllowance = (allowance.questions - 1, allowance.seconds - waited)
+                        }
+                    }
+                    switch verdict {
+                    case .sure(let picked):
+                        // An answer that is not one of the words asked about is no answer.
+                        guard candidates.contains(picked) else { return nil }
+                        // The typed letters are a name. A language model finds any one name far
+                        // less probable than "him" or "and", whatever the sentence: its being
+                        // sure of another word says nothing here.
+                        if let name = close.caseFix, picked != name { return nil }
+                        chosen = picked
+                    case .likely(let picked):
+                        // Two readings of the sentence agree: the model's leading word and the
+                        // first close word of the spell checker's list.
+                        guard close.unoffered.isEmpty, close.caseFix == nil,
+                              let topGuess = close.near.first, picked == topGuess
+                        else { return nil }
+                        chosen = topGuess
+                    case .notSure, .gaveUp:
+                        return nil
+                    case .unavailable:
+                        // The spell checker's two answers agreeing says nothing about a word it
+                        // never offers, or about a name typed without its capital: with one of
+                        // those in reach, nothing is changed.
+                        guard close.unoffered.isEmpty, close.caseFix == nil,
+                              let firstChoice = rawCorrection, let topGuess = close.near.first,
+                              firstChoice == topGuess
+                        else { return nil }
+                        chosen = topGuess
+                    }
+                }
+                guard let candidate = chosen else { return nil }
+                let styled = applyCaseStyle(from: word, to: candidate)
+                return styled == word ? nil : styled
+            }
+        }
+
         // QWERTY first-character neighbor rescue for >= 5-char slips (e.g., "waulity" -> "quality", "wuestion" -> "question", "srite" -> "write")
         if chosen == nil, word.count >= 5, let rescued = qwertyFirstKeyRescue(lower) {
             chosen = rescued
@@ -644,6 +761,61 @@ public final class FastTypoCorrector {
         guard let candidate = chosen else { return nil }
         let styled = applyCaseStyle(from: word, to: candidate)
         return styled == word ? nil : styled
+    }
+
+    /// The real words that are equally close to a misspelt word.
+    private struct CloseWords {
+        /// The spell checker's guesses one edit away, in its own order (which follows the sentence).
+        let near: [String]
+        /// The typed letters with other capitals ("france" -> "France", "kim" -> "Kim"), when the
+        /// spell checker offers that among its guesses or as its first choice: what was typed is
+        /// a name without its capital.
+        let caseFix: String?
+        /// True when that is the first thing the guess list offers: then it is taken, as before.
+        let caseFixLeads: Bool
+        /// Words one edit away that the spell checker knows but never offers.
+        let unoffered: [String]
+
+        var candidates: [String] {
+            near + (caseFix.map { [$0] } ?? []) + unoffered
+        }
+    }
+
+    private func closeWords(to word: String, lower: String, guesses: [String], firstChoice: String?) -> CloseWords {
+        var near: [String] = []
+        var firstNearIndex: Int?
+        for (index, guess) in guesses.enumerated()
+        where guess != lower
+            && Self.isPlainLowercaseWord(guess)
+            && !near.contains(guess)
+            && Self.damerauLevenshteinDistance(lower, guess) <= 1
+        {
+            near.append(guess)
+            if firstNearIndex == nil { firstNearIndex = index }
+        }
+        func isCaseFix(_ text: String) -> Bool {
+            text.lowercased() == lower && text != word
+        }
+        let caseFixIndex = guesses.firstIndex(where: isCaseFix)
+        let caseFixLeads: Bool
+        if let caseFixIndex {
+            caseFixLeads = firstNearIndex.map { caseFixIndex < $0 } ?? true
+        } else {
+            caseFixLeads = false
+        }
+        return CloseWords(
+            near: near,
+            caseFix: caseFixIndex.map { guesses[$0] } ?? firstChoice.flatMap { isCaseFix($0) ? $0 : nil },
+            caseFixLeads: caseFixLeads,
+            unoffered: UnofferedWords.oneEditFrom(lower).filter { !near.contains($0) }
+        )
+    }
+
+    /// Lower-case ASCII letters and inner apostrophes only: one ordinary word, not a name, not
+    /// "web-hook", not "a lot".
+    static func isPlainLowercaseWord(_ text: String) -> Bool {
+        guard !text.isEmpty, !text.hasPrefix("'"), !text.hasSuffix("'") else { return false }
+        return text.unicodeScalars.allSatisfy { (97...122).contains($0.value) || $0.value == 39 }
     }
 
     private static let qwertyNeighbors: [Character: [Character]] = [
@@ -766,7 +938,8 @@ public final class FastTypoCorrector {
     private func normalizeCapsWord(
         _ word: String,
         atSentenceStart: Bool,
-        personalDictionary: Set<String>
+        personalDictionary: Set<String>,
+        closeWords handling: CloseWordsHandling
     ) -> String {
         let lower = word.lowercased()
         var fixed: String
@@ -774,7 +947,7 @@ public final class FastTypoCorrector {
             fixed = "I"
         } else if let slip = Self.safeSlips[lower] {
             fixed = slip
-        } else if let corr = correctWord(lower, inSentence: lower, personalDictionary: personalDictionary) {
+        } else if let corr = correctWord(lower, inSentence: lower, personalDictionary: personalDictionary, closeWords: handling) {
             fixed = corr
         } else {
             fixed = lower
@@ -803,12 +976,33 @@ public final class FastTypoCorrector {
             in: bufferText,
             allowFieldStartCapitalization: allowFieldStartCapitalization,
             personalDictionary: personalDictionary,
+            closeWords: .decide,
             streakState: &capsLockStreakActive
         )
     }
 
-    /// True when `correctTrailingSpan` would change the text. Leaves the Caps-Lock streak as it is, so
-    /// a caller can ask "was there something to fix?" about a word it has decided not to touch.
+    /// A first look at the word just finished, before anything is known about where it was typed:
+    /// false when `correctTrailingSpan` would certainly change nothing. The judge is never asked
+    /// here, so no text goes anywhere; a word with several equally close corrections counts as one
+    /// that may be corrected. Moves the Caps-Lock streak on exactly as `correctTrailingSpan` does:
+    /// follow a `true` with `correctTrailingSpan(..., resumingCapsLockStreak:)` from the state before.
+    public func mayCorrectTrailingSpan(
+        in bufferText: String,
+        allowFieldStartCapitalization: Bool,
+        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
+    ) -> Bool {
+        correctTrailingSpanInternal(
+            in: bufferText,
+            allowFieldStartCapitalization: allowFieldStartCapitalization,
+            personalDictionary: personalDictionary,
+            closeWords: .probe,
+            streakState: &capsLockStreakActive
+        ) != nil
+    }
+
+    /// True when `correctTrailingSpan` would, or with a judge's answer might, change the text. Leaves
+    /// the Caps-Lock streak as it is, so a caller can ask "was there something to fix?" about a word
+    /// it has decided not to touch. Never asks the judge.
     public func wouldCorrectTrailingSpan(
         in bufferText: String,
         allowFieldStartCapitalization: Bool,
@@ -819,6 +1013,7 @@ public final class FastTypoCorrector {
             in: bufferText,
             allowFieldStartCapitalization: allowFieldStartCapitalization,
             personalDictionary: personalDictionary,
+            closeWords: .probe,
             streakState: &streak
         ) != nil
     }
@@ -827,6 +1022,7 @@ public final class FastTypoCorrector {
         in bufferText: String,
         allowFieldStartCapitalization: Bool,
         personalDictionary: Set<String>,
+        closeWords handling: CloseWordsHandling,
         streakState: inout Bool
     ) -> (oldLength: Int, original: String, replacement: String)? {
         guard !bufferText.isEmpty, let lastCh = bufferText.last, !lastCh.isWhitespace else {
@@ -852,7 +1048,7 @@ public final class FastTypoCorrector {
         // 1. Inverted Caps Lock (Shift held with Caps Lock on, e.g., "tHIS", "hELLO")
         if isInvertedCapsLockWord(word) {
             let atStart = isAtSentenceStart(prefixBeforeWord: prefixBeforeWord, allowFieldStart: true)
-            let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary)
+            let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary, closeWords: handling)
             streakState = true
             return fixed == word ? nil : (word.count, word, fixed)
         }
@@ -864,7 +1060,7 @@ public final class FastTypoCorrector {
                 // 2a. Misspelled ALL-CAPS curated slip (e.g., "WHA" -> "What", "TEH" -> "The")
                 if Self.safeSlips[lower] != nil {
                     let atStart = isAtSentenceStart(prefixBeforeWord: prefixBeforeWord, allowFieldStart: true)
-                    let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary)
+                    let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary, closeWords: handling)
                     streakState = true
                     return fixed == word ? nil : (word.count, word, fixed)
                 }
@@ -872,7 +1068,7 @@ public final class FastTypoCorrector {
                 // 2b. Continuation of an active Caps-Lock streak ("DONE" -> "done", "OR" -> "or")
                 if streakState && isPlainEnglishCapsWord(word, personalDictionary: personalDictionary) {
                     let atStart = isAtSentenceStart(prefixBeforeWord: prefixBeforeWord, allowFieldStart: true)
-                    let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary)
+                    let fixed = normalizeCapsWord(word, atSentenceStart: atStart, personalDictionary: personalDictionary, closeWords: handling)
                     return fixed == word ? nil : (word.count, word, fixed)
                 }
 
@@ -902,12 +1098,14 @@ public final class FastTypoCorrector {
                         let fixedPrev = normalizeCapsWord(
                             prevWord,
                             atSentenceStart: prevAtStart,
-                            personalDictionary: personalDictionary
+                            personalDictionary: personalDictionary,
+                            closeWords: handling
                         )
                         let fixedCurr = normalizeCapsWord(
                             word,
                             atSentenceStart: false,
-                            personalDictionary: personalDictionary
+                            personalDictionary: personalDictionary,
+                            closeWords: handling
                         )
                         streakState = true
                         let origSpan = prevWord + " " + word
@@ -939,7 +1137,7 @@ public final class FastTypoCorrector {
                     if sc.checkSpelling(of: tail.lowercased(), startingAt: 0, language: "en_US", wrap: false, inSpellDocumentWithTag: spellDocumentTag, wordCount: nil).location == NSNotFound {
                         fixedTail = tail
                     } else {
-                        fixedTail = correctWord(tail, inSentence: tail, personalDictionary: personalDictionary)
+                        fixedTail = correctWord(tail, inSentence: tail, personalDictionary: personalDictionary, closeWords: handling)
                     }
                     if let fixedTail {
                         streakState = false
@@ -953,7 +1151,7 @@ public final class FastTypoCorrector {
 
         // 4. Standard spelling fix + sentence-start capitalization
         streakState = false
-        let baseFix = correctWord(word, inSentence: bufferText, personalDictionary: personalDictionary)
+        let baseFix = correctWord(word, inSentence: bufferText, personalDictionary: personalDictionary, closeWords: handling)
         var candidate = baseFix ?? word
 
         let atStart = isAtSentenceStart(
@@ -982,6 +1180,8 @@ public final class FastTypoCorrector {
         var result = ""
         var localStreak = false
         let delimiters = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,?!;:"))
+        sentenceAllowance = (Self.judgeQuestionsPerSentence, Self.judgeSecondsPerSentence)
+        defer { sentenceAllowance = nil }
 
         for ch in sentence {
             let isDelim = ch.unicodeScalars.allSatisfy { delimiters.contains($0) }
@@ -990,6 +1190,7 @@ public final class FastTypoCorrector {
                     in: result,
                     allowFieldStartCapitalization: true,
                     personalDictionary: personalDictionary,
+                    closeWords: .decide,
                     streakState: &localStreak
                 ) {
                     result.removeLast(min(span.oldLength, result.count))

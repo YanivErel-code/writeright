@@ -41,6 +41,8 @@ public final class EventTapController: ObservableObject {
     private var globalScrollMonitor: Any?
     private var localScrollMonitor: Any?
     private var lastStandingSkipNote: [SkipReason: Date] = [:]
+    /// Whether the instant fixer may put its question to the grammar model right now (see `init`).
+    private let judgeAccess = WordJudgeAccess()
 
     private static let delimiterSet: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
     private static let maxOnDemandCharacters = 1500
@@ -50,6 +52,22 @@ public final class EventTapController: ObservableObject {
         self.settings = settings
         self.llamaManager = llamaManager
         self.downloader = downloader ?? ModelDownloader()
+
+        // When several real words are equally close to a mistyped one, the instant fixer asks the
+        // local model which of them the sentence calls for. Only the app's own running server is
+        // ever asked (`wordJudgeEndpoint` is nil otherwise, and with Apple Intelligence or another
+        // model); not while grammar suggestions are switched off, and not while the server is
+        // busy proofreading. `WordJudgeAccess` holds those rules. The fixer is called on the main
+        // thread, where the event tap and all proofreading run.
+        corrector.wordJudge = ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: { [weak self] in
+            WordJudgeAccess.onMainThread {
+                guard let self else { return nil }
+                return self.judgeAccess.endpoint(
+                    suggestionsOn: self.settings.floatingGrammarPill,
+                    server: self.llamaManager.wordJudgeEndpoint
+                )
+            }
+        }))
 
         bindExternalPillCallbacks()
 
@@ -596,12 +614,11 @@ public final class EventTapController: ObservableObject {
         corrector.resetCapsLockStreak()
     }
 
-    private enum LiveCorrection {
-        case fix((oldLength: Int, original: String, replacement: String))
-        /// There was something to fix, and it was left alone for this reason.
-        case heldBack(SkipReason)
-        case nothingToFix
-    }
+    private typealias LiveSpan = (oldLength: Int, original: String, replacement: String)
+    /// `.heldBack`: there was something to fix, and it was left alone for this reason.
+    private typealias LiveCorrection = LiveCorrectionSteps.Outcome<LiveSpan, SkipReason>
+    /// Text that may be corrected, and whether a capital at its very start is wanted.
+    private typealias CorrectableText = (text: String, fieldStartCapital: Bool)
 
     /// The correction for the word just typed. A correction is typed as Backspaces followed by the
     /// new word, so it is only made with positive proof of what those Backspaces will delete:
@@ -612,6 +629,10 @@ public final class EventTapController: ObservableObject {
     ///   read back from that element right before the caret, not from this app's own record of
     ///   keystrokes, which goes stale on every click, arrow key, paste or autocomplete. If that
     ///   text cannot be read, or does not yet end with the word just typed, nothing is changed.
+    ///
+    /// The order of the steps is `LiveCorrectionSteps.run`: everything before `decide` asks
+    /// nobody (`wouldCorrectTrailingSpan` and `mayCorrectTrailingSpan` never show the sentence to
+    /// the model). That only happens in `correctTrailingSpan`, once the gate is open.
     private func liveCorrection(afterDelimiter delimiter: String, in bundleId: String) -> LiveCorrection {
         // In a terminal a dot, colon or comma is far more often part of a file name, host, URL or
         // token than the end of a sentence, so only Space ends a word there.
@@ -629,36 +650,53 @@ public final class EventTapController: ObservableObject {
         } else if let guardReason = buffer.commandGuardReason(guardEnabled: settings.smartTerminalCommandGuard) {
             heldBack = (guardReason == .editedLine) ? .editedLine : .commandLine
         }
-        if let heldBack {
-            let wouldFix = corrector.wouldCorrectTrailingSpan(
-                in: buffer.text,
-                allowFieldStartCapitalization: false,
-                personalDictionary: dictionary
-            )
-            return wouldFix ? .heldBack(heldBack) : .nothingToFix
-        }
 
-        if buffer.isTerminalApp {
-            guard let span = corrector.correctTrailingSpan(
-                in: buffer.text,
-                allowFieldStartCapitalization: false,
-                personalDictionary: dictionary
-            ) else { return .nothingToFix }
-            guard terminalDisplaysTypedLine(buffer.text) else {
-                corrector.resetCapsLockStreak()
-                return .heldBack(.notOnScreen)
-            }
-            return .fix(span)
-        }
-
-        // First pass on the keystroke log. Most words need no fix, and then no other app is queried.
+        let inTerminal = buffer.isTerminalApp
+        let typedText = buffer.text
         let streakBefore = corrector.capsLockStreakActive
-        guard corrector.correctTrailingSpan(
-            in: buffer.text,
-            allowFieldStartCapitalization: true,
-            personalDictionary: dictionary
-        ) != nil else { return .nothingToFix }
 
+        return LiveCorrectionSteps.run(
+            heldBackHere: heldBack,
+            wouldFix: {
+                corrector.wouldCorrectTrailingSpan(
+                    in: typedText,
+                    allowFieldStartCapitalization: false,
+                    personalDictionary: dictionary
+                )
+            },
+            // On the keystroke log. Most words need no fix, and then no other app is queried.
+            firstLook: {
+                corrector.mayCorrectTrailingSpan(
+                    in: typedText,
+                    allowFieldStartCapitalization: !inTerminal,
+                    personalDictionary: dictionary
+                )
+            },
+            gate: {
+                inTerminal ? terminalGate(typedText) : editableFieldGate()
+            },
+            decide: { allowed in
+                corrector.correctTrailingSpan(
+                    in: allowed.text,
+                    allowFieldStartCapitalization: allowed.fieldStartCapital,
+                    personalDictionary: dictionary,
+                    resumingCapsLockStreak: streakBefore
+                )
+            }
+        )
+    }
+
+    /// A line the terminal does not show may be a password: it is neither corrected nor shown to
+    /// the model.
+    private func terminalGate(_ typedText: String) -> LiveCorrectionSteps.Gate<CorrectableText, SkipReason> {
+        guard terminalDisplaysTypedLine(typedText) else {
+            corrector.resetCapsLockStreak()
+            return .closed(.notOnScreen)
+        }
+        return .open((text: typedText, fieldStartCapital: false))
+    }
+
+    private func editableFieldGate() -> LiveCorrectionSteps.Gate<CorrectableText, SkipReason> {
         let caret = AccessibilityContext.caretContext()
         guard caret.kind == .editableText,
               let textBeforeCaret = caret.textBeforeCaret,
@@ -666,17 +704,11 @@ public final class EventTapController: ObservableObject {
               textBeforeCaret.hasSuffix(typedWord)
         else {
             corrector.resetCapsLockStreak()
-            return .heldBack(.fieldNotReadable)
+            return .closed(.fieldNotReadable)
         }
         // A leading capital at the start of a field only where the field really starts here, and
         // only in multi-line text: not in a search box, address bar, user-name or file-name field.
-        guard let span = corrector.correctTrailingSpan(
-            in: textBeforeCaret,
-            allowFieldStartCapitalization: caret.reachesFieldStart && caret.isMultiLineText,
-            personalDictionary: dictionary,
-            resumingCapsLockStreak: streakBefore
-        ) else { return .nothingToFix }
-        return .fix(span)
+        return .open((text: textBeforeCaret, fieldStartCapital: caret.reachesFieldStart && caret.isMultiLineText))
     }
 
     /// Terminals do not echo secrets (sudo / ssh password prompts, `read -s`), yet those keystrokes still
@@ -722,20 +754,26 @@ public final class EventTapController: ObservableObject {
             guard trimmedOrig.count >= 4 else { return nil }
             let hasTrailingPunct = trimmedOrig.last.map { ".,?!;:".contains($0) } ?? false
             let fed = hasTrailingPunct ? trimmedOrig : (trimmedOrig + " ")
-            let cleanedRaw = corrector.applyLiveCorrectionsToSentence(
-                fed,
-                personalDictionary: settings.personalDictionary
-            )
+            // This sentence is on its way to the model in any case, so the fixer may ask it
+            // about a word of it, whatever the switch for suggestions says.
+            let cleanedRaw = judgeAccess.whileCleaningForProofread {
+                corrector.applyLiveCorrectionsToSentence(
+                    fed,
+                    personalDictionary: settings.personalDictionary
+                )
+            }
             let preCleaned = hasTrailingPunct
                 ? cleanedRaw
                 : (cleanedRaw.hasSuffix(" ") ? String(cleanedRaw.dropLast()) : cleanedRaw)
 
-            let llmResult = try await localLLM.proofread(
-                preCleaned,
-                port: serverPort,
-                apiKey: serverKey,
-                includeFewShot: false
-            )
+            let llmResult = try await judgeAccess.whileProofreading {
+                try await localLLM.proofread(
+                    preCleaned,
+                    port: serverPort,
+                    apiKey: serverKey,
+                    includeFewShot: false
+                )
+            }
             var finalText = llmResult?.corrected ?? preCleaned
             finalText = LocalGrammarLLM.restoreProtectedWords(
                 original: trimmedOrig,
@@ -749,9 +787,10 @@ public final class EventTapController: ObservableObject {
                 latencyMs: llmResult?.latencyMs ?? 1
             )
         }
-        guard let rawRes = try await localLLM.proofread(text, port: serverPort, apiKey: serverKey, includeFewShot: true) else {
-            return nil
+        let answer = try await judgeAccess.whileProofreading {
+            try await localLLM.proofread(text, port: serverPort, apiKey: serverKey, includeFewShot: true)
         }
+        guard let rawRes = answer else { return nil }
         let protected = LocalGrammarLLM.restoreProtectedWords(
             original: rawRes.original,
             corrected: rawRes.corrected,

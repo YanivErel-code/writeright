@@ -37,7 +37,9 @@ let package = Package(
         ),
         .testTarget(
             name: "WriteRightTests",
-            dependencies: ["WriteRightCore"]
+            dependencies: ["WriteRightCore"],
+            // Test data, read from the source folder through #filePath; not built into a bundle
+            exclude: ["Fixtures"]
         )
     ],
     swiftLanguageModes: [.v5]
