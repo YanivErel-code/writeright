@@ -11,6 +11,10 @@ BUNDLE_ID="${WRITERIGHT_BUNDLE_ID:-com.yaniverel.writeright}"
 APP_VERSION="${WRITERIGHT_VERSION:-1.3.3}"
 # The build number is what the updater compares. It must go up with every release.
 APP_BUILD="${WRITERIGHT_BUILD:-9}"
+# The oldest macOS the app runs on. The model runtime is built for it from source
+# (scripts/build_llama_runtime.sh), the app's Info.plist states it, and packaging stops if anything
+# inside the app was built for a newer macOS (scripts/check_min_macos.sh).
+MIN_MACOS="${WRITERIGHT_MIN_MACOS:-26.0}"
 
 # In-app updates. The two apps read different feeds, so each is updated with its own kind:
 #   WriteRight.dmg       -> ${UPDATE_FEED_BASE}/appcast.xml
@@ -54,19 +58,23 @@ is_developer_id() {
   return 1
 }
 
-# sign_one <identity> <target> <main|runtime>
+# sign_one <identity> <target> <always|identified>
 #
-# The executable that holds the Accessibility permission is ALWAYS signed with the hardened runtime,
-# ad-hoc builds included. Without it macOS honours DYLD_INSERT_LIBRARIES, so any local process could
-# load its own code into WriteRight and read keystrokes under WriteRight's permission.
-# The bundled llama.cpp files get the hardened runtime whenever they are signed by a real identity;
-# an ad-hoc signature has no Team ID, and library validation would then refuse to load them.
+# always: signed with the hardened runtime in every build, ad-hoc ones included.
+#   The executable that holds the Accessibility permission: without the hardened runtime macOS
+#   honours DYLD_INSERT_LIBRARIES, so any local process could load its own code into WriteRight and
+#   read keystrokes under WriteRight's permission.
+#   The model runtime: every sentence that is proofread passes through it. It is one program that
+#   loads nothing but macOS's own libraries, so the hardened runtime costs it nothing.
+# identified: the hardened runtime whenever the file is signed by a real identity.
+#   The updater's files: an ad-hoc signature has no Team ID, and library validation would then
+#   refuse to load them. (An ad-hoc build has no updater for that reason, see Package.swift.)
 sign_one() {
   local IDENTITY="$1"
   local TARGET="$2"
   local KIND="$3"
   local ARGS=(--force)
-  if [[ "$KIND" == "main" || "$IDENTITY" != "-" ]]; then
+  if [[ "$KIND" == "always" || "$IDENTITY" != "-" ]]; then
     ARGS+=(--options runtime)
   fi
   if is_developer_id "$IDENTITY"; then
@@ -79,18 +87,21 @@ sign_app_bundle() {
   local APP_TARGET="$1"
   local IDENTITY="$2"
   echo "    Signing ${APP_TARGET} inside-out with ${IDENTITY}..."
-  for f in "${APP_TARGET}/Contents/Runtime/"*.so "${APP_TARGET}/Contents/Runtime/lib/"*.dylib "${APP_TARGET}/Contents/Runtime/llama-server"; do
-    sign_one "$IDENTITY" "$f" runtime
-  done
+  # Whatever programs and libraries the model runtime is made of (today one: llama-server).
+  local f
+  while IFS= read -r -d '' f; do
+    [[ "$(file -b "$f")" == *"Mach-O"* ]] || continue
+    sign_one "$IDENTITY" "$f" always
+  done < <(find "${APP_TARGET}/Contents/Runtime" -type f -print0)
   # The updater framework, innermost first: its two helpers, then the framework around them.
   local SPARKLE="${APP_TARGET}/Contents/Frameworks/Sparkle.framework"
   if [[ -d "$SPARKLE" ]]; then
-    sign_one "$IDENTITY" "${SPARKLE}/Versions/B/Autoupdate" runtime
-    sign_one "$IDENTITY" "${SPARKLE}/Versions/B/Updater.app" runtime
-    sign_one "$IDENTITY" "$SPARKLE" runtime
+    sign_one "$IDENTITY" "${SPARKLE}/Versions/B/Autoupdate" identified
+    sign_one "$IDENTITY" "${SPARKLE}/Versions/B/Updater.app" identified
+    sign_one "$IDENTITY" "$SPARKLE" identified
   fi
-  sign_one "$IDENTITY" "${APP_TARGET}/Contents/MacOS/${APP_NAME}" main
-  sign_one "$IDENTITY" "$APP_TARGET" main
+  sign_one "$IDENTITY" "${APP_TARGET}/Contents/MacOS/${APP_NAME}" always
+  sign_one "$IDENTITY" "$APP_TARGET" always
   codesign --verify --deep --strict --verbose=2 "$APP_TARGET"
   # (Read into a variable first: `codesign | grep -q` under `pipefail` fails when grep exits early.)
   local SIGN_INFO
@@ -153,6 +164,17 @@ if [[ "$WITH_UPDATER" != "1" && "$LINKED_LIBRARIES" == *"Sparkle.framework"* ]];
   exit 1
 fi
 
+# The model runtime, built from source for MIN_MACOS. Built once: later runs reuse it.
+RUNTIME_BUILD_DIR="$(WRITERIGHT_MIN_MACOS="$MIN_MACOS" "${ROOT_DIR}/scripts/build_llama_runtime.sh")"
+if [[ ! -x "${RUNTIME_BUILD_DIR}/Runtime/llama-server" || ! -f "${RUNTIME_BUILD_DIR}/RUNTIME_INFO.txt" ]]; then
+  echo "ERROR: scripts/build_llama_runtime.sh left no runtime in \"${RUNTIME_BUILD_DIR}\"." >&2
+  exit 1
+fi
+# runtime_info <name>: one line of what the runtime build wrote down about itself.
+runtime_info() {
+  sed -n "s/^$1: //p" "${RUNTIME_BUILD_DIR}/RUNTIME_INFO.txt"
+}
+
 echo "==> Generating AppIcon.icns..."
 rm -rf "$ICON_BUILD_DIR"
 mkdir -p "$ICONSET_DIR"
@@ -170,7 +192,7 @@ assemble_app() {
   rm -rf "$APP_OUT"
   mkdir -p "${APP_OUT}/Contents/MacOS" \
            "${APP_OUT}/Contents/Resources" \
-           "${APP_OUT}/Contents/Runtime/lib"
+           "${APP_OUT}/Contents/Runtime"
 
   cp "$BIN_PATH" "${APP_OUT}/Contents/MacOS/${APP_NAME}"
   chmod +x "${APP_OUT}/Contents/MacOS/${APP_NAME}"
@@ -204,7 +226,7 @@ assemble_app() {
   fi
   cp "$ICNS_PATH" "${APP_OUT}/Contents/Resources/AppIcon.icns"
   # Licence and notice files are required in every distributed build: the Gemma Terms of Use
-  # (Section 3.1) and the MIT / Apache licences of the bundled runtime all require them.
+  # (Section 3.1) and the MIT licences of the bundled runtime all require them.
   for required in LICENSE NOTICE licenses/GEMMA_TERMS_OF_USE.txt; do
     if [[ ! -f "${ROOT_DIR}/${required}" ]]; then
       echo "ERROR: ${required} is missing; refusing to build a distributable app without it." >&2
@@ -251,7 +273,7 @@ assemble_app() {
     <key>CFBundleVersion</key>
     <string>${APP_BUILD}</string>
     <key>LSMinimumSystemVersion</key>
-    <string>15.0</string>
+    <string>${MIN_MACOS}</string>
     <key>LSUIElement</key>
     <true/>
     <key>LSMultipleInstancesProhibited</key>
@@ -287,220 +309,76 @@ PLIST
     fi
   fi
 
-  echo "    Bundling self-contained llama-server + Metal/CPU backends (zero Homebrew deps)..."
-  python3 - "$APP_OUT" <<'PY'
-import os, re, shutil, subprocess, sys
-from pathlib import Path
+  echo "    Bundling the model runtime (llama.cpp $(runtime_info "llama.cpp"), ggml $(runtime_info "ggml"), built for macOS $(runtime_info "deployment target") or later)..."
+  ditto "${RUNTIME_BUILD_DIR}/Runtime" "${APP_OUT}/Contents/Runtime"
 
-app_out = Path(sys.argv[1])
-runtime_dir = app_out / "Contents" / "Runtime"
-lib_dir = runtime_dir / "lib"
-
-llama_bin_src = Path(os.path.realpath("/opt/homebrew/bin/llama-server"))
-llama_lib_dir = llama_bin_src.parent.parent / "lib"
-ggml_libexec = Path(os.path.realpath("/opt/homebrew/opt/ggml/libexec"))
-search_dirs = [
-    llama_lib_dir,
-    Path("/opt/homebrew/opt/ggml/lib"),
-    Path("/opt/homebrew/opt/libomp/lib"),
-    Path("/opt/homebrew/opt/openssl@4/lib"),
-    Path("/opt/homebrew/lib"),
-]
-
-bundled_sources: list[Path] = [llama_bin_src]
-
-llama_dst = runtime_dir / "llama-server"
-shutil.copy2(llama_bin_src, llama_dst)
-os.chmod(llama_dst, 0o755)
-
-backend_files = []
-for so in sorted(ggml_libexec.glob("*.so")):
-    dst = runtime_dir / so.name
-    bundled_sources.append(so.resolve())
-    shutil.copy2(so.resolve(), dst)
-    os.chmod(dst, 0o755)
-    backend_files.append(dst)
-
-def otool_deps(path: Path) -> list[str]:
-    out = subprocess.check_output(["otool", "-L", str(path)], text=True)
-    deps = []
-    for line in out.splitlines()[1:]:
-        dep = line.strip().split(" ", 1)[0]
-        if dep:
-            deps.append(dep)
-    return deps
-
-def is_system(dep: str) -> bool:
-    return dep.startswith("/System/") or dep.startswith("/usr/lib/")
-
-def find_source_dylib(dep: str) -> Path:
-    if os.path.isabs(dep) and os.path.exists(dep):
-        return Path(os.path.realpath(dep))
-    base = os.path.basename(dep)
-    for d in search_dirs:
-        cand = d / base
-        if cand.exists():
-            return Path(os.path.realpath(cand))
-    raise FileNotFoundError(f"Could not locate dylib {dep} in {search_dirs}")
-
-# Recursively copy all non-system dylibs into Contents/Runtime/lib/
-copied_libs: dict[str, Path] = {}
-queue: list[Path] = [llama_dst] + backend_files
-
-while queue:
-    cur = queue.pop(0)
-    for dep in otool_deps(cur):
-        if is_system(dep):
-            continue
-        base = os.path.basename(dep)
-        if base == cur.name:
-            continue
-        if base not in copied_libs:
-            src = find_source_dylib(dep)
-            dst = lib_dir / base
-            bundled_sources.append(src)
-            shutil.copy2(src, dst)
-            os.chmod(dst, 0o755)
-            copied_libs[base] = dst
-            queue.append(dst)
-
-def get_rpaths(path: Path) -> list[str]:
-    out = subprocess.check_output(["otool", "-l", str(path)], text=True)
-    rpaths = []
-    lines = out.splitlines()
-    for i, ln in enumerate(lines):
-        if "cmd LC_RPATH" in ln and i + 2 < len(lines):
-            m = lines[i + 2].strip()
-            if m.startswith("path "):
-                rpaths.append(m.split(" ")[1])
-    return rpaths
-
-def rewrite_macho(path: Path, is_dylib: bool, desired_rpaths: list[str]):
-    # Strip any Homebrew rpaths first
-    for rp in get_rpaths(path):
-        if "/opt/homebrew" in rp or "/usr/local" in rp:
-            subprocess.run(["install_name_tool", "-delete_rpath", rp, str(path)], check=False, stderr=subprocess.DEVNULL)
-    existing = set(get_rpaths(path))
-    for rp in desired_rpaths:
-        if rp not in existing:
-            subprocess.run(["install_name_tool", "-add_rpath", rp, str(path)], check=True)
-    if is_dylib:
-        subprocess.run(["install_name_tool", "-id", f"@rpath/{path.name}", str(path)], check=True)
-    for dep in otool_deps(path):
-        if is_system(dep):
-            continue
-        base = os.path.basename(dep)
-        if base == path.name:
-            continue
-        target = f"@rpath/{base}"
-        if dep != target:
-            subprocess.run(["install_name_tool", "-change", dep, target, str(path)], check=True)
-
-rewrite_macho(llama_dst, is_dylib=False, desired_rpaths=["@executable_path/lib"])
-for lib_path in copied_libs.values():
-    rewrite_macho(lib_path, is_dylib=True, desired_rpaths=["@loader_path"])
-for so_path in backend_files:
-    rewrite_macho(so_path, is_dylib=True, desired_rpaths=["@loader_path/lib", "@loader_path"])
-
-# Neutralize any compiled-in Homebrew GGML_BACKEND_DIR cstring in libggml*.dylib so
-# Hardened Runtime never attempts to dlopen unsigned Homebrew backends on developer Macs.
-for ggml_lib in sorted(lib_dir.glob("libggml*.dylib")):
-    raw = ggml_lib.read_bytes()
-    patched = re.sub(
-        rb"/(?:opt/homebrew|usr/local)/Cellar/ggml/[^/\x00]+/libexec",
-        lambda m: (b"/var/empty/ggml-bundled" + b"_" * 64)[:len(m.group(0))],
-        raw,
-    )
-    if patched != raw:
-        ggml_lib.write_bytes(patched)
-    assert b"/opt/homebrew" not in ggml_lib.read_bytes(), f"Leaked /opt/homebrew string in {ggml_lib}"
-
-# Strict verification: ZERO /opt/homebrew or /usr/local paths anywhere in Runtime/
-all_binaries = [llama_dst] + list(copied_libs.values()) + backend_files
-for b in all_binaries:
-    for dep in otool_deps(b):
-        assert "/opt/homebrew" not in dep and "/usr/local" not in dep, f"Leaked non-portable dep in {b}: {dep}"
-    for rp in get_rpaths(b):
-        assert "/opt/homebrew" not in rp and "/usr/local" not in rp, f"Leaked non-portable rpath in {b}: {rp}"
-
-print(f"    Verified {len(all_binaries)} runtime binaries/libs/backends — ZERO Homebrew dependencies!")
-
-# Ship the licence of every Homebrew keg a bundled binary came from, and record the exact versions,
-# so the notices always match what is actually inside the app.
-licenses_dir = app_out / "Contents" / "Resources" / "licenses"
-licenses_dir.mkdir(parents=True, exist_ok=True)
-kegs: dict[str, Path] = {}
-for src in bundled_sources:
-    parts = src.parts
-    if "Cellar" in parts:
-        i = parts.index("Cellar")
-        if i + 2 < len(parts):
-            kegs[parts[i + 1]] = Path(*parts[: i + 3])
-    else:
-        raise SystemExit(f"Bundled binary {src} does not come from a Homebrew keg; add its licence by hand.")
-
-version_lines = []
-for formula, keg in sorted(kegs.items()):
-    candidates = sorted(
-        p for p in keg.iterdir()
-        if p.is_file() and p.name.upper().split(".")[0] in ("LICENSE", "LICENCE", "COPYING")
-    )
-    if not candidates:
-        raise SystemExit(f"No licence file found in {keg}; refusing to bundle {formula} without it.")
-    shutil.copy2(candidates[0], licenses_dir / f"{formula}-LICENSE.txt")
-    version_lines.append(f"{formula} {keg.name}")
-
-# llama.cpp contains third-party code of its own (vendored libraries, the web interface). Their
-# notices are kept in the repository for one llama.cpp version: refuse to ship them with another.
-notices = licenses_dir / "llama.cpp-THIRD-PARTY-NOTICES.txt"
-if "llama.cpp" in kegs:
-    bundled_llama = kegs["llama.cpp"].name.split("_")[0]
-    if not notices.is_file() or f"Prepared for llama.cpp {bundled_llama} " not in notices.read_text(encoding="utf-8"):
-        raise SystemExit(
-            f"licenses/llama.cpp-THIRD-PARTY-NOTICES.txt is missing or was written for another version "
-            f"than the bundled llama.cpp {bundled_llama}. Run ./scripts/update_llama_notices.py "
-            f"v{bundled_llama}, read the result and commit it."
-        )
-
-llama_version = subprocess.run(
-    [str(llama_bin_src), "--version"], capture_output=True, text=True
-)
-version_text = (llama_version.stdout + llama_version.stderr).strip().splitlines()
-(licenses_dir / "THIRD_PARTY_VERSIONS.txt").write_text(
-    "Runtime components bundled in this build (from Homebrew):\n"
-    + "\n".join(version_lines)
-    + "\n\nllama-server reports:\n"
-    + "\n".join(version_text[:2])
-    + "\n"
-)
-print(f"    Bundled licences for: {', '.join(version_lines)}")
-PY
-
-  # The bundled llama.cpp files come from Homebrew bottles, which are built for the macOS version of
-  # the build machine. Declare the newest requirement among everything bundled, so an older Mac says
-  # "requires macOS N" instead of starting the app and then failing to start the model.
-  local RUNTIME_MIN
-  RUNTIME_MIN="$(
-    for f in "${APP_OUT}/Contents/MacOS/${APP_NAME}" "${APP_OUT}/Contents/Runtime/llama-server" \
-             "${APP_OUT}/Contents/Runtime/"*.so "${APP_OUT}/Contents/Runtime/lib/"*.dylib; do
-      xcrun vtool -show-build "$f" 2>/dev/null | awk '$1 == "minos" {print $2}'
-    done | sort -t. -k1,1n -k2,2n | tail -1
-  )"
-  if [[ -n "$RUNTIME_MIN" ]]; then
-    plutil -replace LSMinimumSystemVersion -string "$RUNTIME_MIN" "${APP_OUT}/Contents/Info.plist"
-    echo "    Minimum macOS for this build: ${RUNTIME_MIN} (newest requirement among the bundled binaries)"
+  # Nothing in the runtime may point outside the app: it loads macOS's own libraries (and, should
+  # it ever have libraries of its own again, those next to it), and names no folder of Homebrew or
+  # /usr/local, where another program's files could be picked up on a developer's Mac.
+  local RUNTIME_FILE LINKED RUNTIME_FILES=0
+  while IFS= read -r -d '' RUNTIME_FILE; do
+    [[ "$(file -b "$RUNTIME_FILE")" == *"Mach-O"* ]] || continue
+    RUNTIME_FILES=$((RUNTIME_FILES + 1))
+    while IFS= read -r LINKED; do
+      case "$LINKED" in
+        /usr/lib/*|/System/*|@rpath/*|@loader_path/*|@executable_path/*) ;;
+        *)
+          echo "ERROR: ${RUNTIME_FILE#"${APP_OUT}/"} would load ${LINKED}, which is neither part of macOS nor inside the app." >&2
+          exit 1
+          ;;
+      esac
+    done < <(otool -L "$RUNTIME_FILE" | tail -n +2 | awk '{print $1}'; otool -l "$RUNTIME_FILE" | awk '$1 == "cmd" { rpath = ($2 == "LC_RPATH") } rpath && $1 == "path" { print $2 }')
+    if LC_ALL=C grep -qaF -e "/opt/homebrew" -e "/usr/local" "$RUNTIME_FILE"; then
+      echo "ERROR: ${RUNTIME_FILE#"${APP_OUT}/"} names a folder of Homebrew or /usr/local." >&2
+      exit 1
+    fi
+  done < <(find "${APP_OUT}/Contents/Runtime" -type f -print0)
+  if [[ "$RUNTIME_FILES" == "0" || ! -x "${APP_OUT}/Contents/Runtime/llama-server" ]]; then
+    echo "ERROR: no llama-server in ${APP_OUT}/Contents/Runtime." >&2
+    exit 1
   fi
+  echo "    Verified ${RUNTIME_FILES} runtime file(s): nothing is loaded from outside macOS and the app."
+
+  # The licence of each component, as it came with the sources the runtime was built from, and the
+  # exact versions, so the notices always match what is actually inside the app.
+  cp "${RUNTIME_BUILD_DIR}/licenses/"*.txt "${APP_OUT}/Contents/Resources/licenses/"
+  for required in llama.cpp-LICENSE.txt ggml-LICENSE.txt THIRD_PARTY_VERSIONS.txt; do
+    if [[ ! -s "${APP_OUT}/Contents/Resources/licenses/${required}" ]]; then
+      echo "ERROR: the runtime build left no ${required}; refusing to bundle the runtime without it." >&2
+      exit 1
+    fi
+  done
+
+  # llama.cpp contains third-party code of its own (vendored libraries). Their notices are kept in
+  # the repository for one llama.cpp version: refuse to ship them with another.
+  local BUNDLED_LLAMA
+  BUNDLED_LLAMA="$(runtime_info "llama.cpp")"
+  if ! grep -qF "Prepared for llama.cpp ${BUNDLED_LLAMA} " "${APP_OUT}/Contents/Resources/licenses/llama.cpp-THIRD-PARTY-NOTICES.txt" 2>/dev/null; then
+    echo "ERROR: licenses/llama.cpp-THIRD-PARTY-NOTICES.txt is missing or was written for another version than the bundled llama.cpp ${BUNDLED_LLAMA}. Run ./scripts/update_llama_notices.py v${BUNDLED_LLAMA}, read the result and commit it." >&2
+    exit 1
+  fi
+  echo "    Bundled licences for: llama.cpp ${BUNDLED_LLAMA}, ggml $(runtime_info "ggml")"
+
+  # The app promises MIN_MACOS in its Info.plist. Everything in it must keep that promise: the
+  # executable, the runtime, the updater framework and its helpers.
+  "${ROOT_DIR}/scripts/check_min_macos.sh" "$APP_OUT" "$MIN_MACOS"
 
   # Record what this build was made from, so a download can be tied to a commit and a model file.
   {
     echo "WriteRight build"
     echo "commit: $(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)$([[ -n "$(git -C "$ROOT_DIR" status --porcelain 2>/dev/null)" ]] && echo ' (with uncommitted changes)')"
     echo "version: ${APP_VERSION} (${APP_BUILD})"
-    echo "minimum macOS: ${RUNTIME_MIN:-unknown}"
+    echo "minimum macOS: ${MIN_MACOS}"
     echo "updater: $([[ "$WITH_UPDATER" == "1" ]] && echo "Sparkle $(defaults read "${APP_OUT}/Contents/Frameworks/Sparkle.framework/Versions/B/Resources/Info" CFBundleShortVersionString 2>/dev/null || echo unknown)" || echo none)"
     for model in "${APP_OUT}/Contents/Resources/"*.gguf; do
       [[ -f "$model" ]] && echo "model: $(basename "$model") sha256 $(shasum -a 256 "$model" | awk '{print $1}')"
     done
+    echo "runtime: llama.cpp $(runtime_info "llama.cpp") and ggml $(runtime_info "ggml"), built from source (scripts/build_llama_runtime.sh)"
+    echo "runtime deployment target: macOS $(runtime_info "deployment target")"
+    echo "runtime source: $(runtime_info "llama.cpp source") sha256 $(runtime_info "llama.cpp source sha256")"
+    echo "runtime source: $(runtime_info "ggml source") sha256 $(runtime_info "ggml source sha256")"
+    echo "runtime built with: $(runtime_info "compiler"), SDK $(runtime_info "sdk"), cmake $(runtime_info "cmake")"
+    echo "runtime llama-server: sha256 $(runtime_info "llama-server sha256") (as built, before it was signed)"
   } > "${APP_OUT}/Contents/Resources/BUILD_INFO.txt"
 
   sign_app_bundle "$APP_OUT" "$DIST_SIGN_ID"
@@ -578,7 +456,7 @@ create_dmg() {
 rm -rf "$STAGE_DIR" "$DIST_DIR"
 mkdir -p "$STAGE_DIR" "$DIST_DIR"
 
-echo "==> 1) Building Lite standalone app & dist/WriteRight-Lite.dmg (~15-20 MB)..."
+echo "==> 1) Building Lite standalone app & dist/WriteRight-Lite.dmg (about 10 MB)..."
 LITE_APP="${STAGE_DIR}/Lite/${APP_NAME}.app"
 mkdir -p "$(dirname "$LITE_APP")"
 assemble_app "$LITE_APP" ""
