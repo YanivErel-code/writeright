@@ -57,7 +57,7 @@ struct SettingsTab: View {
         Section("Corrections") {
             Toggle(isOn: $settings.liveTypoAutoCorrect) {
                 Text("Auto-fix obvious typos as I type")
-                Text("When you press Space or a punctuation mark. Press Delete right after a fix to undo it.")
+                Text("When you press Space or a punctuation mark. Press Delete right after a fix to undo it; keep typing and WriteRight learns the word.")
             }
             Toggle(isOn: $settings.autoCorrectInCodeEditors) {
                 Text("Also auto-fix in code editors")

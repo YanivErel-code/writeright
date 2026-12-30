@@ -1022,7 +1022,41 @@ public final class FastTypoCorrector {
         ) != nil
     }
 
+    /// The fix for the end of `bufferText`, unless it would change a word of the personal
+    /// dictionary. The rules below know such a word only as it stands in the dictionary; this
+    /// keeps them from changing it in another shape ("bnext's", or a slip somebody taught as a
+    /// word of their own, typed in capitals). Every way of asking the fixer goes through here.
     private func correctTrailingSpanInternal(
+        in bufferText: String,
+        allowFieldStartCapitalization: Bool,
+        personalDictionary: Set<String>,
+        closeWords handling: CloseWordsHandling,
+        streakState: inout Bool
+    ) -> (oldLength: Int, original: String, replacement: String)? {
+        // Looked at before the rules run, so that the model is not asked about such a word.
+        let lastToken = bufferText.lastIndex(where: { $0.isWhitespace })
+            .map { bufferText[bufferText.index(after: $0)...] } ?? bufferText[...]
+        if lastToken.contains(where: { $0 == "'" || $0 == "\u{2019}" }),
+           PersonalWords.word(in: lastToken, of: personalDictionary) != nil
+        {
+            streakState = false
+            return nil
+        }
+        guard let span = trailingSpanFix(
+            in: bufferText,
+            allowFieldStartCapitalization: allowFieldStartCapitalization,
+            personalDictionary: personalDictionary,
+            closeWords: handling,
+            streakState: &streakState
+        ) else { return nil }
+        guard PersonalWords.areKept(from: span.original, in: span.replacement, of: personalDictionary) else {
+            streakState = false
+            return nil
+        }
+        return span
+    }
+
+    private func trailingSpanFix(
         in bufferText: String,
         allowFieldStartCapitalization: Bool,
         personalDictionary: Set<String>,

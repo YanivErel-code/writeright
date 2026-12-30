@@ -308,8 +308,20 @@ struct OverlayPlacer {
         OverlayPlacement.badge(size: size, scene: scene, underlinesShown: underlinesShown, keepOff: keepOff, occupancy: ask(probe))
     }
 
-    func toast(size: CGSize, keepOff: [CGRect] = [], probe: OccupancyProbe?) -> OverlayPlacement.Result? {
-        OverlayPlacement.toast(size: size, scene: scene, keepOff: keepOff, occupancy: ask(probe))
+    /// - Parameter outlastsTyping: see `SignBoard.messageShown`.
+    func message(
+        size: CGSize,
+        outlastsTyping: Bool,
+        keepOff: [CGRect] = [],
+        probe: OccupancyProbe?
+    ) -> OverlayPlacement.Result? {
+        OverlayPlacement.message(
+            size: size,
+            scene: scene,
+            outlastsTyping: outlastsTyping,
+            keepOff: keepOff,
+            occupancy: ask(probe)
+        )
     }
 
     func card(size: CGSize, trigger: CGRect, keepOff: [CGRect] = [], probe: OccupancyProbe?) -> OverlayPlacement.Result? {

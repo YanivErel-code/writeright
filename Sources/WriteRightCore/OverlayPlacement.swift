@@ -79,7 +79,8 @@ public enum OverlayPieces {
 /// Two exceptions, both asked for by the person at that moment. The card, opened by pointing,
 /// goes outside the field too, and into a field too large to go around only next to the flagged
 /// line, on the side that holds less text. A message that answers a shortcut goes outside the
-/// field, and into it only when the field reaches every corner of the display.
+/// field, and into it only when the field reaches every corner of the display. The message that
+/// comes by itself (`toastWhileTyping`) goes into such a field only where it holds no text.
 ///
 /// Nothing here asks another app anything: what lies under a place is answered by the caller.
 public enum OverlayPlacement {
@@ -141,6 +142,9 @@ public enum OverlayPlacement {
         public static var badge: Metrics { with(clearance: OverlayPieces.badgeShadowRoom) }
         public static var message: Metrics { with(clearance: OverlayPieces.messageShadowRoom) }
         public static var card: Metrics { with(clearance: OverlayPieces.cardShadowRoom) }
+        /// For a message that stays while the person types on (`toastWhileTyping`): so far off
+        /// that a field growing by a line or two does not reach it.
+        public static var messageWhileTyping: Metrics { with(clearance: SignBoard.reachOfAGrowingField) }
 
         private static func with(clearance: CGFloat) -> Metrics {
             var metrics = Metrics()
@@ -221,6 +225,55 @@ public enum OverlayPlacement {
             return Result(frame: candidate.frame, place: candidate.place, isClear: true)
         }
         return lastResort(corners, scene, metrics)
+    }
+
+    /// A message that comes up by itself while the person types, and stays when they type on
+    /// ("Will not change … again").
+    ///
+    /// It goes through the same places as any other message, but first through those further off
+    /// the field, where a field growing by a line or two does not reach it. When none of them is
+    /// free it goes where other messages go. The field is watched as long as it is on screen
+    /// (`SignBoard.watchesField`).
+    ///
+    /// Nobody asked for it, so it is never put on the text of the field that is typed in: nil when
+    /// that field fills the display and has no empty spot, and then there is no message. Around
+    /// the field it is a message like any other: with no free place left it lies on a line of
+    /// somebody's message, or in a corner of the display on whatever is there.
+    public static func toastWhileTyping(
+        size: CGSize,
+        scene: OverlayScene,
+        keepOff: [CGRect] = [],
+        occupancy: (CGRect, Scrutiny) -> Occupancy
+    ) -> Result? {
+        for candidate in candidates(size: size, scene: scene, metrics: .messageWhileTyping, keepOff: keepOff)
+        where occupancy(candidate.frame, .isItFree) == .free {
+            return Result(frame: candidate.frame, place: candidate.place, isClear: true)
+        }
+        let usual = toast(size: size, scene: scene, keepOff: keepOff, occupancy: occupancy)
+        return usual?.place == .leastText ? nil : usual
+    }
+
+    /// The place for a message of either kind. Nil when it is to be left out, which only happens
+    /// to one that comes by itself (`toastWhileTyping`). One that answers a key (`toast`) is shown
+    /// even on a display too small for any of the places: near its lower right corner.
+    ///
+    /// - Parameter outlastsTyping: see `SignBoard.messageShown`.
+    public static func message(
+        size: CGSize,
+        scene: OverlayScene,
+        outlastsTyping: Bool,
+        keepOff: [CGRect] = [],
+        occupancy: (CGRect, Scrutiny) -> Occupancy
+    ) -> Result? {
+        if outlastsTyping {
+            return toastWhileTyping(size: size, scene: scene, keepOff: keepOff, occupancy: occupancy)
+        }
+        if let place = toast(size: size, scene: scene, keepOff: keepOff, occupancy: occupancy) {
+            return place
+        }
+        let shadow = OverlayPieces.messageShadowRoom
+        let corner = CGPoint(x: scene.screen.maxX - size.width - 20 - shadow, y: scene.screen.minY + 54 + shadow)
+        return Result(frame: CGRect(origin: corner, size: size), place: .screenCorner, isClear: false)
     }
 
     /// A place a small piece could go, before anybody looked at what lies under it.

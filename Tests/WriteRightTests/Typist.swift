@@ -1,0 +1,301 @@
+import XCTest
+@testable import WriteRightCore
+
+/// Stands in for the key listener. It types into the real `KeystrokeBuffer`, `FastTypoCorrector`,
+/// `AppSettings` and `WordLearner`, and follows `EventTapController.handleEvent` branch by branch,
+/// with key codes and modifier keys: the learner sees every key first, a shortcut, an arrow key,
+/// Tab and Option-Delete make the buffer lose track, a fix is asked about right before it is made,
+/// and Delete within four seconds of a fix puts the typed word back (also with Option held, as
+/// in the app).
+///
+/// Left out is what cannot run in a test: the event tap, the keys sent to the other app, and the
+/// Accessibility read. In its place `field` holds what stands in the text field in front of the
+/// caret, which is what that read returns.
+final class Typist {
+    private(set) var app: String
+    let settings: AppSettings
+    let corrector = FastTypoCorrector()
+    let learner: WordLearner
+    private(set) var buffer: KeystrokeBuffer
+    /// The text in front of the caret.
+    var field = ""
+    /// The messages shown to the person.
+    private(set) var notices: [String] = []
+    /// Every instant fix that was made, as "typed>changed".
+    private(set) var fixes: [String] = []
+    /// False for a terminal that does not let other apps read what it shows.
+    var terminalShowsItsText = true
+    /// False while an input method (Japanese, Chinese, Korean...) is active.
+    var plainKeyboardLayout = true
+    private(set) var now = Date(timeIntervalSinceReferenceDate: 820_000_000)
+    private var lastFix: (original: String, corrected: String, delimiter: String, time: Date, app: String)?
+
+    private static let delimiters: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
+    private static let navigationKeys: Set<Int64> = [115, 116, 119, 121, 123, 124, 125, 126]
+
+    /// - Parameter knowsWord: stands in for the macOS dictionary, which differs from Mac to Mac.
+    ///   Pass `WordLearner.macOSDictionaryKnows` to use the real one.
+    init(
+        settings: AppSettings,
+        app: String = "com.example.notes",
+        knowsWord: @escaping (String) -> Bool = { ["setting", "their", "home"].contains($0) }
+    ) {
+        self.app = app
+        self.settings = settings
+        self.buffer = KeystrokeBuffer(appBundleId: app)
+        self.learner = WordLearner(settings: settings, corrector: corrector, isKnownWord: knowsWord)
+        learner.onNotice = { [unowned self] in self.notices.append($0) }
+    }
+
+    var learned: [String] { settings.learnedWords.keys.sorted() }
+
+    func wait(_ seconds: TimeInterval) {
+        now += seconds
+        // The timer of the app.
+        learner.tidy(secureInputOn: false, now: now)
+    }
+
+    /// Time that goes by while a key is being handled: the local model is asked. No timer runs then.
+    func theModelTakes(_ seconds: TimeInterval) {
+        now += seconds
+    }
+
+    // MARK: - Keys
+
+    func type(_ text: String) {
+        for character in text {
+            keyDown(keyCode: 0, typed: String(character))
+        }
+    }
+
+    /// Delete; with `option` it takes the whole word in front of the caret.
+    func delete(_ times: Int = 1, option: Bool = false) {
+        for _ in 0..<times {
+            keyDown(keyCode: 51, typed: "\u{7F}", option: option)
+        }
+    }
+
+    func pressReturn(sendsTheMessage: Bool = false, command: Bool = false) {
+        keyDown(keyCode: 36, typed: "\r", command: command)
+        field = sendsTheMessage ? "" : field + "\n"
+    }
+
+    func tab() {
+        keyDown(keyCode: 48, typed: "\t")
+    }
+
+    func escape() {
+        keyDown(keyCode: 53, typed: "\u{1B}")
+    }
+
+    /// An arrow key. `caretAfter` is the text in front of the caret afterwards.
+    func arrow(caretAfter text: String? = nil) {
+        keyDown(keyCode: 123, typed: nil)
+        if let text { field = text }
+    }
+
+    /// A shortcut with Command (undo by default). `fieldAfter` is what stands in front of the caret then.
+    func shortcut(keyCode: Int64 = 6, fieldAfter text: String? = nil) {
+        keyDown(keyCode: keyCode, typed: "z", command: true)
+        if let text { field = text }
+    }
+
+    /// A click into the text: the keystroke buffer starts again. `caretAfter` is the text that
+    /// stands in front of the caret from then on.
+    func click(caretAfter text: String? = nil) {
+        buffer.reset(appBundleId: app)
+        lastFix = nil
+        if let text { field = text }
+    }
+
+    /// Another app comes to the front with the mouse: no key is seen for it.
+    func switchApp(to other: String, field text: String = "") {
+        app = other
+        field = text
+    }
+
+    /// The timer that looks for secure keyboard entry.
+    func secureInputStarts() {
+        learner.tidy(secureInputOn: true, now: now)
+    }
+
+    /// One key press, handled in the order of `EventTapController.handleEvent`.
+    func keyDown(keyCode: Int64, typed: String?, command: Bool = false, control: Bool = false, option: Bool = false) {
+        if buffer.appBundleId != app {
+            buffer.reset(appBundleId: app)
+        }
+        // `WordLearner.noteKeyDown`: the character is read only while it matters, and never with
+        // an input method active.
+        let key: RejectionMemory.Key
+        if learner.awaitsNextKey && !plainKeyboardLayout {
+            key = .other
+        } else {
+            key = .classify(
+                keyCode: keyCode,
+                command: command,
+                control: control,
+                option: option,
+                typed: learner.awaitsNextKey ? typed : nil
+            )
+        }
+        learner.noteKey(key, buffer: buffer, now: now)
+
+        if keyCode == 53 { return } // Escape is passed through; the last fix is not forgotten
+
+        if command || control {
+            if buffer.isTerminalApp {
+                if control && !command && (keyCode == 8 || keyCode == 32) {
+                    buffer.startFreshLine()
+                } else {
+                    buffer.invalidateLine()
+                }
+            } else {
+                buffer.reset(appBundleId: app)
+            }
+            lastFix = nil
+            return
+        }
+
+        if Self.navigationKeys.contains(keyCode) || keyCode == 117 {
+            invalidateTypedText()
+            lastFix = nil
+            return
+        }
+
+        if keyCode == 36 || keyCode == 76 || keyCode == 48 {
+            if keyCode == 48 {
+                if buffer.isTerminalApp { buffer.invalidateLine() } else { buffer.reset(appBundleId: app) }
+            } else {
+                buffer.submitLine()
+            }
+            corrector.resetCapsLockStreak()
+            lastFix = nil
+            return
+        }
+
+        if keyCode == 51 {
+            if let last = lastFix, last.app == app, now.timeIntervalSince(last.time) < 4.0 {
+                // Right after a fix: the typed word comes back.
+                lastFix = nil
+                learner.noteUndo(original: last.original, replacement: last.corrected, buffer: buffer, now: now)
+                let toDrop = last.corrected.count + last.delimiter.count
+                buffer.replaceTrailingWord(oldLength: toDrop, with: last.original, delimiter: last.delimiter)
+                field.removeLast(min(toDrop, field.count))
+                field += last.original + last.delimiter
+                return
+            }
+            lastFix = nil
+            if option {
+                invalidateTypedText()
+                // What Option-Delete does in a text field: the spaces and the word in front go.
+                while field.last?.isWhitespace == true { field.removeLast() }
+                while let last = field.last, !last.isWhitespace { field.removeLast() }
+            } else {
+                buffer.handleBackspace()
+                if !field.isEmpty { field.removeLast() }
+            }
+            return
+        }
+
+        if !plainKeyboardLayout {
+            buffer.reset(appBundleId: app)
+            lastFix = nil
+            if let typed { field += typed }
+            return
+        }
+
+        guard let typed, !typed.isEmpty else { return }
+        if typed.unicodeScalars.allSatisfy({ $0.value < 32 || $0.value == 127 || (0xF700...0xF8FF).contains($0.value) }) {
+            return
+        }
+
+        if Self.delimiters.contains(typed), settings.liveTypoAutoCorrect, let span = liveCorrection(afterDelimiter: typed) {
+            lastFix = (span.original, span.replacement, typed, now, app)
+            fixes.append("\(span.original)>\(span.replacement)")
+            if buffer.text.hasSuffix(span.original) {
+                buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: typed)
+            } else {
+                buffer.reset(appBundleId: app)
+                buffer.append(span.replacement + typed)
+            }
+            field.removeLast(min(span.oldLength, field.count))
+            field += span.replacement + typed
+            return
+        }
+        lastFix = nil
+        buffer.append(typed)
+        field += typed
+    }
+
+    private func invalidateTypedText() {
+        if buffer.isTerminalApp {
+            buffer.invalidateLine()
+        } else {
+            buffer.reset(appBundleId: app)
+        }
+        buffer.markCursorMoved()
+        corrector.resetCapsLockStreak()
+    }
+
+    /// `EventTapController.liveCorrection`, without its Accessibility read: the same steps in the
+    /// same order.
+    private func liveCorrection(afterDelimiter delimiter: String) -> (oldLength: Int, original: String, replacement: String)? {
+        if buffer.isTerminalApp && delimiter != " " { return nil }
+        if delimiter == ".", (buffer.trailingToken?.count ?? 0) <= 1 { return nil }
+        let dictionary = settings.personalDictionary
+        let inTerminal = buffer.isTerminalApp
+        let typedText = buffer.text
+        let streakBefore = corrector.capsLockStreakActive
+
+        let outcome: LiveCorrectionSteps.Outcome<(oldLength: Int, original: String, replacement: String), String> =
+            LiveCorrectionSteps.run(
+                heldBackHere: buffer.commandGuardReason(guardEnabled: settings.smartTerminalCommandGuard).map { "\($0)" },
+                wouldFix: {
+                    corrector.wouldCorrectTrailingSpan(
+                        in: typedText, allowFieldStartCapitalization: false, personalDictionary: dictionary
+                    )
+                },
+                firstLook: {
+                    corrector.mayCorrectTrailingSpan(
+                        in: typedText, allowFieldStartCapitalization: !inTerminal, personalDictionary: dictionary
+                    )
+                },
+                gate: {
+                    inTerminal ? terminalGate(typedText) : editableFieldGate()
+                },
+                decide: { (allowed: (text: String, fieldStartCapital: Bool)) in
+                    learner.decide(on: allowed.text, buffer: buffer, now: now) {
+                        corrector.correctTrailingSpan(
+                            in: allowed.text,
+                            allowFieldStartCapitalization: allowed.fieldStartCapital,
+                            personalDictionary: dictionary,
+                            resumingCapsLockStreak: streakBefore
+                        )
+                    }
+                }
+            )
+        guard case .fix(let span) = outcome else { return nil }
+        return span
+    }
+
+    /// `terminalDisplaysTypedLine`: without the terminal's text, it goes by the last command.
+    private func terminalGate(_ typedText: String) -> LiveCorrectionSteps.Gate<(text: String, fieldStartCapital: Bool), String> {
+        if !terminalShowsItsText {
+            learner.noteLineNotSeenOnScreen(buffer: buffer)
+            guard !buffer.mayPromptForSecret else {
+                corrector.resetCapsLockStreak()
+                return .closed("not on screen")
+            }
+        }
+        return .open((text: typedText, fieldStartCapital: false))
+    }
+
+    private func editableFieldGate() -> LiveCorrectionSteps.Gate<(text: String, fieldStartCapital: Bool), String> {
+        let textBeforeCaret = String(field.suffix(240))
+        guard let typedWord = buffer.trailingWordForCorrection(), textBeforeCaret.hasSuffix(typedWord) else {
+            corrector.resetCapsLockStreak()
+            return .closed("field not readable")
+        }
+        return .open((text: textBeforeCaret, fieldStartCapital: field.count <= 240))
+    }
+}

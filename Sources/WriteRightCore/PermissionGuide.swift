@@ -67,7 +67,8 @@ public enum PermissionGuide {
 
     public static let neverTitle = "What it never does"
     public static let never: [String] = [
-        "Store or send what you type. Everything runs on this Mac, and your text is kept in memory only.",
+        "Store or send what you type. Everything runs on this Mac, and your text is kept in memory only. "
+            + "One exception: a word whose correction you rejected is saved for your dictionary.",
         "Read password fields, or anything typed while macOS Secure Input is on. One known limit: a hidden "
             + "prompt in some terminals. The README says which, and how to pause WriteRight there.",
         "Use the internet without your say. Its only connections are the update check and a language-model "

@@ -35,6 +35,8 @@ public final class EventTapController: ObservableObject {
     public let floatingPill = FloatingPillPanelController()
 
     private var buffer = KeystrokeBuffer()
+    /// Learns the words whose fix the person rejects (WordLearning.swift, WordLearner).
+    private lazy var learner = WordLearner.announcing(settings: settings, corrector: corrector, on: floatingPill)
     private let inputSource = InputSourceMonitor()
     private var lastAutoCorrection: LastAutoCorrection?
     private var dismissedOriginals: Set<String> = []
@@ -214,6 +216,7 @@ public final class EventTapController: ObservableObject {
     /// While an app holds secure keyboard entry, no key press reaches this class at all, so nothing
     /// in the key path can notice it. Looked at here, on the timer, instead.
     private func refreshHiddenTyping() {
+        learner.tidy(secureInputOn: IsSecureEventInputEnabled())
         let on = settings.isEnabled && IsSecureEventInputEnabled()
         let holder = on ? AccessibilityContext.secureInputHolder() : nil
         let began = hiddenTypingWatch.update(
@@ -421,6 +424,7 @@ public final class EventTapController: ObservableObject {
 
         if IsSecureEventInputEnabled() {
             buffer.reset(appBundleId: activeBundleId)
+            learner.forgetRecent()
             floatingPill.hideAll()
             noteStandingSkip(.secureInput)
             return Unmanaged.passUnretained(event)
@@ -438,6 +442,7 @@ public final class EventTapController: ObservableObject {
         let hasCtrl = flags.contains(.maskControl)
         let hasAlt = flags.contains(.maskAlternate)
         let hasShift = flags.contains(.maskShift)
+        learner.noteKeyDown(event, buffer: buffer, plainLayout: inputSource.isPlainKeyboardLayout)
 
         // Nothing of WriteRight lies over the text while it changes, and the card stays shut for
         // a moment after any key.
@@ -516,7 +521,11 @@ public final class EventTapController: ObservableObject {
             corrector.resetCapsLockStreak()
             lastAutoCorrection = nil
             grammarDebounceTask?.cancel()
-            floatingPill.hideAll()
+            if keyCode == 48 {
+                floatingPill.hideAll()
+            } else {
+                floatingPill.lineEnded()
+            }
             return Unmanaged.passUnretained(event)
         }
 
@@ -527,10 +536,15 @@ public final class EventTapController: ObservableObject {
                Date().timeIntervalSince(last.timestamp) < 4.0
             {
                 lastAutoCorrection = nil
-                corrector.ignoreForSession(last.originalWord)
+                learner.noteUndo(original: last.originalWord, replacement: last.correctedWord, buffer: buffer)
                 let toDrop = last.correctedWord.count + last.delimiter.count
                 buffer.replaceTrailingWord(oldLength: toDrop, with: last.originalWord, delimiter: last.delimiter)
                 replacer.revertAutoCorrection(last)
+                // In place of the check that was scheduled with the fix. This one leaves the word
+                // alone that is being put back (`wordsJustPutBack`): what it is, the next key says.
+                // The signs of the sentence's other mistakes went with this key, and Option-Tab is
+                // held until a check has answered.
+                inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
                 return nil
             }
             lastAutoCorrection = nil
@@ -646,7 +660,8 @@ public final class EventTapController: ObservableObject {
     ///
     /// The order of the steps is `LiveCorrectionSteps.run`: everything before `decide` asks
     /// nobody (`wouldCorrectTrailingSpan` and `mayCorrectTrailingSpan` never show the sentence to
-    /// the model). That only happens in `correctTrailingSpan`, once the gate is open.
+    /// the model). That only happens in `correctTrailingSpan`, once the gate is open and the
+    /// learner has not found that the person put this word back here before.
     private func liveCorrection(afterDelimiter delimiter: String, in bundleId: String) -> LiveCorrection {
         // In a terminal a dot, colon or comma is far more often part of a file name, host, URL or
         // token than the end of a sentence, so only Space ends a word there.
@@ -689,13 +704,17 @@ public final class EventTapController: ObservableObject {
             gate: {
                 inTerminal ? terminalGate(typedText) : editableFieldGate()
             },
+            // The learner first: a word the person put back here is left alone, and the model is not
+            // asked about it. It also sees every fix before it is made, the ones the model chose too.
             decide: { allowed in
-                corrector.correctTrailingSpan(
-                    in: allowed.text,
-                    allowFieldStartCapitalization: allowed.fieldStartCapital,
-                    personalDictionary: dictionary,
-                    resumingCapsLockStreak: streakBefore
-                )
+                learner.decide(on: allowed.text, buffer: buffer) {
+                    corrector.correctTrailingSpan(
+                        in: allowed.text,
+                        allowFieldStartCapitalization: allowed.fieldStartCapital,
+                        personalDictionary: dictionary,
+                        resumingCapsLockStreak: streakBefore
+                    )
+                }
             }
         )
     }
@@ -735,6 +754,7 @@ public final class EventTapController: ObservableObject {
             return KeystrokeBuffer.isTypedTextEchoed(typed, inVisibleTail: visibleTail)
         }
         // This terminal does not expose its text: fall back to what was just run.
+        learner.noteLineNotSeenOnScreen(buffer: buffer)
         return !buffer.mayPromptForSecret
     }
 
@@ -749,8 +769,9 @@ public final class EventTapController: ObservableObject {
     /// Inspects the currently focused text field (via Accessibility AXValue/AXStringForRange,
     /// falling back to KeystrokeBuffer in Terminal), runs local Gemma 4 proofreading,
     /// and shows inline red underlines + bottom-right `[✦ 1]` badge that pop the card on hover!
-    public func proofreadText(_ text: String) async throws -> GrammarCheckResult? {
-        let personalDictionary = settings.personalDictionary
+    /// - Parameter leavingAlone: words this one check treats as words of the personal dictionary.
+    public func proofreadText(_ text: String, leavingAlone: Set<String> = []) async throws -> GrammarCheckResult? {
+        let personalDictionary = settings.personalDictionary.union(leavingAlone)
         if llamaManager.isUsingAppleIntelligence {
             appleEngine.prewarmStandby()
             return try await appleEngine.proofread(text, personalDictionary: personalDictionary)
@@ -789,6 +810,9 @@ public final class EventTapController: ObservableObject {
 
         let snapshotBufText = buffer.text
         let snapshotBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? buffer.appBundleId
+        // Read now, not when the check runs: Option-Tab may be pressed in between, and what it
+        // applies must not change the word that was put back a moment before.
+        let justPutBack = learner.wordsJustPutBack(in: buffer)
 
         grammarDebounceTask = Task { @MainActor [weak self] in
             if delayMs > 0 {
@@ -841,7 +865,7 @@ public final class EventTapController: ObservableObject {
             }
 
             guard draft.count >= 4 else {
-                self.floatingPill.hideAll()
+                self.floatingPill.hideSuggestion()
                 return
             }
 
@@ -850,9 +874,9 @@ public final class EventTapController: ObservableObject {
             }
 
             do {
-                guard let result = try await self.proofreadText(draft) else {
+                guard let result = try await self.proofreadText(draft, leavingAlone: justPutBack) else {
                     if !Task.isCancelled {
-                        self.floatingPill.hideAll()
+                        self.floatingPill.hideSuggestion()
                     }
                     return
                 }
@@ -933,6 +957,7 @@ public final class EventTapController: ObservableObject {
                 dismissedOriginals.removeAll()
             }
             dismissedOriginals.insert(suggestion.original)
+            learner.noteDismissal(original: suggestion.original, corrected: suggestion.corrected, from: suggestion.sourceAppBundleId)
         }
         floatingPill.hideAll()
     }
@@ -964,10 +989,10 @@ public final class EventTapController: ObservableObject {
                 original: suggestion.original,
                 corrected: suggestion.corrected
             ) {
-                buffer.text = plan.newBufferText
+                buffer.replaceText(with: plan.newBufferText)
             } else {
                 let hadTrailingSpace = currentBuf.hasSuffix(" ")
-                buffer.text = suggestion.corrected + (hadTrailingSpace && !suggestion.corrected.hasSuffix(" ") ? " " : "")
+                buffer.replaceText(with: suggestion.corrected + (hadTrailingSpace && !suggestion.corrected.hasSuffix(" ") ? " " : ""))
             }
             buffer.cursorMoved = false
             recordCorrection(
@@ -1127,11 +1152,11 @@ public final class EventTapController: ObservableObject {
 
                 if applied {
                     if isBufferReplacement {
-                        self.buffer.text = KeystrokeBuffer.tailReplacementPlan(
+                        self.buffer.replaceText(with: KeystrokeBuffer.tailReplacementPlan(
                             buffer: liveBuffer,
                             original: suggestion.original,
                             corrected: suggestion.corrected
-                        )?.newBufferText ?? suggestion.corrected
+                        )?.newBufferText ?? suggestion.corrected)
                         self.buffer.cursorMoved = false
                     }
                     self.recordCorrection(

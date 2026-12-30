@@ -20,8 +20,8 @@ import Foundation
 ///                a punctuation mark: anything with a digit, a web or e-mail address, a path, a
 ///                command flag, an @name or #tag, an identifier (capitals inside, an underscore),
 ///                a word in capitals that is not a plain English word, letters that read as a
-///                hexadecimal number ("deadbeef"), a word of the personal dictionary. See
-///                `isProtected`. A code made of small letters only ("buildbox", "webadmin") cannot
+///                hexadecimal number ("deadbeef"), a word of the personal dictionary in any of
+///                the shapes it is typed in (`PersonalWords`). See `isProtected`. A code made of small letters only ("buildbox", "webadmin") cannot
 ///                be told from a misspelt word by its looks: it is kept because no rule below
 ///                reaches it (it is not split, not put into capitals, and repaired only into a
 ///                word a slip away). A word typed with a capital in the middle of a sentence is a
@@ -442,7 +442,8 @@ public enum GrammarGuard {
             if FastTypoCorrector.preservedAcronyms.contains(token.core.uppercased()) { return true }
             if !Lexicon.shared.inDictionary(lower) { return true }
         }
-        if protectedWords.contains(token.lower) { return true }
+        // A word of the personal dictionary, also in capitals or with "'s"
+        if PersonalWords.word(in: token.core, of: protectedWords) != nil { return true }
         // Six or more letters, all of them hexadecimal digits, and not a word: "deadbeef", "cafebabe"
         if letters.count >= 6, token.lower.allSatisfy({ hexLetters.contains($0) }), !Lexicon.shared.inDictionary(token.lower) {
             return true

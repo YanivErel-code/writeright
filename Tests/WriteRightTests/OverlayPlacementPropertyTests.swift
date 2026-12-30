@@ -279,6 +279,24 @@ final class OverlayPlacementPropertyTests: XCTestCase {
             XCTFail("\(label): no place for a message")
         }
 
+        // The message that comes while somebody types: the same rule, and never on the text of the
+        // field.
+        if let toast = layout.toast(toastSize, whileTyping: true) {
+            XCTAssertTrue(screen.contains(toast.frame), "\(label): the message while typing off the display: \(toast)")
+            XCTAssertNotEqual(toast.place, .leastText, "\(label)")
+            if toast.place != .screenCorner {
+                XCTAssertNotEqual(layout.occupancy(toast.frame), .text, "\(label): the message while typing on text: \(toast)")
+            }
+            if let textArea, toast.place != .clearInside {
+                XCTAssertFalse(toast.frame.intersects(textArea), "\(label): the message while typing over the field: \(toast)")
+            }
+            let further = OverlayPlacement.candidates(size: toastSize, scene: scene, metrics: .messageWhileTyping)
+                .first { layout.occupancy($0.frame) == .free }
+            XCTAssertEqual(toast.frame, further?.frame ?? layout.toast(toastSize)?.frame, "\(label): not the first place further off")
+        } else {
+            XCTAssertEqual(layout.toast(toastSize)?.place, .leastText, "\(label): no message while typing although there was a place for one")
+        }
+
         // The card, opened from the flagged word or from the badge.
         let cardSize = CGSize(width: 398, height: numbers.points(110...290))
         var triggers: [CGRect] = []

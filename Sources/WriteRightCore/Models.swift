@@ -297,6 +297,52 @@ public struct AppStatusHeadline: Equatable, Sendable {
     }
 }
 
+/// A word of the personal dictionary that WriteRight put there by itself, because a change it made
+/// to that word was rejected. Stored next to the dictionary so that the Dictionary tab can tell
+/// these words from the ones added by hand.
+public struct LearnedWord: Equatable, Sendable {
+    public enum Source: String, Sendable {
+        /// The word was put back after an instant fix: with Delete, or by typing it again.
+        case putBack
+        /// Suggestions that changed nothing but this word were dismissed.
+        case dismissed
+
+        /// The line under the word in the Dictionary tab.
+        public var explanation: String {
+            switch self {
+            case .putBack: return "Learned when you undid a correction"
+            case .dismissed: return "Learned when you dismissed its suggestion"
+            }
+        }
+    }
+
+    public let learnedAt: Date
+    public let source: Source
+
+    public init(learnedAt: Date, source: Source) {
+        self.learnedAt = learnedAt
+        self.source = source
+    }
+}
+
+/// The texts of the "Learned" list in the Dictionary tab.
+public enum LearnedWordsList {
+    public static let nothingYet = "Nothing learned yet."
+
+    /// One line that says how to teach WriteRight a word. Shown under the list, also while it is empty.
+    public static let howToTeach =
+        "Press Delete right after WriteRight changes a word, then keep typing: it will not change that word "
+        + "again. Repairing a word by hand is not noticed. Remove a word here to have it corrected again."
+
+    /// The line under a learned word: how it was learned, and the day.
+    public static func note(for word: LearnedWord, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.locale = locale
+        style.timeZone = timeZone
+        return "\(word.source.explanation) · \(word.learnedAt.formatted(style))"
+    }
+}
+
 public final class AppSettings: ObservableObject {
     public static let appAttribution = "Designed and built by Yaniv Erel"
 
@@ -389,6 +435,8 @@ public final class AppSettings: ObservableObject {
         static let ignoredAppsSeedVersion = "wr.ignoredAppsSeedVersion"
         static let autoCorrectInCodeEditors = "wr.autoCorrectInCodeEditors"
         static let personalDictionary = "wr.personalDictionary"
+        static let learnedWords = "wr.learnedWords"
+        static let pendingRejections = "wr.pendingRejections"
     }
 
     private let defaults: UserDefaults
@@ -466,8 +514,22 @@ public final class AppSettings: ObservableObject {
         return codeEditorBundleIDs.contains(bundleId) || bundleId.hasPrefix("com.jetbrains.")
     }
 
+    /// Every word in its `PersonalWords.dictionaryForm`.
     @Published public var personalDictionary: Set<String> {
-        didSet { defaults.set(Array(personalDictionary).sorted(), forKey: Keys.personalDictionary) }
+        didSet {
+            defaults.set(Array(personalDictionary).sorted(), forKey: Keys.personalDictionary)
+            // A word that left the dictionary is no longer a learned one, whichever way it left.
+            if learnedWords.keys.contains(where: { !personalDictionary.contains($0) }) {
+                learnedWords = learnedWords.filter { personalDictionary.contains($0.key) }
+            }
+        }
+    }
+
+    /// The words of the personal dictionary that WriteRight learned by itself, with the moment and the
+    /// way it learned each (see `learnWord`). Every one of them is in `personalDictionary` too:
+    /// that is what keeps a learned word from being changed, on every path.
+    @Published public private(set) var learnedWords: [String: LearnedWord] {
+        didSet { defaults.set(Self.storedForm(of: learnedWords), forKey: Keys.learnedWords) }
     }
 
     public init(defaults: UserDefaults = .standard) {
@@ -501,11 +563,16 @@ public final class AppSettings: ObservableObject {
         self.ignoredApps = ignored
         self.autoCorrectInCodeEditors = defaults.object(forKey: Keys.autoCorrectInCodeEditors) as? Bool ?? false
 
+        let dictionary: Set<String>
         if let storedDict = defaults.stringArray(forKey: Keys.personalDictionary) {
-            self.personalDictionary = Set(storedDict.map { $0.lowercased() })
+            dictionary = Set(storedDict.map(PersonalWords.dictionaryForm))
         } else {
-            self.personalDictionary = Self.defaultPersonalDictionary
+            dictionary = Self.defaultPersonalDictionary
         }
+        self.personalDictionary = dictionary
+        // A marker without its word (the dictionary was edited by an older version) means nothing.
+        self.learnedWords = Self.learnedWords(fromStored: defaults.object(forKey: Keys.learnedWords))
+            .filter { dictionary.contains($0.key) }
     }
 
     public func isAppIgnored(_ bundleId: String?) -> Bool {
@@ -522,13 +589,83 @@ public final class AppSettings: ObservableObject {
     }
 
     public func addPersonalWord(_ word: String) {
-        let cleaned = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let cleaned = PersonalWords.dictionaryForm(of: word)
         guard !cleaned.isEmpty else { return }
         personalDictionary.insert(cleaned)
     }
 
+    /// Removes a word from the dictionary. A learned word is un-learned by this: WriteRight
+    /// corrects it again.
     public func removePersonalWord(_ word: String) {
-        personalDictionary.remove(word.lowercased())
+        personalDictionary.remove(PersonalWords.dictionaryForm(of: word))
+    }
+
+    /// Adds a word WriteRight learned by itself and notes when and how.
+    /// - Returns: false when there was nothing to learn: the word is empty or already in the dictionary.
+    @discardableResult
+    public func learnWord(_ word: String, source: LearnedWord.Source, at date: Date = Date()) -> Bool {
+        let cleaned = PersonalWords.dictionaryForm(of: word)
+        guard !cleaned.isEmpty, !personalDictionary.contains(cleaned) else { return false }
+        personalDictionary.insert(cleaned)
+        learnedWords[cleaned] = LearnedWord(learnedAt: date, source: source)
+        return true
+    }
+
+    /// Takes back a word WriteRight learned by itself. A word that was added by hand stays.
+    /// - Returns: true when the word was a learned one and is gone now.
+    @discardableResult
+    public func unlearnWord(_ word: String) -> Bool {
+        let cleaned = PersonalWords.dictionaryForm(of: word)
+        guard learnedWords[cleaned] != nil else { return false }
+        personalDictionary.remove(cleaned)
+        return true
+    }
+
+    /// The words whose correction was rejected, but not yet clearly or often enough to learn them
+    /// (`RejectionMemory.pending`): the word, how much was counted and since when. They are kept
+    /// here so that the next rejection still counts after WriteRight was quit. `WordLearner` reads
+    /// them once at the start and writes them when they change; nothing shows them.
+    public var pendingRejections: [String: RejectionMemory.Pending] {
+        get {
+            guard let stored = defaults.object(forKey: Keys.pendingRejections) as? [String: Any] else { return [:] }
+            var pending: [String: RejectionMemory.Pending] = [:]
+            for (word, value) in stored {
+                guard let entry = value as? [String: Any],
+                      let points = entry["points"] as? Int, points > 0,
+                      let since = entry["since"] as? Date
+                else { continue }
+                pending[PersonalWords.dictionaryForm(of: word)] = RejectionMemory.Pending(
+                    points: points, weakPoints: entry["weak"] as? Int ?? 0, since: since
+                )
+            }
+            return pending
+        }
+        set {
+            guard !newValue.isEmpty else {
+                defaults.removeObject(forKey: Keys.pendingRejections)
+                return
+            }
+            defaults.set(
+                newValue.mapValues { ["points": $0.points, "weak": $0.weakPoints, "since": $0.since] as [String: Any] },
+                forKey: Keys.pendingRejections
+            )
+        }
+    }
+
+    /// The learned words as they are kept in the settings: the word, then "at" and "how".
+    private static func storedForm(of words: [String: LearnedWord]) -> [String: [String: Any]] {
+        words.mapValues { ["at": $0.learnedAt, "how": $0.source.rawValue] }
+    }
+
+    private static func learnedWords(fromStored stored: Any?) -> [String: LearnedWord] {
+        guard let stored = stored as? [String: Any] else { return [:] }
+        var words: [String: LearnedWord] = [:]
+        for (word, value) in stored {
+            guard let entry = value as? [String: Any], let date = entry["at"] as? Date else { continue }
+            let source = (entry["how"] as? String).flatMap(LearnedWord.Source.init(rawValue:)) ?? .putBack
+            words[PersonalWords.dictionaryForm(of: word)] = LearnedWord(learnedAt: date, source: source)
+        }
+        return words
     }
 
     public static func availableModels(in directory: String? = nil) -> [String] {

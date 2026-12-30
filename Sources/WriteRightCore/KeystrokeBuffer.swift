@@ -96,6 +96,12 @@ public struct KeystrokeBuffer: Equatable, Sendable {
     /// True from the start of WriteRight, with a terminal in front, until the first Return there:
     /// nothing is known about the line or the prompt the person is at (see `startUnknownLine`).
     public private(set) var promptIsUnknown: Bool = false
+    /// Goes up every time this buffer loses track of the text in front of the caret: a reset, a
+    /// submitted or invalidated line, the cut that keeps the buffer short, a text put in from
+    /// outside (`replaceText`). While the number stays the same, the buffer was only typed into
+    /// and deleted from at its end, so a position in it still means the same place in the text.
+    /// Nothing but `replaceText` may write `text` from outside for that to hold.
+    public private(set) var typingRun: Int = 0
 
     public init(text: String = "", cursorMoved: Bool = false, appBundleId: String = "") {
         self.text = text
@@ -116,12 +122,20 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         // Bound buffer size so long pasting/typing never grows unbounded
         if text.count > 1200 {
             text = String(text.suffix(800))
+            typingRun &+= 1
         }
     }
 
     public mutating func handleBackspace() {
         guard !text.isEmpty else { return }
         text.removeLast()
+    }
+
+    /// Puts another text in the place of what was typed: an accepted suggestion rewrote the
+    /// sentence. Positions in the old text mean nothing in the new one.
+    public mutating func replaceText(with newText: String) {
+        text = newText
+        typingRun &+= 1
     }
 
     public mutating func replaceTrailingWord(oldLength: Int, with replacement: String, delimiter: String) {
@@ -134,6 +148,7 @@ public struct KeystrokeBuffer: Equatable, Sendable {
     public mutating func reset(appBundleId: String? = nil) {
         text = ""
         cursorMoved = false
+        typingRun &+= 1
         if let appBundleId {
             if appBundleId != self.appBundleId {
                 lastSubmittedLine = ""
@@ -158,12 +173,14 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         text = ""
         cursorMoved = false
         lineTainted = true
+        typingRun &+= 1
     }
 
     /// The prompt is known to be empty again (Ctrl+C, Ctrl+U).
     public mutating func startFreshLine() {
         text = ""
         cursorMoved = false
+        typingRun &+= 1
         lineTainted = false
         lineIsCommandForGood = false
         promptIsUnknown = false
@@ -189,6 +206,7 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         lastSubmittedLine = text
         text = ""
         cursorMoved = false
+        typingRun &+= 1
         lineTainted = false
         lineIsCommandForGood = false
         promptIsUnknown = false

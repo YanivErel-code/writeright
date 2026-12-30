@@ -327,7 +327,9 @@ public enum AccessibilityContext {
         copyStringAttribute(element, kAXSelectedTextAttribute as CFString)
     }
 
-    public static func captureFocusedContext() -> FocusedContext {
+    /// - Parameter readsText: false for something that is only to be placed beside the field: then
+    ///   the text and the selection in it are not read.
+    public static func captureFocusedContext(readsText: Bool = true) -> FocusedContext {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let bundleId = frontApp?.bundleIdentifier ?? ""
         let appName = frontApp?.localizedName ?? "App"
@@ -399,7 +401,9 @@ public enum AccessibilityContext {
             }
 
             if !isSecure {
-                selectedText = copyStringAttribute(element, kAXSelectedTextAttribute as CFString)
+                if readsText {
+                    selectedText = copyStringAttribute(element, kAXSelectedTextAttribute as CFString)
+                }
 
                 var rangeRef: CFTypeRef?
                 if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
@@ -411,7 +415,7 @@ public enum AccessibilityContext {
                     }
                 }
 
-                if !isTerminal {
+                if readsText, !isTerminal {
                     fullValue = readElementText(element)
                 }
 

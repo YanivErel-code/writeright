@@ -73,12 +73,13 @@ extension FieldSurroundings {
 }
 
 /// Looks at the field that is typed in a few times a second while something of WriteRight stands
-/// on it or close to it, and tells when it has moved, changed its size or holds another number
-/// of characters. No key press, click or turn of the wheel tells of dictation, of text another
-/// app puts in, or of a box that grows by a line after a correction.
+/// where the field can reach it (`SignBoard.watchesField`), and tells when it has moved, changed
+/// its size or holds another number of characters. No key press, click or turn of the wheel tells
+/// of dictation, of text another app puts in, or of a box that grows by a line after a correction.
 ///
-/// Three questions a look, each with a short time limit: where the element is, how large it is,
-/// how many characters it holds. It stops with the first change and when the app stops answering.
+/// Three questions a look at most, each with a short time limit: where the element is, how large
+/// it is, how many characters it holds. It stops with the first change and when the app stops
+/// answering.
 @MainActor
 final class FieldWatcher {
     private var timer: Timer?
@@ -87,6 +88,10 @@ final class FieldWatcher {
     private var onChange: ((FieldWatch) -> Void)?
     private var startedAt: TimeInterval = 0
     private var toldAt: TimeInterval = -.infinity
+
+    /// False while only the place and the size of the field matter (`SignBoard.watchesCharacters`).
+    /// Then it is not asked how many characters it holds.
+    var countsCharacters = true
 
     /// The first look comes soon: the text may have changed while the signs were being placed.
     static let firstLook: TimeInterval = 0.15
@@ -135,7 +140,7 @@ final class FieldWatcher {
         timer = nil
         guard let reference, let asRead else { return }
         let frame = reference.frame()
-        let characters = reference.characterCount()
+        let characters = countsCharacters ? reference.characterCount() : nil
         if frame == nil, characters == nil {
             // The app does not answer, or the element is gone: stop asking.
             stop()

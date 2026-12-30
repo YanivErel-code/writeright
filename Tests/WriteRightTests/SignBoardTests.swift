@@ -109,6 +109,126 @@ final class SignBoardTests: XCTestCase {
         XCTAssertNotNil(far.message)
     }
 
+    /// "Will not change … again" comes up with a letter, and the next letter follows at once. It
+    /// stays, near the field or not, until its time is up; the signs go as ever.
+    ///
+    /// Stands on: `messageOutlastsTyping` in `key(.changesText)`, and `messageGone` and the next
+    /// message forgetting it.
+    func testAMessageThatOutlastsTypingStaysWhenThePersonTypesOn() {
+        for frame in [CGRect(x: 600, y: 248, width: 210, height: 32), CGRect(x: 600, y: 284, width: 210, height: 32)] {
+            var board = shown()
+            board.messageShown(at: frame, field: field, outlastsTyping: true)
+            for tick in 0..<5 {
+                XCTAssertEqual(board.key(.changesText, at: 101 + Double(tick) / 10), [])
+                XCTAssertEqual(board.message, frame)
+            }
+            XCTAssertFalse(board.signsOnScreen)
+
+            // The next message is an ordinary one again.
+            board.messageShown(at: CGRect(x: 600, y: 248, width: 210, height: 32), field: field)
+            _ = board.key(.changesText, at: 102)
+            XCTAssertNil(board.message)
+            board.messageShown(at: frame, field: field, outlastsTyping: true)
+            board.messageGone()
+            XCTAssertFalse(board.messageOutlastsTyping)
+        }
+    }
+
+    /// Return ends the line in which the word was learned. A message like that stays; any other
+    /// goes with Return, and so do the signs.
+    ///
+    /// Stands on: `lineEnded`.
+    func testReturnTakesEverythingButAMessageThatOutlastsTyping() {
+        let near = CGRect(x: 600, y: 248, width: 210, height: 32)
+        var board = shown()
+        board.messageShown(at: near, field: field, outlastsTyping: true)
+        XCTAssertEqual(board.lineEnded(), [.forgetSuggestion])
+        XCTAssertEqual(board.message, near)
+        XCTAssertTrue(board.messageOutlastsTyping)
+        XCTAssertTrue(board.watchesField, "it is still close to the field")
+        XCTAssertFalse(board.hasSuggestion)
+        XCTAssertFalse(board.signsOnScreen)
+
+        board = shown()
+        board.messageShown(at: near, field: field)
+        XCTAssertEqual(board.lineEnded(), [.forgetSuggestion])
+        XCTAssertNil(board.message)
+    }
+
+    /// A message that outlasts typing stands further off the field, and it is not taken away by
+    /// anything that brings the field to it: Return pressed a few times, a turn of the wheel. So
+    /// the field is watched wherever that message stands, and it moves when the field does.
+    ///
+    /// Stands on: `messageOutlastsTyping` in `messageMakesWay`.
+    func testTheFieldIsWatchedForAsLongAsAMessageThatOutlastsTypingIsOnScreen() {
+        let far = CGRect(x: 600, y: 300, width: 210, height: 32)
+        var board = SignBoard()
+        board.messageShown(at: far, field: field, outlastsTyping: true)
+        XCTAssertFalse(board.messageIsNearField)
+        XCTAssertTrue(board.watchesField)
+        _ = board.key(.changesText, at: 100)
+        XCTAssertEqual(board.lineEnded(), [])
+        XCTAssertEqual(board.scrolled(at: 100.2), [])
+        XCTAssertEqual(board.message, far)
+        XCTAssertTrue(board.watchesField)
+        XCTAssertEqual(board.fieldChanged(at: 100.4), [.placeMessageAgain])
+        board.messageGone()
+        XCTAssertFalse(board.watchesField)
+        XCTAssertEqual(board.fieldChanged(at: 100.6), [])
+    }
+
+    /// How many characters the field holds changes with every letter. That matters to signs, which
+    /// lie on the words, and to a message inside a field that fills the display. A message beside
+    /// the field is placed again when the field itself comes closer, and not for every letter.
+    ///
+    /// Stands on: `watchesCharacters`.
+    func testTheCharactersCountForSignsAndForAMessageInsideTheFieldOnly() {
+        var board = SignBoard()
+        XCTAssertFalse(board.watchesCharacters)
+        for (frame, inside) in [
+            (CGRect(x: 600, y: 300, width: 210, height: 32), false),
+            (CGRect(x: 600, y: 248, width: 210, height: 32), false),
+            (CGRect(x: 600, y: 204, width: 210, height: 32), true),
+        ] {
+            for outlasts in [true, false] {
+                board.messageShown(at: frame, field: field, outlastsTyping: outlasts)
+                XCTAssertEqual(board.watchesCharacters, inside, "\(frame), outlasts typing: \(outlasts)")
+            }
+        }
+        board.messageShown(at: CGRect(x: 600, y: 248, width: 210, height: 32), field: nil, outlastsTyping: true)
+        XCTAssertFalse(board.watchesCharacters, "the field is not known")
+        board.messageGone()
+
+        var withSigns = shown()
+        withSigns.messageShown(at: CGRect(x: 600, y: 300, width: 210, height: 32), field: field, outlastsTyping: true)
+        XCTAssertTrue(withSigns.watchesCharacters)
+        _ = withSigns.key(.changesText, at: 101)
+        XCTAssertTrue(withSigns.watchesField)
+        XCTAssertFalse(withSigns.watchesCharacters, "only the message is left")
+    }
+
+    /// The check that follows a typing pause finds nothing, a third of a second after a word was
+    /// learned. That takes a suggestion away and no message.
+    ///
+    /// Stands on: `suggestionGoes` keeping the message and what is known about it.
+    func testACheckThatFindsNothingLeavesAMessageOnScreen() {
+        let near = CGRect(x: 600, y: 248, width: 210, height: 32)
+        for outlasts in [true, false] {
+            var board = shown()
+            board.messageShown(at: near, field: field, outlastsTyping: outlasts)
+            XCTAssertEqual(board.suggestionGoes(), [.forgetSuggestion])
+            XCTAssertFalse(board.hasSuggestion)
+            XCTAssertFalse(board.signsOnScreen)
+            XCTAssertEqual(board.message, near)
+            XCTAssertTrue(board.messageIsNearField)
+            XCTAssertEqual(board.messageOutlastsTyping, outlasts)
+            // A click, a shortcut or another app takes it along with everything else.
+            XCTAssertEqual(board.everythingGoes(), [])
+            XCTAssertNil(board.message)
+            XCTAssertFalse(board.messageOutlastsTyping)
+        }
+    }
+
     // MARK: - Scrolling
 
     /// Stands on: every turn asking for the next look again, also when nothing is on screen any

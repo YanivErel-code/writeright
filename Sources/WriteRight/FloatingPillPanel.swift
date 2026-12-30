@@ -578,6 +578,7 @@ public final class FloatingPillPanelController {
             }
         }
 
+        fieldWatcher.countsCharacters = board.watchesCharacters
         if !board.watchesField {
             fieldWatcher.stop()
         }
@@ -618,7 +619,10 @@ public final class FloatingPillPanelController {
                 break
             case .placeMessageAgain:
                 guard let toastPlacer else { break }
-                placeToast(with: OverlayPlacer(surroundings: toastPlacer.surroundings.readAgain()))
+                placeToast(
+                    with: OverlayPlacer(surroundings: toastPlacer.surroundings.readAgain()),
+                    outlastsTyping: board.messageOutlastsTyping
+                )
             }
         }
     }
@@ -748,9 +752,10 @@ public final class FloatingPillPanelController {
         }
     }
 
-    /// While something of WriteRight stands on the field or close to it, the field is looked at
-    /// a few times a second: when it has moved, grown or got more text without a key press, the
-    /// signs go and it is checked again. A terminal's text view is left alone, as everywhere.
+    /// While something of WriteRight stands where the field can reach it, the field is looked at
+    /// a few times a second (`SignBoard.watchesField`): when it has moved or grown, or got more text
+    /// without a key press, the signs go and it is checked again, and a message moves out of its
+    /// way. A terminal's text view is left alone, as everywhere.
     private func watchField(of surroundings: FieldSurroundings) {
         guard board.watchesField, surroundings.field != nil, let pid = surroundings.pid, let element = surroundings.element else {
             return
@@ -839,6 +844,25 @@ public final class FloatingPillPanelController {
         carryOut(actions)
     }
 
+    /// Takes the signs off the screen and drops the suggestion; a message stays. For the check
+    /// that follows a typing pause and finds nothing to correct.
+    public func hideSuggestion() {
+        cancelHoverWork()
+        playgroundPointer = nil
+        let actions = board.suggestionGoes()
+        render()
+        carryOut(actions)
+    }
+
+    /// Return was pressed (see `SignBoard.lineEnded`).
+    public func lineEnded() {
+        cancelHoverWork()
+        playgroundPointer = nil
+        let actions = board.lineEnded()
+        render()
+        carryOut(actions)
+    }
+
     /// A key was pressed in the app in front (see `SignBoard.key`).
     ///
     /// This runs for every key that is typed, so it only takes things off the screen. It asks no
@@ -905,18 +929,24 @@ public final class FloatingPillPanelController {
 
     /// Shows a short message beside the field of `context`, never over it unless the field fills
     /// the display, and lets clicks through.
+    /// - Parameter outlastsTyping: for a message that comes up while the person types: it keeps
+    ///   further off the field, and the next key does not take it away.
     public func showToast(
         _ message: String,
         style: ToastStyle = .info,
         near context: FocusedContext,
-        duration: TimeInterval = 1.8
+        duration: TimeInterval = 1.8,
+        outlastsTyping: Bool = false
     ) {
         toastHideWorkItem?.cancel()
         model.toastStyle = style
         model.statusToast = message
 
         // The field as it is now: after a correction it may be a line higher than it was.
-        placeToast(with: OverlayPlacer(surroundings: FieldSurroundings(context: context).readAgain()))
+        placeToast(
+            with: OverlayPlacer(surroundings: FieldSurroundings(context: context).readAgain()),
+            outlastsTyping: outlastsTyping
+        )
 
         let item = DispatchWorkItem { [weak self] in
             self?.hideToast()
@@ -927,7 +957,7 @@ public final class FloatingPillPanelController {
 
     /// - Parameter confirm: look at the place a second time, slowly, and move the message when
     ///   that look finds the place taken.
-    private func placeToast(with placer: OverlayPlacer, confirm: Bool = true) {
+    private func placeToast(with placer: OverlayPlacer, outlastsTyping: Bool, confirm: Bool = true) {
         toastConfirmation?.cancel()
         toastConfirmation = nil
         toastHosting.layoutSubtreeIfNeeded()
@@ -935,29 +965,35 @@ public final class FloatingPillPanelController {
         let padding = Self.toastPadding
         let body = CGSize(width: max(150, fitting.width) - 2 * padding, height: max(42, fitting.height) - 2 * padding)
 
-        let place = placer.toast(size: body, keepOff: board.others(than: .message), probe: placer.makeProbe())
-        let frame: CGRect
-        if let place {
-            frame = place.frame
-        } else {
-            // The display is too small for any of the places.
-            let display = placer.surroundings.display
-            frame = CGRect(x: display.maxX - body.width - 20 - padding, y: display.minY + 54 + padding, width: body.width, height: body.height)
+        guard let place = placer.message(
+            size: body,
+            outlastsTyping: outlastsTyping,
+            keepOff: board.others(than: .message),
+            probe: placer.makeProbe()
+        ) else {
+            // It is left out (see `OverlayPlacement.message`).
+            hideToast()
+            return
         }
         toastPlacer = placer
-        board.messageShown(at: frame, field: OverlayPlacement.textArea(of: placer.scene))
+        board.messageShown(
+            at: place.frame,
+            field: OverlayPlacement.textArea(of: placer.scene),
+            outlastsTyping: outlastsTyping
+        )
         render()
         // Signs of a suggestion have the field watched already, from when they were placed.
-        if board.messageIsNearField, !board.signsOnScreen {
+        if board.watchesField, !board.signsOnScreen {
             watchField(of: placer.surroundings)
         }
-        if confirm, let place {
+        if confirm {
             confirmToast(place, with: placer)
         }
     }
 
-    /// The second, slow look for a message (see `confirmBadge`). A message has to be shown, so
-    /// it never goes for good: it moves to the next place the rule gives.
+    /// The second, slow look for a message (see `confirmBadge`). A message has to be shown: it
+    /// moves to the next place the rule gives, and goes for good only when it came by itself and
+    /// the rule gives none.
     private func confirmToast(_ place: OverlayPlacement.Result, with placer: OverlayPlacer) {
         // A corner of the display and a spot inside the field were not taken on a quick look.
         guard place.place != .screenCorner, place.place != .leastText, let probe = placer.makeProbe(slow: true) else { return }
@@ -968,7 +1004,11 @@ public final class FloatingPillPanelController {
             var next = placer
             let verdict = next.trial.secondLook(at: given, calledFree: place.isClear, found: found, mustBeShown: true)
             guard verdict != .stays else { return }
-            self.placeToast(with: next, confirm: verdict == .movesOn)
+            self.placeToast(
+                with: next,
+                outlastsTyping: self.board.messageOutlastsTyping,
+                confirm: verdict == .movesOn
+            )
         }
     }
 

@@ -21,6 +21,11 @@ final class JudgeProbe: WordChoiceJudge {
         self.judge = judge
     }
 
+    func forgetAll() {
+        all = []
+        last = nil
+    }
+
     func choose(among candidates: [String], after textBefore: String) -> WordChoiceVerdict {
         let start = DispatchTime.now().uptimeNanoseconds
         let verdict = judge.choose(among: candidates, after: textBefore)

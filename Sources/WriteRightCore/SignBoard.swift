@@ -34,8 +34,10 @@ public struct SignBoard: Equatable, Sendable {
     public private(set) var badge: CGRect?
     public private(set) var card: CGRect?
     public private(set) var message: CGRect?
-    /// The message stands so close to the field that a field growing by a line or two reaches it.
-    public private(set) var messageIsNearField = false
+    /// How far the message stands from the field: 0 inside it, nil when the field is not known.
+    private var messageGap: CGFloat?
+    /// The message stays while the person types on (see `messageShown`).
+    public private(set) var messageOutlastsTyping = false
     /// The signs were taken off the screen, and the next look at the field is awaited.
     public private(set) var isSetAside = false
 
@@ -61,10 +63,30 @@ public struct SignBoard: Equatable, Sendable {
         underlinesShown || badge != nil || card != nil
     }
 
+    /// The message stands so close to the field that a field growing by a line or two reaches it.
+    public var messageIsNearField: Bool {
+        messageGap.map { $0 < Self.reachOfAGrowingField } ?? false
+    }
+
+    /// The message is placed again when the field moves or grows. One further off needs that too
+    /// when it outlasts typing: Return pressed a few times, or a turn of the wheel, brings the
+    /// field to it, and neither takes it off the screen.
+    private var messageMakesWay: Bool {
+        message != nil && (messageIsNearField || messageOutlastsTyping)
+    }
+
     /// True while the field has to be kept an eye on: something of WriteRight stands on it or
-    /// close to it, and would be in the way if the field grew or moved without a key press.
+    /// so that the field can reach it, and would be in the way then.
     public var watchesField: Bool {
-        signsOnScreen || (message != nil && messageIsNearField)
+        signsOnScreen || messageMakesWay
+    }
+
+    /// Whether the number of characters in the field counts as well, and not only where the field
+    /// is and how large. It does for signs, which lie on the words, and for a message inside the
+    /// field. Any other message has to keep off the field, not off its text; if every letter
+    /// counted, it would be placed again all the time while somebody types.
+    public var watchesCharacters: Bool {
+        signsOnScreen || (message != nil && messageGap == 0)
     }
 
     /// The other pieces on screen, which a piece that is being placed keeps off. The app in
@@ -189,7 +211,7 @@ public struct SignBoard: Equatable, Sendable {
             applyWhenBack = false
             changedInARow = 0
             setAside(at: now)
-            if messageIsNearField {
+            if messageIsNearField, !messageOutlastsTyping {
                 messageGone()
             }
             return []
@@ -225,7 +247,7 @@ public struct SignBoard: Equatable, Sendable {
     /// having been pressed: dictation, a paste by another app, a correction that added a line.
     public mutating func fieldChanged(at now: TimeInterval) -> [Action] {
         var actions: [Action] = []
-        if message != nil, messageIsNearField {
+        if messageMakesWay {
             actions.append(.placeMessageAgain)
         }
         if hasSuggestion, signsOnScreen {
@@ -242,9 +264,24 @@ public struct SignBoard: Equatable, Sendable {
         return hasSuggestion ? [.checkAgain] : []
     }
 
+    /// Return was pressed. Everything goes, as for Tab or a click, but a message that outlasts
+    /// typing stays: somebody who finishes a line has not looked at it yet.
+    public mutating func lineEnded() -> [Action] {
+        messageOutlastsTyping ? suggestionGoes() : everythingGoes()
+    }
+
+    /// The suggestion and its signs go and a message stays: the check that follows a typing pause
+    /// found nothing to correct. That says nothing about the message, which may have come up a
+    /// moment before.
+    public mutating func suggestionGoes() -> [Action] {
+        let kept = (message, messageGap, messageOutlastsTyping)
+        let actions = everythingGoes()
+        (message, messageGap, messageOutlastsTyping) = kept
+        return actions
+    }
+
     /// Everything goes, a message included: another app came to the front, a click into the
-    /// app, a shortcut, Return or Tab, the suggestion was applied or dismissed, or a check found
-    /// nothing to correct.
+    /// app, a shortcut, Return or Tab, or the suggestion was applied or dismissed.
     public mutating func everythingGoes() -> [Action] {
         let hadSuggestion = hasSuggestion
         clearSigns()
@@ -327,18 +364,21 @@ public struct SignBoard: Equatable, Sendable {
     // MARK: - Messages
 
     /// A message is on screen. `field` is what it stands beside (see `OverlayPlacement.textArea`).
-    public mutating func messageShown(at frame: CGRect, field: CGRect?) {
+    /// - Parameter outlastsTyping: for a message that comes up in the middle of typing ("Will not
+    ///   change … again"). The next key follows within a moment, and a message that went with it
+    ///   would be read by nobody. For that it is placed further off the field
+    ///   (`OverlayPlacement.toastWhileTyping`), so that a field growing by a line or two does not
+    ///   reach it. The field is watched all the same, and the message moves out of its way.
+    public mutating func messageShown(at frame: CGRect, field: CGRect?, outlastsTyping: Bool = false) {
         message = frame
-        if let field {
-            messageIsNearField = OverlayPlacement.distance(frame, field) < Self.reachOfAGrowingField
-        } else {
-            messageIsNearField = false
-        }
+        messageOutlastsTyping = outlastsTyping
+        messageGap = field.map { OverlayPlacement.distance(frame, $0) }
     }
 
     public mutating func messageGone() {
         message = nil
-        messageIsNearField = false
+        messageGap = nil
+        messageOutlastsTyping = false
     }
 
     // MARK: - Inside
@@ -365,24 +405,17 @@ public struct SignBoard: Equatable, Sendable {
     private mutating func stir(at now: TimeInterval) -> [Action] {
         guard hasSuggestion else { return [] }
         if isSetAside, !gap.isOpen(at: now) {
-            return everythingButTheMessageGoes()
+            return suggestionGoes()
         }
         setAside(at: now)
         return [.checkAgain]
-    }
-
-    private mutating func everythingButTheMessageGoes() -> [Action] {
-        let kept = (message, messageIsNearField)
-        let actions = everythingGoes()
-        (message, messageIsNearField) = kept
-        return actions
     }
 }
 
 /// Notices that the field somebody types in is no longer what it was when the signs were placed:
 /// it has moved, changed its size, or holds another number of characters. Looked at a few times
-/// a second while something of WriteRight stands on the field or close to it. Only the frame and
-/// the count are read, never the text.
+/// a second while `SignBoard.watchesField` says so. Only the frame and the count are read, never
+/// the text.
 public struct FieldWatch: Equatable, Sendable {
     public let frame: CGRect?
     public let characters: Int?

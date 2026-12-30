@@ -39,8 +39,14 @@ struct TestLayout {
         OverlayPlacement.badge(size: Self.badge, scene: scene, underlinesShown: underlines, keepOff: keepOff, occupancy: look)
     }
 
-    func toast(_ size: CGSize = TestLayout.toast, keepOff: [CGRect] = []) -> OverlayPlacement.Result? {
-        OverlayPlacement.toast(size: size, scene: scene, keepOff: keepOff, occupancy: look)
+    func toast(
+        _ size: CGSize = TestLayout.toast,
+        whileTyping: Bool = false,
+        keepOff: [CGRect] = []
+    ) -> OverlayPlacement.Result? {
+        whileTyping
+            ? OverlayPlacement.toastWhileTyping(size: size, scene: scene, keepOff: keepOff, occupancy: look)
+            : OverlayPlacement.toast(size: size, scene: scene, keepOff: keepOff, occupancy: look)
     }
 
     func card(trigger: CGRect, size: CGSize = TestLayout.card, keepOff: [CGRect] = []) -> OverlayPlacement.Result? {
@@ -572,6 +578,231 @@ final class OverlayPlacementTests: XCTestCase {
         XCTAssertEqual(message.place, .clearInside)
         XCTAssertEqual(layout.occupancy(message.frame), .free)
         assertRule(layout)
+    }
+
+    // MARK: - The message that comes while somebody types
+
+    /// "Will not change … again" comes up between two keys. Where there is room it stands so far
+    /// off the box that the box can grow by two lines without reaching it.
+    ///
+    /// Stands on: the first pass of `toastWhileTyping`, with `Metrics.messageWhileTyping`.
+    func testTheMessageAboutALearnedWordStandsFurtherOffTheBox() throws {
+        var layout = chatBox(lines: 1)
+        layout.content.removeAll { $0.minY > 240 } // no row of buttons and no messages right above
+        let field = try XCTUnwrap(layout.field)
+
+        let usual = try XCTUnwrap(layout.toast())
+        XCTAssertEqual(usual.place, .above)
+        XCTAssertEqual(usual.frame.minY, field.maxY + 8)
+
+        let whileTyping = try XCTUnwrap(layout.toast(whileTyping: true))
+        XCTAssertEqual(whileTyping.place, .above)
+        XCTAssertTrue(whileTyping.isClear)
+        XCTAssertGreaterThanOrEqual(whileTyping.frame.minY, field.maxY + SignBoard.reachOfAGrowingField)
+        XCTAssertEqual(layout.occupancy(whileTyping.frame), .free)
+
+        var board = SignBoard()
+        board.messageShown(at: whileTyping.frame, field: field, outlastsTyping: true)
+        XCTAssertFalse(board.messageIsNearField, "a line or two more do not come that far")
+        // Two more lines of 18 points: the message is still off the box.
+        let grown = CGRect(x: field.minX, y: field.minY, width: field.width, height: field.height + 36)
+        _ = board.key(.changesText, at: 101)
+        XCTAssertFalse(try XCTUnwrap(board.message).intersects(grown))
+    }
+
+    /// What brings the box to that message all the same: Return pressed three times while it is on
+    /// screen, or a page scrolled under it. Neither takes the message away, so it has to move.
+    ///
+    /// Stands on: `SignBoard.watchesField` for a message that outlasts typing.
+    func testTheMessageMovesWhenTheBoxComesToIt() throws {
+        func box(lines: Int, movedUp: CGFloat = 0) -> TestLayout {
+            var layout = chatBox(lines: lines)
+            layout.content.removeAll()
+            layout.text = []
+            layout.flagged = []
+            layout.field = layout.field?.offsetBy(dx: 0, dy: movedUp)
+            layout.caret = layout.caret?.offsetBy(dx: 0, dy: movedUp)
+            return layout
+        }
+        let before = box(lines: 1)
+        for (after, keys) in [(box(lines: 4), true), (box(lines: 1, movedUp: 60), false)] {
+            let place = try XCTUnwrap(before.toast(whileTyping: true))
+            var board = SignBoard()
+            board.messageShown(at: place.frame, field: before.field, outlastsTyping: true)
+            for tick in 0..<3 {
+                let now = 101 + Double(tick) * 0.3
+                if keys {
+                    _ = board.key(.changesText, at: now)
+                    _ = board.lineEnded()
+                } else {
+                    _ = board.scrolled(at: now)
+                }
+            }
+            let field = try XCTUnwrap(after.field)
+            XCTAssertTrue(try XCTUnwrap(board.message).intersects(field), "the box did not reach the message")
+
+            // The look at the field finds that out, and the message is placed again.
+            XCTAssertTrue(board.watchesField)
+            let start = FieldWatch(frame: before.field, characters: nil)
+            XCTAssertTrue(start.hasChanged(frame: field, characters: nil))
+            XCTAssertEqual(board.fieldChanged(at: 102), [.placeMessageAgain])
+            let next = try XCTUnwrap(after.toast(whileTyping: true))
+            XCTAssertFalse(next.frame.intersects(field))
+        }
+    }
+
+    /// Stands on: the second pass of `toastWhileTyping`. With other people's messages further up,
+    /// a list of rooms on the left and buttons in the title bar, the free row right above the
+    /// box is taken, as for every message, and the box is watched.
+    func testWithoutRoomFurtherOffTheMessageStandsRightAboveTheBoxAndTheBoxIsWatched() throws {
+        func crowdedChatBox(lines: Int) -> TestLayout {
+            var layout = chatBox(lines: lines)
+            layout.content.append(CGRect(x: 190, y: 150, width: 240, height: 700))
+            layout.content.append(CGRect(x: 180, y: 860, width: 1080, height: 40))
+            return layout
+        }
+        let layout = crowdedChatBox(lines: 1)
+        let field = try XCTUnwrap(layout.field)
+        let toast = try XCTUnwrap(layout.toast(whileTyping: true))
+        XCTAssertEqual(toast.place, .above)
+        XCTAssertEqual(toast, layout.toast())
+        XCTAssertFalse(toast.frame.intersects(field))
+
+        var board = SignBoard()
+        board.messageShown(at: toast.frame, field: field, outlastsTyping: true)
+        XCTAssertTrue(board.watchesField)
+        XCTAssertEqual(board.fieldChanged(at: 101), [.placeMessageAgain])
+
+        // The box grew by a line meanwhile. The new place is off the box as it is now.
+        let grown = crowdedChatBox(lines: 2)
+        let moved = try XCTUnwrap(grown.toast(whileTyping: true))
+        XCTAssertFalse(moved.frame.intersects(try XCTUnwrap(grown.field)))
+    }
+
+    /// Stands on: `toastWhileTyping` going back to the usual room for the title bar. The caret is
+    /// on the first line, right under it: with the larger room the title bar would count as too
+    /// close, and the message would end up in the page.
+    func testInAMaximizedDocumentTheMessageStandsInTheTitleBarAlsoWithTheCaretOnTheFirstLine() throws {
+        var layout = TestLayout()
+        layout.window = layout.screen
+        let window = layout.screen
+        layout.field = CGRect(x: window.minX, y: window.minY, width: window.width, height: window.height - 52)
+        layout.caret = CGRect(x: 300, y: window.maxY - 52 - 20, width: 1, height: 18)
+        let toast = try XCTUnwrap(layout.toast(whileTyping: true))
+        XCTAssertEqual(toast.place, .titleStrip)
+        XCTAssertFalse(toast.frame.intersects(try XCTUnwrap(layout.field)))
+    }
+
+    /// A page that fills the display: an empty spot of it, off the line that is being written.
+    /// When every spot holds text, nothing is shown. "Fixed" answers a key and is shown there all
+    /// the same; this message was not asked for.
+    ///
+    /// Stands on: nil for `.leastText` in `toastWhileTyping`.
+    func testTheMessageAboutALearnedWordIsNeverPutOnTheTextBeingWritten() throws {
+        var layout = TestLayout()
+        layout.screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        layout.window = layout.screen
+        layout.field = layout.screen
+        layout.text = [CGRect(x: 20, y: 900, width: 900, height: 60)]
+        layout.caret = CGRect(x: 600, y: 900, width: 1, height: 18)
+        let toast = try XCTUnwrap(layout.toast(whileTyping: true))
+        XCTAssertEqual(toast.place, .clearInside)
+        XCTAssertEqual(layout.occupancy(toast.frame), .free)
+
+        layout.text = [layout.screen]
+        XCTAssertEqual(layout.toast()?.place, .leastText)
+        XCTAssertNil(layout.toast(whileTyping: true))
+    }
+
+    /// Around the field it is a message like any other. In a chat whose conversation reaches down
+    /// to the box, with a list of rooms and a title beside it, it stands on a line of that
+    /// conversation; with other text fields all around the box it stands in a corner of the
+    /// display. Off the box it is both times, and that is what the documents promise.
+    ///
+    /// Stands on: `toastWhileTyping` going back to `toast`. The second half fails when a document
+    /// promises more.
+    func testWithNoFreePlaceTheMessageIsStillOffTheBoxAndNoMoreIsPromised() throws {
+        var chat = chatBox(lines: 1)
+        let box = try XCTUnwrap(chat.field)
+        chat.content = stride(from: box.maxY + 4, to: 860, by: 20).map { CGRect(x: 456, y: $0, width: 788, height: 18) }
+        chat.content.append(CGRect(x: 190, y: 150, width: 240, height: 700))
+        chat.content.append(CGRect(x: 180, y: 860, width: 1080, height: 40))
+        chat.content.append(CGRect(x: 456, y: 146, width: 788, height: 44))
+        let onTheConversation = try XCTUnwrap(chat.toast(whileTyping: true))
+        XCTAssertEqual(onTheConversation.place, .above)
+        XCTAssertFalse(onTheConversation.isClear)
+        XCTAssertEqual(chat.occupancy(onTheConversation.frame), .content)
+        XCTAssertFalse(onTheConversation.frame.intersects(box))
+
+        var crowded = TestLayout()
+        crowded.window = crowded.screen
+        let field = CGRect(x: 300, y: 300, width: 900, height: 200)
+        crowded.field = field
+        crowded.caret = CGRect(x: 320, y: 470, width: 1, height: 18)
+        crowded.text = [
+            CGRect(x: 0, y: 500, width: 1512, height: 450), CGRect(x: 0, y: 70, width: 1512, height: 230),
+            CGRect(x: 0, y: 300, width: 300, height: 200), CGRect(x: 1200, y: 300, width: 312, height: 200),
+        ]
+        let inTheCorner = try XCTUnwrap(crowded.toast(whileTyping: true))
+        XCTAssertEqual(inTheCorner.place, .screenCorner)
+        XCTAssertFalse(inTheCorner.frame.intersects(field))
+
+        for document in ["README.md", "CHANGELOG.md"] {
+            let text = try RepositoryFiles.text(of: document)
+            XCTAssertFalse(text.contains("never lies on text"), document)
+            XCTAssertTrue(
+                text.contains("It is never put on the text of the field you are typing in: when that field fills the whole display and has no empty spot, the message is left out."),
+                document
+            )
+        }
+    }
+
+    /// Stands on: `OverlayPlacement.message`, which the app asks for every message. It gives each
+    /// kind its own rule. One that answers a key is always shown, on a display smaller than the
+    /// message too; one that comes by itself is left out where its rule has no place.
+    func testEachKindOfMessageGetsItsOwnRule() throws {
+        func message(_ layout: TestLayout, outlastsTyping: Bool, keepOff: [CGRect] = []) -> OverlayPlacement.Result? {
+            OverlayPlacement.message(
+                size: TestLayout.toast, scene: layout.scene, outlastsTyping: outlastsTyping, keepOff: keepOff,
+                occupancy: { frame, _ in layout.occupancy(frame) }
+            )
+        }
+        var layout = chatBox(lines: 1)
+        layout.content.removeAll { $0.minY > 240 }
+        let badge = try XCTUnwrap(layout.badge()).frame
+        let answer = try XCTUnwrap(message(layout, outlastsTyping: false, keepOff: [badge]))
+        let byItself = try XCTUnwrap(message(layout, outlastsTyping: true, keepOff: [badge]))
+        XCTAssertEqual(answer, layout.toast(keepOff: [badge]))
+        XCTAssertEqual(byItself, layout.toast(whileTyping: true, keepOff: [badge]))
+        XCTAssertNotEqual(answer.frame, byItself.frame)
+
+        var full = TestLayout()
+        full.screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        full.window = full.screen
+        full.field = full.screen
+        full.text = [full.screen]
+        full.caret = CGRect(x: 600, y: 900, width: 1, height: 18)
+        XCTAssertEqual(message(full, outlastsTyping: false)?.place, .leastText)
+        XCTAssertNil(message(full, outlastsTyping: true))
+
+        var tiny = TestLayout()
+        tiny.screen = CGRect(x: 0, y: 0, width: 200, height: 150)
+        XCTAssertNil(tiny.toast())
+        let shown = try XCTUnwrap(message(tiny, outlastsTyping: false))
+        XCTAssertEqual(shown.frame, CGRect(x: 200 - 210 - 28, y: 62, width: 210, height: 32))
+        XCTAssertFalse(shown.isClear)
+        XCTAssertNil(message(tiny, outlastsTyping: true))
+    }
+
+    /// Stands on: `keepOff` reaching both passes of `toastWhileTyping`.
+    func testTheMessageKeepsOffTheBadge() throws {
+        for lines in [1, 5] {
+            let layout = chatBox(lines: lines)
+            let badge = try XCTUnwrap(layout.badge())
+            let toast = try XCTUnwrap(layout.toast(whileTyping: true, keepOff: [badge.frame]))
+            XCTAssertFalse(toast.frame.intersects(badge.frame))
+            XCTAssertFalse(toast.frame.intersects(try XCTUnwrap(layout.field)))
+        }
     }
 
     // MARK: - The order of the places
