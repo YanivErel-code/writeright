@@ -5,6 +5,23 @@ import XCTest
 /// What a new user meets in the first minutes: the model download of the Lite build, the status
 /// texts, and the standard shortcuts in WriteRight's own window.
 final class FirstRunTests: XCTestCase {
+    /// The download line gives the size once, not twice.
+    func testDownloadLineNamesTheModelWithoutItsSize() {
+        XCTAssertEqual(
+            ModelDownloader.statusLine(
+                modelName: ModelDownloader.defaultLiteModel.displayName,
+                downloadedMB: 323.4,
+                totalMB: 769,
+                isWaitingForNetwork: false
+            ),
+            "Downloading Gemma 3 1B: 323 of 769 MB"
+        )
+        XCTAssertEqual(
+            ModelDownloader.statusLine(modelName: "Gemma 3 1B (769 MB)", downloadedMB: 0, totalMB: 769, isWaitingForNetwork: true),
+            "Waiting for a network connection to download Gemma 3 1B…"
+        )
+    }
+
     private var tempDirectories: [String] = []
     private var openSockets: [Int32] = []
 

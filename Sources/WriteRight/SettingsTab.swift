@@ -210,7 +210,7 @@ struct SettingsTab: View {
     private var updatesSection: some View {
         Section {
             HStack(alignment: .center, spacing: 12) {
-                UpdateProgressText(updates: updates)
+                UpdateProgressText(updates: updates, font: .body)
                 Spacer(minLength: 12)
                 if updates.phase.action != nil {
                     Button(updates.phase.buttonTitle) { updates.performAction() }

@@ -95,12 +95,18 @@ struct SessionCount: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: Design.lineSpacing) {
-            Text(Self.text(typos: typos, sentences: sentences))
-                .font(.subheadline.weight(.medium))
-                .monospacedDigit()
-            Text("fixed this session")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if typos == 0 && sentences == 0 {
+                Text("No fixes yet this session")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(Self.text(typos: typos, sentences: sentences))
+                    .font(.subheadline.weight(.medium))
+                    .monospacedDigit()
+                Text("fixed this session")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .fixedSize()
         .accessibilityElement(children: .ignore)
@@ -274,11 +280,13 @@ struct UpdateNotice: View {
 /// Settings.
 struct UpdateProgressText: View {
     @ObservedObject var updates: UpdateController
+    /// The header is set a size smaller than a row of Settings.
+    var font: Font = .subheadline
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(updates.phase.statusLine(currentVersion: updates.currentVersion))
-                .font(.subheadline)
+                .font(font)
                 .fixedSize(horizontal: false, vertical: true)
             if updates.phase.isBusy {
                 if let progress = updates.phase.progress {

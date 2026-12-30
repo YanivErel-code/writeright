@@ -160,14 +160,17 @@ struct MainWindowView: View {
 
     /// The credit and the one promise that matters most, on every pane, out of the way.
     private var footer: some View {
-        Text("\(AppSettings.appAttribution)  ·  Runs entirely on this Mac")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, Design.margin)
-            .padding(.top, 6)
-            .padding(.bottom, 10)
+        VStack(spacing: 0) {
+            // A scrolled pane ends on a line, not in the middle of a row.
+            Divider()
+            Text("\(AppSettings.appAttribution)  ·  Runs entirely on this Mac")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Design.margin)
+                .padding(.vertical, 8)
+        }
     }
 }

@@ -58,6 +58,8 @@ struct DictionaryTab: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
+                            // The button is 24 points to be easy to hit; the row stays one line high.
+                            .padding(.vertical, -4)
                             .help("Remove “\(word)”")
                             .accessibilityLabel("Remove \(word)")
                         }

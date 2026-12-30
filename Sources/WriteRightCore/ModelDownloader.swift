@@ -77,10 +77,29 @@ public final class ModelDownloader: NSObject, ObservableObject {
 
     /// One line for the status header.
     public var statusLine: String {
-        if isWaitingForNetwork {
-            return "Waiting for a network connection to download \(activeModelName)..."
+        Self.statusLine(
+            modelName: activeModelName,
+            downloadedMB: downloadedMB,
+            totalMB: totalMB,
+            isWaitingForNetwork: isWaitingForNetwork
+        )
+    }
+
+    /// The model's name is shown without its size in brackets, because the line gives the size.
+    nonisolated public static func statusLine(
+        modelName: String,
+        downloadedMB: Double,
+        totalMB: Double,
+        isWaitingForNetwork: Bool
+    ) -> String {
+        var name = modelName
+        if name.hasSuffix(")"), let open = name.range(of: " (", options: .backwards) {
+            name = String(name[..<open.lowerBound])
         }
-        return "Downloading \(activeModelName) (\(Int(downloadedMB))/\(Int(totalMB)) MB)..."
+        if isWaitingForNetwork {
+            return "Waiting for a network connection to download \(name)…"
+        }
+        return "Downloading \(name): \(Int(downloadedMB)) of \(Int(totalMB)) MB"
     }
 
     public func download(_ spec: DownloadableModelSpec = ModelDownloader.defaultLiteModel) async -> String? {

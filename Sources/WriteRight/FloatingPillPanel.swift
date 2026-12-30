@@ -161,6 +161,8 @@ private struct HoverSuggestionCardView: View {
                                     .padding(.vertical, 1.5)
                                     .background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                             }
+                            .lineLimit(1)
+                            .fixedSize()
                         }
                         .buttonStyle(CardButtonStyle(isPrimary: true, isHovering: isHoveringApply))
                         .onHover { isHoveringApply = $0 }

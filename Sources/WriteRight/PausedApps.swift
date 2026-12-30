@@ -92,7 +92,6 @@ struct PausedAppsRows: View {
             Button("Resume") {
                 settings.toggleIgnoredApp(app.bundleId)
             }
-            .controlSize(.small)
             .accessibilityLabel("Resume in \(app.name ?? app.bundleId)")
         }
     }
