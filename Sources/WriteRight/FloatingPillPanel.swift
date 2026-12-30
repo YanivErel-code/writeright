@@ -103,9 +103,18 @@ private struct CardButtonStyle: ButtonStyle {
     }
 }
 
+/// How high the sentence of a suggestion card would be if nothing limited it.
+private struct SentenceHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct HoverSuggestionCardView: View {
     @ObservedObject var model: FloatingPillModel
     @State private var isHoveringSentence = false
+    @State private var sentenceHeight: CGFloat = 0
     @State private var isHoveringApply = false
     @State private var isHoveringDismiss = false
 
@@ -127,27 +136,51 @@ private struct HoverSuggestionCardView: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 12)
 
-                    // The sentence itself is a button: clicking the correction applies it.
-                    Button(action: { model.onApply?() }) {
-                        Self.diffText(suggestion.diffs)
-                            .font(.system(size: 15))
-                            .lineSpacing(2)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 7)
-                            .background(
-                                isHoveringSentence ? Color.accentColor.opacity(0.10) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
-                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    // The sentence itself is a button: clicking the correction applies it. A very
+                    // long one scrolls between the heading and the buttons, which stay in place.
+                    ScrollView(.vertical) {
+                        Button(action: { model.onApply?() }) {
+                            Self.diffText(suggestion.diffs)
+                                .font(.system(size: 15))
+                                .lineSpacing(2)
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 7)
+                                .background(
+                                    isHoveringSentence ? Color.accentColor.opacity(0.10) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { isHoveringSentence = $0 }
+                        .accessibilityLabel("Apply the correction: \(suggestion.corrected)")
+                        .help("Click to apply")
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: SentenceHeightKey.self, value: proxy.size.height)
+                        })
+                        // Room for the last line to come clear of the fade below.
+                        .padding(.bottom, isSentenceCut ? Self.fadeHeight - 7 : 0)
                     }
-                    .buttonStyle(.plain)
-                    .onHover { isHoveringSentence = $0 }
+                    .onPreferenceChange(SentenceHeightKey.self) { sentenceHeight = $0 }
+                    // As high as the sentence, up to the limit.
+                    .frame(maxHeight: Self.sentenceMaxHeight)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // A sentence that goes on below fades out, so that it does not look complete.
+                    .mask {
+                        VStack(spacing: 0) {
+                            Rectangle()
+                            LinearGradient(
+                                colors: [.black, .black.opacity(isSentenceCut ? 0 : 1)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: Self.fadeHeight)
+                        }
+                    }
                     .padding(.horizontal, 6)
-                    .accessibilityLabel("Apply the correction: \(suggestion.corrected)")
-                    .help("Click to apply")
 
                     HStack(spacing: 8) {
                         Button(action: { model.onDismiss?() }) {
@@ -191,6 +224,12 @@ private struct HoverSuggestionCardView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
     }
+
+    /// Seven and a half lines: the half line, fading out, shows that there is more to scroll to.
+    static let sentenceMaxHeight: CGFloat = 166
+    static let fadeHeight: CGFloat = 20
+
+    private var isSentenceCut: Bool { sentenceHeight > Self.sentenceMaxHeight + 0.5 }
 
     /// The sentence with its changes marked: what goes is struck through and grey, what comes is
     /// semibold and in the accent colour. Weight and the line through the text carry the meaning;
@@ -548,9 +587,13 @@ public final class FloatingPillPanelController {
 
         cardHosting.layoutSubtreeIfNeeded()
         let fitting = cardHosting.fittingSize
+        // The card limits its own height (a long sentence scrolls inside it), so the panel takes
+        // the height the card asks for and cuts nothing off. Only the screen sets a limit.
+        let screen = screenContaining(triggerRect) ?? NSScreen.main ?? NSScreen.screens.first
+        let room = (screen?.visibleFrame.height ?? 900) - 20
         let size = CGSize(
             width: max(280, min(420, fitting.width)),
-            height: max(110, min(280, fitting.height))
+            height: max(110, min(room, fitting.height))
         )
 
         let origin = clampedOrigin(for: size, near: triggerRect, preferBelow: preferBelow)
