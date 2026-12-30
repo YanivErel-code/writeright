@@ -63,6 +63,8 @@ struct SettingsTab: View {
                 Text("Also auto-fix in code editors")
                 Text("Off keeps code untouched in VS Code, Xcode, JetBrains and similar editors.")
             }
+            // Belongs to the switch above and does nothing without it.
+            .disabled(!settings.liveTypoAutoCorrect)
             Toggle(isOn: $settings.floatingGrammarPill) {
                 Text("Suggest grammar corrections")
                 Text("After a pause in typing, a sentence with a mistake gets red underlines and a small badge.")
