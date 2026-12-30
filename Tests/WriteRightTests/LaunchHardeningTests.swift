@@ -45,6 +45,16 @@ final class LaunchHardeningTests: XCTestCase {
             inVisibleTail: "user@host project % sudo -v\nPassword:"
         ))
         XCTAssertFalse(KeystrokeBuffer.isTypedTextEchoed("hunter2secret", inVisibleTail: ""))
+        // One word of a passphrase being on screen already proves nothing
+        XCTAssertFalse(KeystrokeBuffer.isTypedTextEchoed(
+            "my password is long",
+            inVisibleTail: "user@host project % sudo -v\n[sudo] password for user:"
+        ))
+        // A long prompt wrapped by the terminal is still recognised
+        XCTAssertTrue(KeystrokeBuffer.isTypedTextEchoed(
+            "please fix the login bug today",
+            inVisibleTail: "> please fix the login\n  bug today"
+        ))
         // Too little to prove anything
         XCTAssertFalse(KeystrokeBuffer.isTypedTextEchoed("ab", inVisibleTail: "ab"))
     }

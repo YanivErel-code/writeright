@@ -268,14 +268,18 @@ public struct KeystrokeBuffer: Equatable, Sendable {
     /// Terminals do not echo secrets (sudo and ssh password prompts, `read -s`, getpass). Keystrokes
     /// typed there still reach the keystroke buffer, so before a terminal line is corrected or sent to
     /// the grammar model, the caller checks that the terminal actually displays what was typed. The
-    /// check looks for the longest of the last few typed words rather than an exact suffix, because
-    /// shells draw things after the cursor (autosuggestions, right prompts, TUI borders).
+    /// check looks for each of the last few typed words rather than an exact suffix, because shells
+    /// draw things after the cursor (autosuggestions, right prompts, TUI borders).
     public static func isTypedTextEchoed(_ typed: String, inVisibleTail visibleTail: String) -> Bool {
-        let words = typed.split(whereSeparator: { $0.isWhitespace }).suffix(3).map(String.init)
-        guard let probe = words.max(by: { $0.count < $1.count }), probe.count >= 3 else {
-            // Too short to tell apart from ordinary screen content: treat as not shown.
-            return false
-        }
-        return visibleTail.contains(probe)
+        // Every one of the last few words must be on screen, not just one of them: a word of a
+        // passphrase can happen to be visible already (the prompt itself says "password").
+        // Words are looked up one by one because a terminal wraps long lines between them.
+        let probes = typed
+            .split(whereSeparator: { $0.isWhitespace })
+            .suffix(3)
+            .map(String.init)
+            .filter { $0.count >= 3 }
+        guard !probes.isEmpty else { return false }
+        return probes.allSatisfy { visibleTail.contains($0) }
     }
 }
