@@ -149,7 +149,7 @@ struct MainWindowView: View {
                 .tabItem { Label(MainTab.history.rawValue, systemImage: MainTab.history.icon) }
                 .tag(MainTab.history)
         }
-        if #available(macOS 27.0, *) {
+        if #available(macOS 26.0, *) {
             // The system moves the tabs into the title bar; the panes keep their own margins.
             tabView
         } else {

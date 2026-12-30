@@ -280,11 +280,18 @@ struct SettingsTab: View {
         }
     }
 
+    @ViewBuilder
     private func sectionFooter(_ text: String) -> some View {
-        Text(text)
+        let footer = Text(text)
             .font(.footnote)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+        if #available(macOS 27.0, *) {
+            footer
+        } else {
+            // On macOS 26 the form sets the second line of a footer against the right edge.
+            footer.multilineTextAlignment(.leading)
+        }
     }
 }

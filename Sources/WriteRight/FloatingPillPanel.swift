@@ -31,6 +31,20 @@ enum FloatingStyle {
     static let hairline = Color.primary.opacity(0.14)
 }
 
+extension View {
+    /// The shadow of a piece that floats over other apps. Its panel is only a few points larger
+    /// than the piece. On macOS 26 a wide shadow ends at the panel's edge as a grey rectangle on a
+    /// white page, so there it is narrow enough to fade out before that edge.
+    @ViewBuilder
+    func floatingShadow(opacity: Double, radius: CGFloat, y: CGFloat) -> some View {
+        if #available(macOS 27.0, *) {
+            shadow(color: Color.black.opacity(opacity), radius: radius, x: 0, y: y)
+        } else {
+            shadow(color: Color.black.opacity(opacity), radius: 2, x: 0, y: 1)
+        }
+    }
+}
+
 /// The small badge that says "there is a suggestion here": a spark and the number of suggestions.
 /// Used over other apps and inside the Playground.
 struct SuggestionBadge: View {
@@ -59,7 +73,7 @@ struct SuggestionBadge: View {
         .padding(.vertical, 5)
         .background(FloatingStyle.surface, in: outline)
         .overlay(outline.strokeBorder(FloatingStyle.hairline, lineWidth: 1))
-        .shadow(color: Color.black.opacity(0.16), radius: 6, x: 0, y: 2)
+        .floatingShadow(opacity: 0.16, radius: 6, y: 2)
         .contentShape(outline)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(count <= 1 ? "1 suggestion" : "\(count) suggestions")
@@ -218,7 +232,7 @@ private struct HoverSuggestionCardView: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(FloatingStyle.hairline, lineWidth: 1)
                 )
-                .shadow(color: Color.black.opacity(0.20), radius: 16, x: 0, y: 6)
+                .floatingShadow(opacity: 0.20, radius: 16, y: 6)
                 .padding(8)
             }
         }
@@ -282,7 +296,7 @@ private struct StatusToastView: View {
                 .padding(.vertical, 8)
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().strokeBorder(FloatingStyle.hairline, lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
+                .floatingShadow(opacity: 0.18, radius: 10, y: 4)
                 .padding(8)
                 .accessibilityElement(children: .combine)
             }
