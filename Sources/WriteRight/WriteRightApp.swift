@@ -23,6 +23,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     private let windowState = MainWindowState()
 
     private var statusItem: NSStatusItem?
+    /// What the picture in the menu bar shows now; nil until the first one is set.
+    private var shownStatusIcon: MenuBarIcon.State?
     private var mainWindow: NSWindow?
     /// True on the start that follows an automatic update: stay out of the way.
     private var isQuietRelaunch = false
@@ -177,23 +179,20 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     private func updateStatusIcon() {
         guard let button = statusItem?.button else { return }
-        let symbolName: String
+        let state: MenuBarIcon.State
         if !settings.isEnabled {
-            symbolName = "pencil.slash"
+            state = .paused
         } else if !controller.isAccessibilityGranted {
-            symbolName = "exclamationmark.bubble.fill"
+            state = .needsPermission
         } else {
-            symbolName = "checkmark.bubble.fill"
+            state = .active
         }
-
-        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "WriteRight") {
-            let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-            let configured = image.withSymbolConfiguration(config) ?? image
-            configured.isTemplate = true
-            button.image = configured
-        } else {
-            button.title = "WR"
-        }
+        // The language model reports its state often; the picture only changes with these three.
+        guard state != shownStatusIcon else { return }
+        shownStatusIcon = state
+        let image = MenuBarIcon.image(for: state)
+        image.accessibilityDescription = "WriteRight"
+        button.image = image
     }
 
     func menuWillOpen(_ menu: NSMenu) {
