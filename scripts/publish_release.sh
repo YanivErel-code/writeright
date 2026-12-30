@@ -89,7 +89,7 @@ fi
 # Everything that ends up inside the app. Commits made after the build may change other files
 # (README, SECURITY.md, CHANGELOG.md, the release scripts, tests) without a rebuild; the release tag
 # still goes on the built commit.
-PACKAGED_PATHS=(Package.swift Package.resolved Sources scripts/package_dmg.sh LICENSE NOTICE licenses)
+PACKAGED_PATHS=(Package.swift Package.resolved Sources scripts/package_dmg.sh scripts/make_icon.swift LICENSE NOTICE licenses)
 if [[ "$BUILT_FROM" != "$(git rev-parse HEAD)" ]]; then
   if ! git merge-base --is-ancestor "$BUILT_FROM" HEAD 2>/dev/null \
     || ! git diff --quiet "$BUILT_FROM" HEAD -- "${PACKAGED_PATHS[@]}"; then
