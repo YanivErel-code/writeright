@@ -2,6 +2,18 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.0
+
+**A new look, and a first window that says what the permission is for.**
+
+- **The window is rebuilt around one status card.** It says in one place whether WriteRight is checking your typing, which language model it uses, and whether a new version is waiting, each with at most one button. Playground, Settings, Dictionary and History are tabs below it. A long error message is shown in three lines, with **Details** for the rest.
+- **A first window before the permission.** Until you have allowed WriteRight in System Settings, it opens on a page that says what the permission allows an app to do, what WriteRight does with it, what it never does, and where to read the source. The page names the list in System Settings for your version of macOS. **Not Now** opens the app without it, so that you can try the Playground first.
+- **A new app icon and menu-bar picture:** a check with the text cursor after it. In the menu bar a warning sign appears on it while WriteRight still needs the permission, and a pause sign while it is switched off.
+- **The suggestion card** shows what goes struck through and what comes in bold, with a space between them, and has two buttons, **Dismiss** and **Apply**. A very long sentence scrolls inside the card. The badge and the short messages are quieter.
+- **Settings** reads like System Settings: short names with a line of explanation, paused apps by name and icon, and the apps that are not on this Mac folded into one row.
+- **History** shows both lists in one scrolling page; the change is readable without colour.
+- Plain words throughout: "language model" where it said "Local AI", "Needs Permission", "4 typos · 2 sentences fixed this session".
+
 ## 1.2.1
 
 - **WriteRight says so when macOS hides your typing from it.** With **Secure Keyboard Entry** switched on in Terminal or iTerm (the app's own menu), macOS shows what you type there to no other app. WriteRight then corrected nothing in the terminal and gave no reason, while its window said "Active Everywhere". Now the window and the menu-bar menu name the app and the setting, and **History → Not Corrected** gets a row. Switching the setting off is your decision: it also protects passwords typed in the terminal from other apps.
