@@ -160,6 +160,36 @@ public enum GrammarProofreader {
         return GrammarCheckResult(original: original, corrected: offered, latencyMs: latencyMs)
     }
 
+    /// What to tell somebody who asked for a check when there is nothing to offer. "No mistakes" is
+    /// said only when every word could be read.
+    public struct NothingToOffer: Equatable, Sendable {
+        public let unknownWords: [String]
+
+        public var isClean: Bool { unknownWords.isEmpty }
+
+        public var message: String {
+            isClean ? "No mistakes found." : "No correction found, but WriteRight does not know \(named)."
+        }
+
+        /// For the small message beside a text field.
+        public var shortMessage: String { isClean ? "No mistakes found" : "WriteRight does not know \(named)" }
+
+        private var named: String {
+            let quoted = unknownWords.prefix(2).map { "“\($0.count > 24 ? $0.prefix(24) + "…" : $0)”" }
+            switch unknownWords.count {
+            case 0...2: return quoted.joined(separator: " and ")
+            case 3: return quoted.joined(separator: ", ") + " and 1 more word"
+            default: return quoted.joined(separator: ", ") + " and \(unknownWords.count - 2) more words"
+            }
+        }
+    }
+
+    public static func nothingToOffer(for text: String, personalDictionary: Set<String>) async -> NothingToOffer {
+        await offTheCallersActor {
+            NothingToOffer(unknownWords: GrammarGuard.unknownWords(in: text, personalDictionary: personalDictionary))
+        }
+    }
+
     /// The words the typo fixer replaced, in small letters: what was typed, and what it became.
     /// Empty when the two texts do not have the same number of words.
     static func typoFixes(from original: String, to fixed: String) -> [String: String] {

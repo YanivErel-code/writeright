@@ -5,6 +5,11 @@ import Combine
 import os
 import WriteRightCore
 
+/// A check was asked for and the model that would answer is not there. Not the same as "no mistakes".
+struct ModelNotRunning: LocalizedError {
+    var errorDescription: String? { "the language model is not running." }
+}
+
 @MainActor
 public final class EventTapController: ObservableObject {
     @Published public private(set) var isAccessibilityGranted: Bool = false
@@ -742,7 +747,7 @@ public final class EventTapController: ObservableObject {
             return try await appleEngine.proofread(text, personalDictionary: personalDictionary)
         }
         // Only ever send text to the server process this app started and is still running
-        guard llamaManager.isServing else { return nil }
+        guard llamaManager.isServing else { throw ModelNotRunning() }
         let serverPort = llamaManager.port
         let serverKey = llamaManager.apiKey
         let corrector = self.corrector
@@ -910,6 +915,8 @@ public final class EventTapController: ObservableObject {
                     sentenceHighlightRects: sentenceHighlightRects,
                     badgeAnchorRect: badgeRect
                 )
+            } catch is ModelNotRunning {
+                if !Task.isCancelled { self.floatingPill.hideAll() }
             } catch {
                 // Silent on background check errors
             }
@@ -1071,7 +1078,13 @@ public final class EventTapController: ObservableObject {
             guard let self else { return }
             do {
                 guard let result = try await self.proofreadText(text) else {
-                    self.floatingPill.showToast("No mistakes found", style: .success, anchorRect: context.badgeAnchorRect)
+                    let answer = await GrammarProofreader.nothingToOffer(
+                        for: text, personalDictionary: self.settings.personalDictionary
+                    )
+                    self.floatingPill.showToast(
+                        answer.shortMessage, style: answer.isClean ? .success : .info, anchorRect: context.badgeAnchorRect,
+                        duration: answer.isClean ? 1.8 : 3.0
+                    )
                     return
                 }
                 self.lastLatencyMs = result.latencyMs

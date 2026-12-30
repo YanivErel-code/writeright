@@ -10,6 +10,11 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - **A window left open or a half-typed terminal line no longer holds an update back for good.** WriteRight still waits until you have not typed for half a minute. With its window open, a suggestion showing or a terminal line half written it waits for ten minutes without a key press, and then installs. Text in the Playground is not kept.
 - **Check for Updates installs what it finds** when you have chosen *Install automatically*; there is no second button to press.
 
+**"No mistakes found" is only said when it is true.**
+
+- When a word is in no dictionary and WriteRight cannot tell what was meant, **Check Now** and ⌥⇧Space say so and name the word. They used to say that there was no mistake.
+- **Two keys hit at once are put right in short words too**, at the start as well: "jhow" is "how", "rfor" is "for". A letter put in front on purpose ("vnext") still stays.
+
 The hourly check is the same request as before: the name of the app and its version, nothing about you or your Mac. *Tell me* uses the same hour, and *Only when I ask* still never connects by itself. To get this version, press **Update** once more; from then on it happens by itself.
 
 ## 1.3.2

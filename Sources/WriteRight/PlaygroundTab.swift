@@ -269,8 +269,12 @@ struct PlaygroundTab: View {
                     )
                     session.status = "Found a correction. Point at an underlined word or the badge to see it."
                 } else {
+                    let answer = await GrammarProofreader.nothingToOffer(
+                        for: sentence, personalDictionary: controller.settings.personalDictionary
+                    )
+                    guard !Task.isCancelled else { return }
                     session.suggestion = nil
-                    session.status = "No mistakes found."
+                    session.status = answer.message
                 }
             } catch {
                 session.status = "The check did not work: \(error.localizedDescription)"

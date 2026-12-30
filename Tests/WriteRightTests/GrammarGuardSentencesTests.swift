@@ -220,4 +220,56 @@ final class GrammarGuardSentencesTests: XCTestCase {
         XCTAssertFalse(Slip.isALetterInFront(of: "the", typed: "tthe"))
         XCTAssertFalse(Slip.isALetterInFront(of: "as", typed: "was"))
     }
+
+    // MARK: Two keys hit at once
+
+    func testTwoKeysHitAtOnceInAShortWord() {
+        for (typed, reply) in [
+            ("Tell me jhow it works.", "Tell me how it works."),
+            ("Tell me hjow it works.", "Tell me how it works."),
+            ("This is rfor you.", "This is for you."),
+            ("We are nmot late.", "We are not late."),
+        ] {
+            XCTAssertEqual(offered(typed, reply), reply, typed)
+        }
+        // It does not make another word the likelier one
+        XCTAssertEqual(offered("I think thut is fine.", "I think that is fine."), "I think that is fine.")
+        XCTAssertEqual(offered("Entry is rfee today.", "Entry is free today."), "Entry is free today.")
+        XCTAssertNil(offered("Entry is rfee today.", "Entry is fee today."))
+        // A letter from elsewhere on the keyboard is no such slip, and neither is another word
+        XCTAssertNil(offered("We ship vnext today.", "We ship next today."))
+        XCTAssertNil(offered("Tell me phow it works.", "Tell me how it works."))
+        XCTAssertNil(offered("They wear hats.", "They ear hats."))
+        XCTAssertNil(offered("Tell me jgiw it works.", "Tell me when it works."))
+    }
+
+    // MARK: Nothing to offer is not the same as no mistakes
+
+    func testUnknownWordsAreNamed() async {
+        func answer(_ text: String, _ words: Set<String> = []) async -> GrammarProofreader.NothingToOffer {
+            await GrammarProofreader.nothingToOffer(for: text, personalDictionary: words)
+        }
+        let one = await answer("The xkvb is on the table.")
+        XCTAssertEqual(one.unknownWords, ["xkvb"])
+        XCTAssertEqual(one.message, "No correction found, but WriteRight does not know “xkvb”.")
+        XCTAssertEqual(one.shortMessage, "WriteRight does not know “xkvb”")
+        let atTheStart = await answer("Xkvb is on the table, and the xkvb is red.")
+        XCTAssertEqual(atTheStart.unknownWords, ["xkvb"])
+        let two = await answer("The xkvb and the qwrtz are on the table.")
+        XCTAssertEqual(two.message, "No correction found, but WriteRight does not know “xkvb” and “qwrtz”.")
+        let three = await answer("The xkvb, the qwrtz and the zzgh are on the table.")
+        XCTAssertEqual(three.message, "No correction found, but WriteRight does not know “xkvb”, “qwrtz” and 1 more word.")
+        for clean in [
+            "The lamp is on the table.", "It's late, and I'm tired.", "We met kristin at noon.", "Ask Xkvb about it.",
+            "Run kubectl apply again.", "See https://shop.example.com/xkvb for more.", "The code is XKVB-2231.",
+            "Mail me at xkvb@example.com tonight.", "tbh I like it.", "The mgmt team met at noon.", "The colour is grey.",
+        ] {
+            let result = await answer(clean)
+            XCTAssertTrue(result.isClean, "\(clean): \(result.unknownWords)")
+            XCTAssertEqual(result.message, "No mistakes found.")
+            XCTAssertEqual(result.shortMessage, "No mistakes found")
+        }
+        let learned = await answer("The xkvb is on the table.", ["xkvb"])
+        XCTAssertTrue(learned.isClean, "a word of the personal dictionary is known")
+    }
 }

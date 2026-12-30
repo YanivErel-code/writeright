@@ -199,6 +199,32 @@ public enum GrammarGuard {
         }
     }
 
+    /// The words of `text` nobody could read: small letters, in no dictionary, and neither a code,
+    /// a name typed small nor a technical word. When nothing is offered for a text that has one, it
+    /// is not free of mistakes: the mistake was seen and it is not clear what was meant.
+    public static func unknownWords(in text: String, personalDictionary: Set<String>) -> [String] {
+        let protectedWords = Set(personalDictionary.map { $0.lowercased() })
+        let tokens = tokenize(text)
+        guard tokens.count <= mostWordsOfAText else { return [] }
+        let budget = LookupBudget(questions: dictionaryQuestionsForOneReview(words: tokens.count))
+        return LookupBudget.$current.withValue(budget) {
+            var found: [String] = []
+            for (place, token) in tokens.enumerated() {
+                let word = token.lower
+                guard word.filter(\.isLetter).count >= 3, !isProtected(token, protectedWords: protectedWords),
+                      // a capital anywhere but at the start makes it a name
+                      token.core == word || place == 0,
+                      !found.contains(word),
+                      !FastTypoCorrector.developerLexicon.contains(word), !GrammarGuardData.shortForms.contains(word),
+                      !Lexicon.shared.isKnown(word), !Lexicon.shared.isKnown(straighten(token.core)),
+                      !Lexicon.shared.inDictionary(capitalisingFirstLetter(word))
+                else { continue }
+                found.append(word)
+            }
+            return found
+        }
+    }
+
     /// True when `word` (one stretch without white space) is a code and not a word to proofread.
     public static func isProtected(_ word: String, personalDictionary: Set<String> = []) -> Bool {
         guard let token = tokenize(word).first else { return false }
@@ -1352,7 +1378,11 @@ public enum GrammarGuard {
         // left out counts when the word is one of the first the spell checker thinks of.
         let isShortWithALetterLeftOut = from.lower.count == 3 && proposed.count == 4 && cost <= Slip.leftOut
             && !FastTypoCorrector.developerLexicon.contains(from.lower) && !data.shortForms.contains(from.lower)
-        if cost > Slip.limit(for: from.lower), !isShortWithALetterLeftOut { return (false, "", .notClose) }
+        // "jhow": two keys hit at once at the start of a short word. (A letter put in front on purpose
+        // was sorted out above.) The price stays what it is: a lower one would also make "lamb" the
+        // likelier word for "plamb", where "plumb" was meant.
+        let isTwoKeysAtOnce = from.lower.count == 4 && from.lower.dropFirst() == proposed[...]
+        if cost > Slip.limit(for: from.lower), !isShortWithALetterLeftOut, !isTwoKeysAtOnce { return (false, "", .notClose) }
         guard context.suggestionListsLeft > 0 else { return (false, "", .tooManyLookups) }
         context.suggestionListsLeft -= 1
         let rivals = Lexicon.shared.suggestions(for: from.lower)
