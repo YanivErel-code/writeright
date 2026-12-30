@@ -142,7 +142,7 @@ Installed copies accept an update only when it is signed with the **update key**
 
 1. Describe the version under `## <version>` in [CHANGELOG.md](CHANGELOG.md), and raise `APP_VERSION` and `APP_BUILD` in `scripts/package_dmg.sh`. The build number must go up with every release: an installed copy only takes a higher one.
 2. `swift test --disable-keychain`, then `./scripts/test_update_flow.sh`. The second builds two versions of a test copy, with an identifier, settings and a signing key of its own, and has the older one update itself to the newer one from a feed served by this Mac: automatically, by the button, and not at all when the feed or the download was changed. About eight minutes; it does not touch an installed WriteRight, and its test copies open no windows (they do show a second menu-bar icon while they run).
-3. Commit, then `./scripts/package_dmg.sh` (signs, notarizes and staples both DMGs).
+3. Commit, then `./scripts/package_dmg.sh` (signs, notarizes and staples both DMGs). It needs `cmake`: the first run, and the first one after a change of Xcode, of cmake or of the runtime's versions, builds `llama-server` from source, which takes about a minute (see [The bundled runtime](#the-bundled-runtime)).
 4. `./scripts/publish_release.sh` writes the two signed feeds (`appcast.xml` for the full build, `appcast-lite.xml` for Lite), makes small update files from the release before, creates the GitHub release with everything in one step, and then checks that the address installed copies look at serves the new feed.
 
 ## Shortcuts
