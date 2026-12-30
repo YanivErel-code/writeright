@@ -958,9 +958,9 @@ public final class EventTapController: ObservableObject {
                 kind: .grammarFix,
                 appName: context.appName
             )
-            floatingPill.showToast("Fixed ✓", anchorRect: context.badgeAnchorRect, duration: 1.2)
+            floatingPill.showToast("Fixed", style: .success, anchorRect: context.badgeAnchorRect, duration: 1.2)
         } else {
-            floatingPill.showToast("Fix copied to clipboard (⌘V to paste)", anchorRect: context.badgeAnchorRect)
+            floatingPill.showToast("Correction copied. Press ⌘V to paste.", anchorRect: context.badgeAnchorRect)
         }
     }
 
@@ -972,7 +972,7 @@ public final class EventTapController: ObservableObject {
 
         guard llamaManager.state.isReady else {
             let ctx = AccessibilityContext.captureFocusedContext()
-            floatingPill.showToast(llamaManager.state.notReadyHint, anchorRect: ctx.badgeAnchorRect)
+            floatingPill.showToast(llamaManager.state.notReadyHint, style: .problem, anchorRect: ctx.badgeAnchorRect)
             return
         }
 
@@ -1011,7 +1011,7 @@ public final class EventTapController: ObservableObject {
                 let rawCopied = copied ?? ""
                 let copied = rawCopied.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard copied.count >= 3 else {
-                    self.floatingPill.showToast("Type a sentence or select text first", anchorRect: context.badgeAnchorRect)
+                    self.floatingPill.showToast("Type a sentence or select text first.", anchorRect: context.badgeAnchorRect)
                     return
                 }
                 let updatedCtx = FocusedContext(
@@ -1057,13 +1057,13 @@ public final class EventTapController: ObservableObject {
             )
             return
         }
-        floatingPill.showToast("Checking grammar...", anchorRect: context.badgeAnchorRect, duration: 8.0)
+        floatingPill.showToast("Checking…", style: .working, anchorRect: context.badgeAnchorRect, duration: 8.0)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
                 guard let result = try await self.proofreadText(text) else {
-                    self.floatingPill.showToast("Looks good ✓", anchorRect: context.badgeAnchorRect)
+                    self.floatingPill.showToast("No mistakes found", style: .success, anchorRect: context.badgeAnchorRect)
                     return
                 }
                 self.lastLatencyMs = result.latencyMs
@@ -1087,7 +1087,7 @@ public final class EventTapController: ObservableObject {
                 let liveContext = AccessibilityContext.captureFocusedContext()
                 guard liveContext.appBundleId == context.appBundleId else {
                     self.replacer.copyToClipboard(suggestion.corrected)
-                    self.floatingPill.showToast("Fix copied to clipboard (⌘V)", anchorRect: liveContext.badgeAnchorRect, duration: 2.0)
+                    self.floatingPill.showToast("Correction copied. Press ⌘V to paste.", anchorRect: liveContext.badgeAnchorRect, duration: 2.0)
                     return
                 }
                 // A selection captured with ⌘C is not visible through Accessibility, so that one path
@@ -1116,12 +1116,12 @@ public final class EventTapController: ObservableObject {
                         kind: .grammarFix,
                         appName: context.appName
                     )
-                    self.floatingPill.showToast("Fixed ✓ (\(result.latencyMs)ms)", anchorRect: context.badgeAnchorRect, duration: 1.4)
+                    self.floatingPill.showToast("Fixed · \(result.latencyMs) ms", style: .success, anchorRect: context.badgeAnchorRect, duration: 1.4)
                 } else {
-                    self.floatingPill.showToast("Fix copied to clipboard (⌘V)", anchorRect: context.badgeAnchorRect, duration: 2.0)
+                    self.floatingPill.showToast("Correction copied. Press ⌘V to paste.", anchorRect: context.badgeAnchorRect, duration: 2.0)
                 }
             } catch {
-                self.floatingPill.showToast("Local AI error", anchorRect: context.badgeAnchorRect)
+                self.floatingPill.showToast("The check did not work", style: .problem, anchorRect: context.badgeAnchorRect)
             }
         }
     }

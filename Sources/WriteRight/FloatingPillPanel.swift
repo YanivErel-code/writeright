@@ -2,14 +2,62 @@ import AppKit
 import SwiftUI
 import WriteRightCore
 
+/// What a short message over another app is about. It picks the symbol, so a failure never wears
+/// the tick of a success.
+public enum ToastStyle: Equatable, Sendable {
+    case success
+    case info
+    case working
+    case problem
+}
+
 @MainActor
 public final class FloatingPillModel: ObservableObject {
     @Published public var suggestion: GrammarSuggestion?
     @Published public var statusToast: String?
+    @Published public var toastStyle: ToastStyle = .info
     @Published public var issueCount: Int = 1
     public var onApply: (() -> Void)?
     public var onDismiss: (() -> Void)?
     public var onBadgeClick: (() -> Void)?
+}
+
+/// The colours of the pieces that float over other apps. They sit on somebody else's document, so
+/// they are fixed here instead of following that app.
+enum FloatingStyle {
+    /// The red of the underlines WriteRight draws, dark enough for white digits on it.
+    static let mistake = Color(red: 0.86, green: 0.14, blue: 0.21)
+    static let surface = Color(nsColor: .windowBackgroundColor)
+    static let hairline = Color.primary.opacity(0.14)
+}
+
+/// The small badge that says "there is a suggestion here": a spark and the number of suggestions.
+/// Used over other apps and inside the Playground.
+struct SuggestionBadge: View {
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sparkle")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text("\(max(1, count))")
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .frame(minWidth: 20, minHeight: 20)
+                .background(FloatingStyle.mistake, in: Capsule())
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .background(FloatingStyle.surface, in: Capsule())
+        .overlay(Capsule().strokeBorder(FloatingStyle.hairline, lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.16), radius: 6, x: 0, y: 2)
+        .contentShape(Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(count <= 1 ? "1 suggestion" : "\(count) suggestions")
+    }
 }
 
 private struct CompactBadgeView: View {
@@ -17,140 +65,117 @@ private struct CompactBadgeView: View {
 
     var body: some View {
         Button(action: { model.onBadgeClick?() }) {
-            HStack(spacing: 6) {
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 0.06, green: 0.65, blue: 0.44))
-                        .frame(width: 22, height: 22)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(.white)
-                }
-
-                ZStack(alignment: .topTrailing) {
-                    Circle()
-                        .fill(Color(red: 0.87, green: 0.14, blue: 0.24))
-                        .frame(width: 22, height: 22)
-                        .overlay(
-                            Text("\(max(1, model.issueCount))")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundColor(.white)
-                        )
-                    Circle()
-                        .fill(Color(red: 0.36, green: 0.33, blue: 0.88))
-                        .frame(width: 7, height: 7)
-                        .overlay(Circle().stroke(Color.white, lineWidth: 1))
-                        .offset(x: 2, y: -2)
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Color(nsColor: .windowBackgroundColor).opacity(0.96), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.16), radius: 8, x: 0, y: 3)
+            SuggestionBadge(count: model.issueCount)
         }
         .buttonStyle(.plain)
+        .accessibilityHint("Shows the suggested correction")
         .padding(6)
+    }
+}
+
+/// The two buttons of the suggestion card. The card sits in a panel that never becomes the key
+/// window, where system buttons are drawn greyed out; these keep their colours.
+private struct CardButtonStyle: ButtonStyle {
+    let isPrimary: Bool
+    let isHovering: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: isPrimary ? .semibold : .regular))
+            .foregroundStyle(isPrimary ? Color.white : Color.primary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 28)
+            .background(background(isPressed: configuration.isPressed), in: Capsule())
+            .contentShape(Capsule())
+    }
+
+    private func background(isPressed: Bool) -> Color {
+        if isPrimary {
+            return Color.accentColor.opacity(isPressed ? 0.75 : (isHovering ? 0.9 : 1))
+        }
+        return Color.primary.opacity(isPressed ? 0.16 : (isHovering ? 0.12 : 0.07))
     }
 }
 
 private struct HoverSuggestionCardView: View {
     @ObservedObject var model: FloatingPillModel
+    @State private var isHoveringSentence = false
     @State private var isHoveringApply = false
     @State private var isHoveringDismiss = false
 
     var body: some View {
         Group {
             if let suggestion = model.suggestion {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline) {
                         Text("Correct the sentence")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        Text("⌥Tab")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text("WriteRight, on this Mac · \(suggestion.latencyMs) ms")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 11)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
 
-                    // Clickable diff correction row: clicking the fix applies it
+                    // The sentence itself is a button: clicking the correction applies it.
                     Button(action: { model.onApply?() }) {
-                        diffText(suggestion.diffs)
-                            .font(.system(size: 14.5))
+                        Self.diffText(suggestion.diffs)
+                            .font(.system(size: 15))
+                            .lineSpacing(2)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 7)
                             .background(
-                                isHoveringApply
-                                    ? Color(red: 0.16, green: 0.36, blue: 0.90).opacity(0.10)
-                                    : Color.clear,
+                                isHoveringSentence ? Color.accentColor.opacity(0.10) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                             )
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    .onHover { isHoveringApply = $0 }
-                    .padding(.horizontal, 4)
+                    .onHover { isHoveringSentence = $0 }
+                    .padding(.horizontal, 6)
+                    .accessibilityLabel("Apply the correction: \(suggestion.corrected)")
+                    .help("Click to apply")
 
-                    // Dismiss row
-                    Button(action: { model.onDismiss?() }) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 13))
+                    HStack(spacing: 8) {
+                        Button(action: { model.onDismiss?() }) {
                             Text("Dismiss")
-                                .font(.system(size: 13))
-                            Spacer()
                         }
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            isHoveringDismiss ? Color.primary.opacity(0.06) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { isHoveringDismiss = $0 }
-                    .padding(.horizontal, 4)
+                        .buttonStyle(CardButtonStyle(isPrimary: false, isHovering: isHoveringDismiss))
+                        .onHover { isHoveringDismiss = $0 }
 
-                    Divider()
-                        .padding(.horizontal, 12)
+                        Spacer(minLength: 8)
 
-                    HStack(spacing: 7) {
-                        ZStack {
-                            Circle()
-                                .fill(Color(red: 0.06, green: 0.65, blue: 0.44))
-                                .frame(width: 17, height: 17)
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundColor(.white)
+                        Button(action: { model.onApply?() }) {
+                            HStack(spacing: 7) {
+                                Text("Apply")
+                                Text("⌥Tab")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                            }
                         }
-                        Text("WriteRight Local AI · \(suggestion.latencyMs)ms")
-                            .font(.system(size: 11.5))
-                            .foregroundColor(.secondary)
-                        Spacer()
-                        Text("Click to apply")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Color(red: 0.16, green: 0.36, blue: 0.90))
+                        .buttonStyle(CardButtonStyle(isPrimary: true, isHovering: isHoveringApply))
+                        .onHover { isHoveringApply = $0 }
+                        .accessibilityLabel("Apply")
+                        .accessibilityHint("Option Tab")
                     }
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
                     .padding(.top, 2)
+                    .padding(.bottom, 12)
                 }
                 .frame(width: 390, alignment: .leading)
-                .background(Color(nsColor: .windowBackgroundColor).opacity(0.98), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(FloatingStyle.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(FloatingStyle.hairline, lineWidth: 1)
                 )
                 .shadow(color: Color.black.opacity(0.20), radius: 16, x: 0, y: 6)
                 .padding(8)
@@ -159,22 +184,38 @@ private struct HoverSuggestionCardView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func diffText(_ segments: [DiffSegment]) -> Text {
-        segments.reduce(Text("")) { partial, seg in
-            switch seg.kind {
-            case .unchanged:
-                return partial + Text(seg.text).foregroundColor(.primary)
-            case .removed:
-                return partial + Text(seg.text)
-                    .fontWeight(.semibold)
-                    .strikethrough(true, color: Color(red: 0.85, green: 0.14, blue: 0.22))
-                    .foregroundColor(Color(red: 0.85, green: 0.14, blue: 0.22))
-            case .added:
-                return partial + Text(seg.text)
-                    .fontWeight(.semibold)
-                    .foregroundColor(Color(red: 0.16, green: 0.36, blue: 0.90))
+    /// The sentence with its changes marked: what goes is struck through and grey, what comes is
+    /// semibold and in the accent colour. Weight and the line through the text carry the meaning;
+    /// the colour only helps.
+    static func diffText(_ segments: [DiffSegment]) -> Text {
+        var result = Text("")
+        var previous: DiffSegment?
+        for segment in segments {
+            // "hi" replaced by "Hi" arrives as two segments with nothing between them.
+            if let previous, Self.needsGap(between: previous, and: segment) {
+                result = result + Text(" ")
             }
+            switch segment.kind {
+            case .unchanged:
+                result = result + Text(segment.text).foregroundColor(.primary)
+            case .removed:
+                result = result + Text(segment.text)
+                    .strikethrough(true, color: .secondary)
+                    .foregroundColor(.secondary)
+            case .added:
+                result = result + Text(segment.text)
+                    .fontWeight(.semibold)
+                    .foregroundColor(.accentColor)
+            }
+            previous = segment
         }
+        return result
+    }
+
+    static func needsGap(between first: DiffSegment, and second: DiffSegment) -> Bool {
+        guard first.kind != .unchanged, second.kind != .unchanged, first.kind != second.kind else { return false }
+        guard let last = first.text.last, let next = second.text.first else { return false }
+        return !last.isWhitespace && !next.isWhitespace
     }
 }
 
@@ -185,24 +226,35 @@ private struct StatusToastView: View {
         Group {
             if let toast = model.statusToast {
                 HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
+                    symbol
                     Text(toast)
                         .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(.primary)
+                        .foregroundStyle(.primary)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(Color.green.opacity(0.45), lineWidth: 1)
-                )
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(FloatingStyle.hairline, lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
                 .padding(8)
+                .accessibilityElement(children: .combine)
             }
         }
         .fixedSize()
+    }
+
+    @ViewBuilder
+    private var symbol: some View {
+        switch model.toastStyle {
+        case .success:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .info:
+            Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
+        case .working:
+            Image(systemName: "ellipsis.circle.fill").foregroundStyle(.secondary)
+        case .problem:
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        }
     }
 }
 
@@ -388,8 +440,14 @@ public final class FloatingPillPanelController {
         badgePanel.orderOut(nil)
     }
 
-    public func showToast(_ message: String, anchorRect: CGRect?, duration: TimeInterval = 1.8) {
+    public func showToast(
+        _ message: String,
+        style: ToastStyle = .info,
+        anchorRect: CGRect?,
+        duration: TimeInterval = 1.8
+    ) {
         toastHideWorkItem?.cancel()
+        model.toastStyle = style
         model.statusToast = message
 
         toastHosting.layoutSubtreeIfNeeded()
