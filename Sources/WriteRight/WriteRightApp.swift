@@ -20,6 +20,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     )
 
     private let updates = UpdateController()
+    private let windowState = MainWindowState()
 
     private var statusItem: NSStatusItem?
     private var mainWindow: NSWindow?
@@ -76,7 +77,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         }
         updates.start()
 
-        // Open the Playground & Settings window on every manual launch so users immediately see
+        // Open the window on every manual launch so users immediately see
         // WriteRight (even when Accessibility was already granted or the menu bar is crowded).
         // Stay quietly in the menu bar when macOS auto-starts WriteRight as a Login Item, and after
         // an automatic update.
@@ -202,19 +203,19 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         if !settings.isEnabled {
             statusText = "Paused"
         } else if !controller.isAccessibilityGranted {
-            statusText = "Needs Accessibility Permission"
+            statusText = "Needs Permission"
         } else if let hidden = controller.hiddenTyping {
             statusText = hidden.menuLine
         } else {
             statusText = "Active · \(llamaManager.state.statusText)"
         }
 
-        let header = NSMenuItem(title: "WriteRight — \(statusText)", action: nil, keyEquivalent: "")
+        let header = NSMenuItem(title: "WriteRight: \(statusText)", action: nil, keyEquivalent: "")
         header.isEnabled = false
         menu.addItem(header)
 
         let stats = NSMenuItem(
-            title: "Session: \(controller.typosFixedCount) typos · \(controller.grammarFixesCount) grammar fixes",
+            title: "This session: \(SessionCount.text(typos: controller.typosFixedCount, sentences: controller.grammarFixesCount))",
             action: nil,
             keyEquivalent: ""
         )
@@ -223,7 +224,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
         if !controller.isAccessibilityGranted {
             let grantItem = NSMenuItem(
-                title: "Grant Accessibility Permission...",
+                title: "Set Up WriteRight…",
                 action: #selector(grantAccessibility),
                 keyEquivalent: ""
             )
@@ -243,7 +244,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         menu.addItem(enableItem)
 
         let typoItem = NSMenuItem(
-            title: "Auto-Fix Typos While Typing",
+            title: "Auto-Fix Typos as I Type",
             action: #selector(toggleLiveTypo),
             keyEquivalent: ""
         )
@@ -252,7 +253,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         menu.addItem(typoItem)
 
         let pillItem = NSMenuItem(
-            title: "Floating Grammar Pill",
+            title: "Suggest Grammar Corrections",
             action: #selector(toggleFloatingPill),
             keyEquivalent: ""
         )
@@ -274,7 +275,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         menu.addItem(.separator())
 
         let fixNowItem = NSMenuItem(
-            title: "Fix Selected Text / Current Line (⌥⇧Space)",
+            title: "Check Selection or Current Line (⌥⇧Space)",
             action: #selector(fixNowAction),
             keyEquivalent: ""
         )
@@ -282,7 +283,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         menu.addItem(fixNowItem)
 
         let openItem = NSMenuItem(
-            title: "Open Playground & Settings...",
+            title: "Open WriteRight…",
             action: #selector(openPlaygroundAction),
             keyEquivalent: ","
         )
@@ -290,7 +291,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         menu.addItem(openItem)
 
         let aboutItem = NSMenuItem(
-            title: "About WriteRight...",
+            title: "About WriteRight",
             action: #selector(aboutAction),
             keyEquivalent: ""
         )
@@ -336,8 +337,11 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         menu.addItem(quitItem)
     }
 
+    /// Leads to the first-run screen, which says what the permission is for and what macOS is
+    /// about to show. System Settings is opened from there, not from here.
     @objc private func grantAccessibility() {
-        AccessibilityContext.openAccessibilitySettings()
+        windowState.setupPostponed = false
+        openPlaygroundWindow()
     }
 
     @objc private func toggleEnabled() {
@@ -397,19 +401,20 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
             return
         }
 
-        let contentView = PlaygroundAndSettingsView(
+        let contentView = MainWindowView(
             settings: settings,
             llamaManager: llamaManager,
             controller: controller,
-            updates: updates
+            updates: updates,
+            window: windowState
         )
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 720, height: 580),
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.title = "WriteRight — Local Grammar & Typo Assistant"
+        window.title = "WriteRight"
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
