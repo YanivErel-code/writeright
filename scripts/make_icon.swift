@@ -271,7 +271,8 @@ func spec(for c: Container) -> Spec {
         let u = Container.designSide / 26         // one pixel of the 26-pixel body
         // the pair sits one pixel left of centre, as the check is the heavier half
         s.top = 5 * u; s.bottom = 21 * u; s.shiftX = -0.75 * u
-        s.stem = 2 * u; s.reach = 3.5 * u; s.tip = 1.5 * u; s.sweep = 1.6 * u; s.dip = 0.35 * u; s.tipRadius = 0.3 * u
+        // flares of two whole pixels: longer ones run into the tip of the check
+        s.stem = 2 * u; s.reach = 3 * u; s.tip = 1.5 * u; s.sweep = 1.6 * u; s.dip = 0.35 * u; s.tipRadius = 0.3 * u
         s.capTop = 7 * u; s.baseline = 20 * u; s.leftTop = 13.5 * u
         s.weight = 3.0 * u; s.foot = 0.7 * u; s.corner = 0.3 * u; s.notch = 0
         s.tipGap = 1.6 * u
