@@ -2,9 +2,9 @@ import AppKit
 import SwiftUI
 import WriteRightCore
 
-/// The first-run screen. WriteRight needs one permission, and macOS asks for it in alarming words.
-/// Before sending anybody there, this screen says what macOS is about to show, what WriteRight does
-/// with the access and what it never does. Declining is an ordinary button, not a hidden one.
+/// The first-run screen. WriteRight needs one permission, and it is a broad one. Before sending
+/// anybody to System Settings, this screen says what the permission allows, what WriteRight does
+/// with it and what it never does. Declining is an ordinary button, not a hidden one.
 struct SetupView: View {
     var systemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
     let onAllow: () -> Void
@@ -12,17 +12,20 @@ struct SetupView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    introduction
-                    systemPrompt
-                    promises
+            // In a window with room to spare the text stands in the middle of it; in a small one
+            // it starts at the top and scrolls.
+            GeometryReader { area in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        introduction
+                        systemPrompt
+                        promises
+                    }
+                    .frame(maxWidth: 580, alignment: .leading)
+                    .padding(.horizontal, Design.margin)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, minHeight: area.size.height)
                 }
-                .frame(maxWidth: 580, alignment: .leading)
-                .padding(.horizontal, Design.margin)
-                .padding(.top, 14)
-                .padding(.bottom, 12)
-                .frame(maxWidth: .infinity)
             }
             Divider()
             actions
@@ -51,13 +54,13 @@ struct SetupView: View {
     private var systemPrompt: some View {
         GroupBox {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.bubble")
+                Image(systemName: "hand.raised")
                     .font(.system(size: 17))
                     .foregroundStyle(.orange)
                     .frame(width: 24)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("What macOS asks")
+                    Text(PermissionGuide.permissionTitle)
                         .font(.headline)
                     Text(PermissionGuide.systemPrompt(for: systemVersion))
                         .font(.subheadline)
@@ -88,14 +91,20 @@ struct SetupView: View {
                     color: .secondary
                 )
                 Divider()
-                Text(PermissionGuide.openSource)
+                Text(Self.openSource)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
             }
             .padding(6)
         }
+    }
+
+    /// The note with the address of the project page as a link in it.
+    private static var openSource: AttributedString {
+        var page = AttributedString(PermissionGuide.sourcePageName)
+        page.link = PermissionGuide.sourcePageURL
+        return AttributedString(PermissionGuide.openSourceNote + " ") + page
     }
 
     private func promiseList(title: String, items: [String], symbol: String, color: Color) -> some View {
