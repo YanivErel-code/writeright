@@ -27,7 +27,20 @@ private final class HoverablePlaygroundTextView: NSTextView {
     var issueSpans: [IssueSpan] = []
     var flaggedSentenceRange: NSRange?
     var onHoverIssueRect: ((CGRect) -> Void)?
+    /// Applies the current suggestion; returns false when there is none.
+    var onApplyShortcut: (() -> Bool)?
     private var hoverTrackingArea: NSTrackingArea?
+
+    /// In other apps the event tap handles ⌥Tab. It stays out of WriteRight's own window, so the
+    /// shortcut shown on the card is handled here.
+    override func keyDown(with event: NSEvent) {
+        if OwnWindowShortcut.isApplySuggestion(keyCode: event.keyCode, modifierFlags: event.modifierFlags),
+           onApplyShortcut?() == true
+        {
+            return
+        }
+        super.keyDown(with: event)
+    }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -121,6 +134,7 @@ private struct PlaygroundEditorView: NSViewRepresentable {
     var flaggedSentenceRange: NSRange?
     var onUserTextChange: (_ old: String, _ new: String) -> Void
     var onHoverIssueRect: (CGRect) -> Void
+    var onApplyShortcut: () -> Bool
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -151,6 +165,7 @@ private struct PlaygroundEditorView: NSViewRepresentable {
         tv.delegate = context.coordinator
         tv.string = text
         tv.onHoverIssueRect = onHoverIssueRect
+        tv.onApplyShortcut = onApplyShortcut
 
         scroll.documentView = tv
         context.coordinator.textView = tv
@@ -161,6 +176,7 @@ private struct PlaygroundEditorView: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scrollView.documentView as? HoverablePlaygroundTextView else { return }
         tv.onHoverIssueRect = onHoverIssueRect
+        tv.onApplyShortcut = onApplyShortcut
 
         if tv.string != text {
             context.coordinator.isProgrammaticUpdate = true
@@ -285,18 +301,27 @@ public struct PlaygroundAndSettingsView: View {
     }
 
     private var statusHeader: some View {
-        VStack(spacing: 10) {
+        let headline = AppStatusHeadline.make(
+            accessibilityGranted: controller.isAccessibilityGranted,
+            isEnabled: settings.isEnabled
+        )
+        let dotColor: Color = {
+            switch headline.tone {
+            case .active: return .green
+            case .paused: return .gray
+            case .needsPermission: return .orange
+            }
+        }()
+        return VStack(spacing: 10) {
             HStack(spacing: 12) {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(controller.isAccessibilityGranted ? Color.green : Color.orange)
+                        .fill(dotColor)
                         .frame(width: 10, height: 10)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(controller.isAccessibilityGranted ? "Active Everywhere on Your Mac" : "Accessibility Permission Needed")
+                        Text(headline.title)
                             .font(.system(size: 13, weight: .semibold))
-                        Text(controller.isAccessibilityGranted
-                             ? "Hover red underlines or the [✦ 1] badge in Chrome/Gmail, Notes, Slack, Mail & Terminal"
-                             : "Enable WriteRight in System Settings → Privacy & Security → Accessibility")
+                        Text(headline.detail)
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
                     }
@@ -347,9 +372,12 @@ public struct PlaygroundAndSettingsView: View {
             case .downloading(_, _):
                 ProgressView(value: downloader.progress)
                     .frame(width: 110)
-                Text("Downloading \(downloader.activeModelName) (\(Int(downloader.downloadedMB))/\(Int(downloader.totalMB)) MB)...")
+                Text(downloader.statusLine)
                     .font(.system(size: 11.5))
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Button("Cancel") { downloader.cancel() }
+                    .controlSize(.small)
             case .starting:
                 ProgressView()
                     .controlSize(.small)
@@ -419,6 +447,11 @@ public struct PlaygroundAndSettingsView: View {
                     },
                     onHoverIssueRect: { screenRect in
                         popPlaygroundHoverCard(near: screenRect)
+                    },
+                    onApplyShortcut: {
+                        guard let suggestion = playgroundSuggestion else { return false }
+                        applyPlaygroundSuggestion(suggestion)
+                        return true
                     }
                 )
                 .frame(minHeight: 190)
@@ -512,23 +545,7 @@ public struct PlaygroundAndSettingsView: View {
             suggestion: suggestion,
             triggerScreenRect: triggerScreenRect,
             onApply: {
-                if let range = suggestion.sentenceRangeInField,
-                   range.location >= 0,
-                   range.location + range.length <= (playgroundText as NSString).length
-                {
-                    playgroundText = (playgroundText as NSString).replacingCharacters(in: range, with: suggestion.corrected)
-                } else {
-                    playgroundText = suggestion.corrected
-                }
-                controller.recordCorrection(
-                    original: suggestion.original,
-                    corrected: suggestion.corrected,
-                    kind: .grammarFix,
-                    appName: "Playground"
-                )
-                playgroundSuggestion = nil
-                controller.floatingPill.hideCardOnly()
-                playgroundStatus = "Applied grammar fix ✓"
+                applyPlaygroundSuggestion(suggestion)
             },
             onDismiss: {
                 playgroundSuggestion = nil
@@ -536,6 +553,27 @@ public struct PlaygroundAndSettingsView: View {
                 playgroundStatus = "Dismissed suggestion."
             }
         )
+    }
+
+    /// Used by the card's button and by ⌥Tab in the editor.
+    private func applyPlaygroundSuggestion(_ suggestion: GrammarSuggestion) {
+        if let range = suggestion.sentenceRangeInField,
+           range.location >= 0,
+           range.location + range.length <= (playgroundText as NSString).length
+        {
+            playgroundText = (playgroundText as NSString).replacingCharacters(in: range, with: suggestion.corrected)
+        } else {
+            playgroundText = suggestion.corrected
+        }
+        controller.recordCorrection(
+            original: suggestion.original,
+            corrected: suggestion.corrected,
+            kind: .grammarFix,
+            appName: "Playground"
+        )
+        playgroundSuggestion = nil
+        controller.floatingPill.hideCardOnly()
+        playgroundStatus = "Applied grammar fix ✓"
     }
 
     private var settingsTab: some View {
@@ -626,32 +664,39 @@ public struct PlaygroundAndSettingsView: View {
                     }
 
                     let hasGemma1B = availableModels.contains { $0.localizedCaseInsensitiveContains("gemma-3-1b") }
-                    if downloader.isDownloading || !hasGemma1B {
-                        HStack {
-                            if downloader.isDownloading {
-                                ProgressView(value: downloader.progress)
-                                Text("\(Int(downloader.downloadedMB))/\(Int(downloader.totalMB)) MB")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Button("Cancel") { downloader.cancel() }
-                            } else {
-                                Button("Download Gemma 3 1B — Higher Accuracy (769 MB)") {
-                                    Task {
-                                        if let path = await downloader.download(ModelDownloader.defaultLiteModel) {
-                                            availableModels = AppSettings.availableModels()
-                                            settings.modelPath = path
-                                            await llamaManager.restart(
-                                                modelPath: path,
-                                                port: settings.localServerPort,
-                                                engineMode: settings.engineMode,
-                                                settings: settings,
-                                                downloader: downloader
-                                            )
-                                        }
-                                    }
+                    if !downloader.isDownloading && !hasGemma1B {
+                        Button("Download Gemma 3 1B — Higher Accuracy (769 MB)") {
+                            Task {
+                                if let path = await downloader.download(ModelDownloader.defaultLiteModel) {
+                                    availableModels = AppSettings.availableModels()
+                                    // Still the local engine? Then use the new model now. After a switch
+                                    // to Apple Intelligence it is only kept for later.
+                                    guard settings.engineMode == .localGGUF else { return }
+                                    settings.modelPath = path
+                                    await llamaManager.restart(
+                                        modelPath: path,
+                                        port: settings.localServerPort,
+                                        engineMode: settings.engineMode,
+                                        settings: settings,
+                                        downloader: downloader
+                                    )
                                 }
                             }
                         }
+                    }
+                }
+
+                // Shown for either engine: a download keeps running after a switch to Apple
+                // Intelligence, and must stay visible and cancellable.
+                if downloader.isDownloading {
+                    HStack {
+                        ProgressView(value: downloader.progress)
+                        Text(downloader.isWaitingForNetwork
+                             ? "Waiting for a network connection..."
+                             : "\(Int(downloader.downloadedMB))/\(Int(downloader.totalMB)) MB")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        Button("Cancel") { downloader.cancel() }
                     }
                 }
 
@@ -835,7 +880,7 @@ public struct PlaygroundAndSettingsView: View {
             return
         }
         guard llamaManager.state.isReady else {
-            playgroundStatus = "Waiting for local AI engine to finish starting..."
+            playgroundStatus = llamaManager.state.notReadyHint
             return
         }
 

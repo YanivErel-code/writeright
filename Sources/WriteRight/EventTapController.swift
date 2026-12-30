@@ -847,7 +847,7 @@ public final class EventTapController: ObservableObject {
 
         guard llamaManager.state.isReady else {
             let ctx = AccessibilityContext.captureFocusedContext()
-            floatingPill.showToast("Local AI is still starting...", anchorRect: ctx.badgeAnchorRect)
+            floatingPill.showToast(llamaManager.state.notReadyHint, anchorRect: ctx.badgeAnchorRect)
             return
         }
 

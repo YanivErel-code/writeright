@@ -51,22 +51,40 @@ public final class ModelDownloader: NSObject, ObservableObject {
     @Published public private(set) var totalMB: Double = 0
     @Published public private(set) var activeModelName: String = ""
     @Published public private(set) var errorMessage: String?
+    /// True while the download cannot start or continue because the Mac is offline. Without this
+    /// the progress bar just sits at zero and the app looks broken.
+    @Published public private(set) var isWaitingForNetwork: Bool = false
 
     private var downloadTask: URLSessionDownloadTask?
-    private var continuation: CheckedContinuation<String?, Never>?
+    /// Everyone waiting for the running download: a second request for the same file joins it
+    /// instead of failing or starting another one.
+    private var continuations: [CheckedContinuation<String?, Never>] = []
     private var targetPath: String = ""
     private var activeSpec: DownloadableModelSpec?
     private var session: URLSession!
+    private let modelsDirectory: String
 
-    public override init() {
+    public init(modelsDirectory: String = AppSettings.appSupportModelsDirectory) {
+        self.modelsDirectory = modelsDirectory
         super.init()
         let config = URLSessionConfiguration.default
         config.waitsForConnectivity = true
         self.session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
 
+    /// The running download, for tests.
+    var currentTask: URLSessionTask? { downloadTask }
+
+    /// One line for the status header.
+    public var statusLine: String {
+        if isWaitingForNetwork {
+            return "Waiting for a network connection to download \(activeModelName)..."
+        }
+        return "Downloading \(activeModelName) (\(Int(downloadedMB))/\(Int(totalMB)) MB)..."
+    }
+
     public func download(_ spec: DownloadableModelSpec = ModelDownloader.defaultLiteModel) async -> String? {
-        let dir = AppSettings.appSupportModelsDirectory
+        let dir = modelsDirectory
         let fm = FileManager.default
         try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
@@ -76,10 +94,15 @@ public final class ModelDownloader: NSObject, ObservableObject {
         }
 
         if isDownloading {
-            return nil
+            // The same file is already on its way: wait for that download.
+            guard activeSpec == spec else { return nil }
+            return await withCheckedContinuation { cont in
+                self.continuations.append(cont)
+            }
         }
 
         isDownloading = true
+        isWaitingForNetwork = false
         progress = 0
         downloadedMB = 0
         totalMB = Double(spec.approxSizeMB)
@@ -89,7 +112,7 @@ public final class ModelDownloader: NSObject, ObservableObject {
         activeSpec = spec
 
         return await withCheckedContinuation { cont in
-            self.continuation = cont
+            self.continuations.append(cont)
             let task = self.session.downloadTask(with: spec.url)
             self.downloadTask = task
             task.resume()
@@ -97,12 +120,20 @@ public final class ModelDownloader: NSObject, ObservableObject {
     }
 
     public func cancel() {
-        downloadTask?.cancel()
+        // Forget the task first: what it still reports while being cancelled is then ignored.
+        let task = downloadTask
         downloadTask = nil
+        task?.cancel()
         isDownloading = false
-        if let cont = continuation {
-            continuation = nil
-            cont.resume(returning: nil)
+        isWaitingForNetwork = false
+        resumeWaiters(with: nil)
+    }
+
+    private func resumeWaiters(with path: String?) {
+        let waiting = continuations
+        continuations = []
+        for cont in waiting {
+            cont.resume(returning: path)
         }
     }
 
@@ -160,7 +191,8 @@ extension ModelDownloader: URLSessionDownloadDelegate {
             ? min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
             : 0
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, downloadTask === self.downloadTask else { return }
+            self.isWaitingForNetwork = false
             self.downloadedMB = writtenMB
             if expectedMB > 0 {
                 self.totalMB = expectedMB
@@ -175,7 +207,11 @@ extension ModelDownloader: URLSessionDownloadDelegate {
         didFinishDownloadingTo location: URL
     ) {
         let fm = FileManager.default
-        let (dest, spec) = DispatchQueue.main.sync { (self.targetPath, self.activeSpec) }
+        // A download that was cancelled, or replaced by a newer one, must not install anything.
+        let (isCurrent, dest, spec) = DispatchQueue.main.sync {
+            (downloadTask === self.downloadTask, self.targetPath, self.activeSpec)
+        }
+        guard isCurrent else { return }
         let partPath = dest + ".part"
 
         do {
@@ -187,19 +223,19 @@ extension ModelDownloader: URLSessionDownloadDelegate {
             if let failure {
                 try? fm.removeItem(atPath: partPath)
                 Task { @MainActor [weak self] in
-                    self?.finish(path: nil, error: failure)
+                    self?.finish(downloadTask, path: nil, error: failure)
                 }
                 return
             }
             try? fm.removeItem(atPath: dest)
             try fm.moveItem(atPath: partPath, toPath: dest)
             Task { @MainActor [weak self] in
-                self?.finish(path: dest, error: nil)
+                self?.finish(downloadTask, path: dest, error: nil)
             }
         } catch {
             try? fm.removeItem(atPath: partPath)
             Task { @MainActor [weak self] in
-                self?.finish(path: nil, error: error.localizedDescription)
+                self?.finish(downloadTask, path: nil, error: error.localizedDescription)
             }
         }
     }
@@ -207,22 +243,30 @@ extension ModelDownloader: URLSessionDownloadDelegate {
     nonisolated public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error else { return }
         Task { @MainActor [weak self] in
-            self?.finish(path: nil, error: error.localizedDescription)
+            self?.finish(task, path: nil, error: error.localizedDescription)
+        }
+    }
+
+    /// Called by the system instead of failing when there is no connection (`waitsForConnectivity`).
+    nonisolated public func urlSession(_ session: URLSession, taskIsWaitingForConnectivity task: URLSessionTask) {
+        Task { @MainActor [weak self] in
+            guard let self, task === self.downloadTask else { return }
+            self.isWaitingForNetwork = true
         }
     }
 
     @MainActor
-    private func finish(path: String?, error: String?) {
+    private func finish(_ task: URLSessionTask, path: String?, error: String?) {
+        // Reports from a task that was cancelled or replaced are not about the current download.
+        guard task === downloadTask else { return }
         isDownloading = false
+        isWaitingForNetwork = false
         downloadTask = nil
         if let error {
             errorMessage = error
         } else {
             progress = 1.0
         }
-        if let cont = continuation {
-            continuation = nil
-            cont.resume(returning: path)
-        }
+        resumeWaiters(with: path)
     }
 }

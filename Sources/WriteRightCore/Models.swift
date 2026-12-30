@@ -140,6 +140,59 @@ public enum LlamaServerState: Equatable, Sendable {
         if case .ready = self { return true }
         return false
     }
+
+    /// What to tell someone who asks for a check while the engine cannot answer. "Still starting" is
+    /// only true while it is starting: with no model installed it would never finish.
+    public var notReadyHint: String {
+        switch self {
+        case .ready:
+            return ""
+        case .starting:
+            return "Local AI is still starting..."
+        case .downloading:
+            return "The language model is still downloading..."
+        case .stopped:
+            return "Local AI is stopped. Start it in WriteRight's window."
+        case .failed(let reason):
+            return reason
+        }
+    }
+}
+
+/// The headline of the app's own window. It must never say "active" while WriteRight is switched off:
+/// that is the moment a user checks whether paused really means off.
+public struct AppStatusHeadline: Equatable, Sendable {
+    public enum Tone: Equatable, Sendable {
+        case active
+        case paused
+        case needsPermission
+    }
+
+    public let tone: Tone
+    public let title: String
+    public let detail: String
+
+    public static func make(accessibilityGranted: Bool, isEnabled: Bool) -> AppStatusHeadline {
+        if !accessibilityGranted {
+            return AppStatusHeadline(
+                tone: .needsPermission,
+                title: "Accessibility Permission Needed",
+                detail: "Enable WriteRight in System Settings → Privacy & Security → Accessibility"
+            )
+        }
+        if !isEnabled {
+            return AppStatusHeadline(
+                tone: .paused,
+                title: "Paused",
+                detail: "WriteRight is switched off: it reads nothing and changes nothing. Turn it on in Settings or from the menu bar icon."
+            )
+        }
+        return AppStatusHeadline(
+            tone: .active,
+            title: "Active Everywhere on Your Mac",
+            detail: "Hover red underlines or the [✦ 1] badge in Chrome/Gmail, Notes, Slack, Mail & Terminal"
+        )
+    }
 }
 
 public final class AppSettings: ObservableObject {

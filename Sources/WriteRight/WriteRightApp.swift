@@ -32,21 +32,22 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
         setupStatusItem()
         observeStatusChanges()
 
+        // A build without a model (Lite) needs one large download. The server manager asks through
+        // this before every such download, whichever button led to it.
+        llamaManager.confirmModelDownload = { [weak self] in
+            self?.confirmModelDownload() ?? false
+        }
+
         controller.start()
         Task {
-            // A build without a model (Lite) needs one large download. Ask first: an app that
-            // promises to work locally must not open a network connection on its own.
-            var allowedDownloader: ModelDownloader? = downloader
-            if settings.engineMode == .localGGUF && llamaManager.installedLocalModelPath() == nil {
-                allowedDownloader = confirmModelDownload() ? downloader : nil
-            }
             await llamaManager.ensureReady(
                 engineMode: settings.engineMode,
                 settings: settings,
-                downloader: allowedDownloader
+                downloader: downloader
             )
         }
 
@@ -101,6 +102,18 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// The menu bar shown while WriteRight's own window is in front. It is also what makes the
+    /// standard shortcuts (⌘V, ⌘C, ⌘A, ⌘Z, ⌘W, ⌘Q) work there.
+    private func setupMainMenu() {
+        let mainMenu = MainMenuBuilder.makeMainMenu(
+            appName: "WriteRight",
+            aboutTarget: self,
+            aboutAction: #selector(aboutAction)
+        )
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = MainMenuBuilder.windowMenu(in: mainMenu)
     }
 
     private func setupStatusItem() {

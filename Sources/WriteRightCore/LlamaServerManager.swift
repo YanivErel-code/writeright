@@ -26,6 +26,18 @@ public final class LlamaServerManager: ObservableObject {
     /// Secret for the current server process; empty while no server is running.
     public private(set) var apiKey: String = ""
 
+    /// Asked every time a start finds no installed model and would have to download one: at launch,
+    /// from Retry and Start, and when the engine is switched back to the local model. Returns true
+    /// when the user agrees. The default refuses, so a caller that forgets to set it can never start
+    /// a download nobody agreed to.
+    public var confirmModelDownload: @MainActor () -> Bool = { false }
+
+    nonisolated public static let noModelMessage = "No language model installed. Download one in Settings, or switch to Apple Intelligence."
+
+    /// The model fetched when none is installed, and where installed models are looked for.
+    private let liteModel: DownloadableModelSpec
+    private let otherInstalledModels: @MainActor () -> [String]
+
     /// True while the app's own server process is alive and ready. Text is only sent when this holds.
     public var isServing: Bool {
         state.isReady && !isUsingAppleIntelligence && (process?.isRunning ?? false)
@@ -68,11 +80,15 @@ public final class LlamaServerManager: ObservableObject {
         port: Int = AppSettings.defaultServerPort,
         modelPath: String = AppSettings.defaultModelPath,
         binaryPath: String? = nil,
-        stateDirectory: String = AppSettings.appSupportRunDirectory
+        stateDirectory: String = AppSettings.appSupportRunDirectory,
+        liteModel: DownloadableModelSpec = ModelDownloader.defaultLiteModel,
+        otherInstalledModels: @escaping @MainActor () -> [String] = LlamaServerManager.bundledAndDownloadedModels
     ) {
         self.port = port
         self.preferredPort = port
         self.stateDirectory = stateDirectory
+        self.liteModel = liteModel
+        self.otherInstalledModels = otherInstalledModels
         self.modelPath = modelPath
         if let binaryPath {
             self.binaryPath = binaryPath
@@ -120,14 +136,23 @@ public final class LlamaServerManager: ObservableObject {
 
         isUsingAppleIntelligence = false
 
-        // 3. No local GGUF is installed yet (Lite DMG). Download one only when the caller passed a
-        //    downloader, which the app does only after the user agreed to the download.
-        guard let downloader else {
-            state = .failed("No language model installed. Download one in Settings, or switch to Apple Intelligence.")
+        // 3. No local GGUF is installed yet (Lite DMG). Every caller ends up here (launch, Retry,
+        //    Start, the engine picker), so this is where the user is asked: an app that promises to
+        //    work locally must not open a network connection on its own.
+        guard let downloader, confirmModelDownload() else {
+            state = .failed(Self.noModelMessage)
             return
         }
-        state = .downloading(progress: 0, detail: "Downloading \(ModelDownloader.defaultLiteModel.displayName)...")
-        guard let downloadedPath = await downloader.download(ModelDownloader.defaultLiteModel) else {
+        state = .downloading(progress: 0, detail: "Downloading \(liteModel.displayName)...")
+        let downloadedPath = await downloader.download(liteModel)
+
+        // The download takes minutes. If the user switched to Apple Intelligence meanwhile, that
+        // engine is in charge now: keep the file for later, but leave its status alone and do not
+        // start a server nobody is using.
+        if let settings, settings.engineMode != .localGGUF {
+            return
+        }
+        guard let downloadedPath else {
             state = .failed(downloader.errorMessage ?? "Model download canceled")
             return
         }
@@ -144,10 +169,16 @@ public final class LlamaServerManager: ObservableObject {
         if fm.fileExists(atPath: modelPath) {
             return modelPath
         }
-        if let bundled = AppSettings.bundledModelPath(), fm.fileExists(atPath: bundled) {
-            return bundled
+        return otherInstalledModels().first(where: { fm.fileExists(atPath: $0) })
+    }
+
+    /// The model shipped inside the app (full build), then the ones in the models folder.
+    public static func bundledAndDownloadedModels() -> [String] {
+        var paths: [String] = []
+        if let bundled = AppSettings.bundledModelPath() {
+            paths.append(bundled)
         }
-        return AppSettings.availableModels().first(where: { fm.fileExists(atPath: $0) })
+        return paths + AppSettings.availableModels()
     }
 
     public func ensureRunning() async {
