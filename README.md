@@ -14,7 +14,7 @@
    - **[WriteRight.dmg (246 MB — Recommended All-in-One Offline)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight.dmg)** — bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone `llama.cpp` runtime. No Homebrew and no internet connection needed.
    - *(Optional)* **[WriteRight-Lite.dmg (16 MB)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight-Lite.dmg)** — standalone `llama.cpp` runtime without an embedded model. On first launch it asks before downloading Gemma 3 1B (769 MB, one fixed file from huggingface.co, checked against a SHA-256 built into the app); or switch to built-in Apple Intelligence (0 MB) in Settings.
 2. **Install:** Open `WriteRight.dmg` and drag **WriteRight** into **Applications**.
-3. **Launch & Enable Accessibility:** Open **WriteRight** from **Applications** and enable **WriteRight** in **System Settings → Privacy & Security → Accessibility**.
+3. **Launch & Allow:** Open **WriteRight** from **Applications**. Its first window says what the one permission it needs is for, and opens **System Settings → Privacy & Security**, where you allow **WriteRight**. The list is called **Accessibility** up to macOS 26; macOS 27 renamed it, and the window names the list for your system.
 
 ## Updates
 
@@ -100,7 +100,7 @@ The first build downloads [Sparkle](https://sparkle-project.org) 2.11.1, the upd
 
 Without a **Developer ID Application** certificate the DMGs are ad-hoc signed: fine for your own Mac, not for distribution (Gatekeeper blocks them, and every update would need Accessibility to be granted again). Such a build is made without the updater: macOS does not let a self-signed app with the hardened runtime load the updater's library, and an update could not keep the Accessibility permission anyway. With one in the keychain, the script signs everything with the hardened runtime, signs the DMG, and notarizes and staples it when notarytool credentials are stored (`WRITERIGHT_NOTARY_PROFILE`, default `WriteRightNotary`). `scripts/publish_release.sh` refuses to publish DMGs that are not notarized.
 
-On first launch, grant **Accessibility** permission in **System Settings → Privacy & Security → Accessibility** for **WriteRight**.
+On first launch, WriteRight's window explains the one permission it needs and opens **System Settings → Privacy & Security**, where you allow **WriteRight** (in the list called **Accessibility** up to macOS 26, renamed in macOS 27).
 
 ## Releasing
 
