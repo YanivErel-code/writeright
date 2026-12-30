@@ -12,6 +12,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - **The suggestion card** shows what goes struck through and what comes in bold, with a space between them, and has two buttons, **Dismiss** and **Apply**. A very long sentence scrolls inside the card. The badge and the short messages are quieter.
 - **Settings** reads like System Settings: short names with a line of explanation, paused apps by name and icon, and the apps that are not on this Mac folded into one row.
 - **History** shows both lists in one scrolling page; the change is readable without colour.
+- The question about downloading the language model (Lite build) no longer says the model is the only thing WriteRight downloads: since 1.2.0 it also downloads its own updates.
 - Plain words throughout: "language model" where it said "Local AI", "Needs Permission", "4 typos · 2 sentences fixed this session".
 
 ## 1.2.1

@@ -104,8 +104,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         alert.messageText = "Download the language model?"
         alert.informativeText = """
         This copy of WriteRight does not include a model. It can download \(spec.displayName) \
-        from \(spec.url.host ?? "huggingface.co") now. This is the only thing WriteRight downloads; \
-        nothing you type ever leaves this Mac.
+        from \(spec.url.host ?? "huggingface.co") now. Apart from its own updates, this is the only thing \
+        WriteRight downloads; nothing you type ever leaves this Mac.
 
         The model is Google's Gemma, provided under the Gemma Terms of Use (gemma.ai/resources/terms).
 
