@@ -2,6 +2,19 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.4
+
+**Built for macOS 26 and later, not only for macOS 27.**
+
+- Versions up to 1.3.1 open on macOS 27 only. The reason was not WriteRight's own code but the language-model runtime inside the app (`llama.cpp`): it was taken ready-made, built for the macOS of the Mac the release was made on. The app therefore had to state macOS 27 as its minimum, and macOS does not open an app that states a newer system than the one it runs on. The runtime is now built from its published source for macOS 26 while the release is made, and the app states macOS 26 or later.
+- **This cannot come back unnoticed.** Before an app is signed, every program and library inside it is checked. If one of them asks for a newer macOS than the app states, packaging stops and names the file.
+- **Same version of the runtime, same answers.** It is still llama.cpp 1.2.0 with ggml 1.3.0. On one Mac (M4 Max, macOS 27.3) the runtime of 1.3.1 and the new one got the same 80 sentences to proofread and the same 120 questions of the instant typo fixer (which of these close words fits the sentence): all 80 replies were the same, and so were all 120 decisions and every probability behind them. The instant fixer's test sentences come out as in 1.3.1: 278 right, 1 wrong, 151 left as typed. Speed did not change: a proofreading reply took about 30 ms with either.
+- **One program instead of fifteen files.** The runtime was a program with fourteen libraries, 35 MB together; it is one program of 22 MB. Left out are parts WriteRight never used: llama.cpp's web interface, HTTPS support (the app talks to its model server on your Mac, and to nothing else through it) and OpenMP. Each download is about 6 MB smaller.
+- Something you will not normally meet: WriteRight has the model computed on the graphics processor. Should the runtime compute on the main processor instead, the old one chose code made for the chip generation of the Mac, and the new one has one version for every Apple Silicon Mac. Both answer; on that path their answers are close but not identical (72 of the 80 replies the same, 3 of the 120 decisions with another degree of confidence), about as far apart as either is from its own answers on the graphics processor.
+- **If you build WriteRight yourself:** packaging needs `cmake` and no longer Homebrew's `llama.cpp`. `WRITERIGHT_MIN_MACOS` sets the macOS that the runtime and the app are made for. See *The bundled runtime* in the README.
+
+What stays as it was: the app, the model and its answers. Nothing older than macOS 26 has been tried.
+
 ## 1.3.3
 
 **"Install automatically" now does what it says.**

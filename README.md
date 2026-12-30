@@ -8,7 +8,7 @@
 
 ## 1-Click Download & Install (Apple Silicon)
 
-**Requirements:** an Apple Silicon Mac. The prebuilt DMGs bundle a `llama.cpp` runtime built for the macOS version of the release machine, so each release states its minimum macOS version (currently macOS 27); on an older system macOS says so when you open the app. Building from source works on macOS 15 or later with Xcode 26 or later.
+**Requirements:** an Apple Silicon Mac with macOS 26 or later (from version 1.3.2 on; versions up to 1.3.1 need macOS 27). On an older system macOS says so when you open the app. Building from source works on macOS 15 or later with Xcode 26 or later; an app packaged that way is made for macOS 26 or later unless you choose another version (see [The bundled runtime](#the-bundled-runtime)).
 
 1. **Download:**
    - **[WriteRight.dmg (246 MB — Recommended All-in-One Offline)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight.dmg)** — bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone `llama.cpp` runtime. No Homebrew and no internet connection needed.
@@ -93,18 +93,21 @@ Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Build, Test & Standalone `.dmg` Packaging
 
-Requirements: Xcode 26 or later (the sources need Swift 6.2) on an Apple Silicon Mac. Packaging also needs Homebrew's `llama.cpp` (`brew install llama.cpp`), which is copied into the app.
+Requirements: Xcode 26 or later (the sources need Swift 6.2) on an Apple Silicon Mac. Packaging also needs `cmake`: the `llama.cpp` runtime inside the app is built from source for the oldest macOS the app supports (see [The bundled runtime](#the-bundled-runtime)).
 
 ```bash
 # Unit tests (no model, no network, nothing started)
 swift test --disable-keychain
 
 # Also run the live model tests: starts its own llama-server on a separate port.
-# Needs Homebrew llama.cpp and a model in ~/Library/Application Support/WriteRight/models/
+# Needs a llama-server (Homebrew's llama.cpp, or the one named by WRITERIGHT_LIVE_SERVER, such as
+# Contents/Runtime/llama-server of an app built below) and a model in
+# ~/Library/Application Support/WriteRight/models/
 # (the word-choice tests take another file of the fine-tuned model from WRITERIGHT_LIVE_MODEL)
 WRITERIGHT_LIVE_TESTS=1 swift test --disable-keychain
 
-# Build self-contained DMGs into dist/ (embeds llama-server + Metal/CPU backends).
+# Build self-contained DMGs into dist/ (embeds llama-server with its Metal and CPU backends).
+# The first run builds llama-server from source (about a minute); later runs reuse it.
 # Always builds dist/WriteRight-Lite.dmg; also builds dist/WriteRight.dmg when the fine-tuned
 # model file is present (pass its path as the first argument, or set WRITERIGHT_BUNDLE_MODEL).
 # Writes dist/SHA256SUMS.txt and dist/BUILD_INFO.txt. Does not touch an installed copy.
@@ -121,6 +124,15 @@ The first build downloads [Sparkle](https://sparkle-project.org) 2.11.1, the upd
 Without a **Developer ID Application** certificate the DMGs are ad-hoc signed: fine for your own Mac, not for distribution (Gatekeeper blocks them, and every update would need Accessibility to be granted again). Such a build is made without the updater: macOS does not let a self-signed app with the hardened runtime load the updater's library, and an update could not keep the Accessibility permission anyway. With one in the keychain, the script signs everything with the hardened runtime, signs the DMG, and notarizes and staples it when notarytool credentials are stored (`WRITERIGHT_NOTARY_PROFILE`, default `WriteRightNotary`). `scripts/publish_release.sh` refuses to publish DMGs that are not notarized.
 
 On first launch, WriteRight's window explains the one permission it needs and opens **System Settings → Privacy & Security**, where you allow **WriteRight** (in the list called **Accessibility** up to macOS 26, renamed in macOS 27).
+
+### The bundled runtime
+
+The app proofreads with `llama-server` from [llama.cpp](https://github.com/ggml-org/llama.cpp). A prebuilt one (Homebrew's, for instance) only runs on the macOS it was made for or a newer one, so `scripts/build_llama_runtime.sh` builds it from source instead, and `scripts/package_dmg.sh` calls that script by itself.
+
+- **What is built:** llama.cpp 1.2.0 with ggml 1.3.0, from the two release archives on GitHub. The script names both with their SHA-256 and refuses an archive that differs. The result is one program with the Metal (GPU), CPU and Accelerate backends inside it; it loads nothing but macOS's own libraries. Left out, because the app never uses them: llama.cpp's web interface, HTTPS (the app talks plain HTTP to `127.0.0.1`) and OpenMP.
+- **For which macOS:** `WRITERIGHT_MIN_MACOS` (default `26.0`). The same number goes into the app's `Info.plist`, and packaging stops with the name of the file if anything inside the app (the executable, the runtime, the updater and its helpers) was built for a newer macOS. `scripts/check_min_macos.sh --table <app> 26.0` shows it for any app. The app's own code is written for macOS 15 or later, so the number can go down to `15.0`; releases are made for macOS 26, and nothing older has been tried.
+- **What it needs:** Xcode and `cmake` (on `PATH`, or `WRITERIGHT_CMAKE=/path/to/cmake`). One way to get cmake without installing anything system-wide: `python3 -m venv <folder> && <folder>/bin/pip install cmake`. Nothing is taken from Homebrew.
+- **Where it is kept:** `.build/llama-runtime/`, under a name made of the versions, the minimum macOS and a hash of the build options, compiler, SDK and cmake. It is built once and rebuilt when any of those change. Built twice on one Mac, in different folders, the program came out the same byte for byte. `Contents/Resources/BUILD_INFO.txt` inside the app records the archives' checksums, the macOS the runtime was built for and the SHA-256 of the program before it was signed.
 
 ## Releasing
 
@@ -144,4 +156,4 @@ Installed copies accept an update only when it is signed with the **update key**
 ## License & Third-Party Notices
 
 - WriteRight source code is licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 Yaniv Erel`).
-- Distributed binaries include **`llama.cpp` / `ggml`** (MIT), **Sparkle** (MIT, the updater), **OpenSSL** and **LLVM OpenMP** (Apache-2.0), and fine-tuned **Google Gemma 3** model weights. Gemma is provided under and subject to the **[Gemma Terms of Use](https://gemma.ai/resources/terms)**, a copy of which is in [`licenses/`](licenses/GEMMA_TERMS_OF_USE.txt) and inside the app. See **[NOTICE](NOTICE)** for full details; the licence texts and exact component versions ship inside the app under `Contents/Resources/licenses/`, including the notices of the third-party code inside `llama.cpp` ([`licenses/llama.cpp-THIRD-PARTY-NOTICES.txt`](licenses/llama.cpp-THIRD-PARTY-NOTICES.txt)).
+- Distributed binaries include **`llama.cpp` / `ggml`** (MIT), **Sparkle** (MIT, the updater), and fine-tuned **Google Gemma 3** model weights. Gemma is provided under and subject to the **[Gemma Terms of Use](https://gemma.ai/resources/terms)**, a copy of which is in [`licenses/`](licenses/GEMMA_TERMS_OF_USE.txt) and inside the app. See **[NOTICE](NOTICE)** for full details; the licence texts and exact component versions ship inside the app under `Contents/Resources/licenses/`, including the notices of the third-party code inside `llama.cpp` ([`licenses/llama.cpp-THIRD-PARTY-NOTICES.txt`](licenses/llama.cpp-THIRD-PARTY-NOTICES.txt)).
