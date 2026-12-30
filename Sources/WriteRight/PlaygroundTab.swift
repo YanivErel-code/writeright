@@ -11,6 +11,7 @@ final class PlaygroundSession: ObservableObject {
     @Published var status: String = ""
     @Published var isChecking = false
     var debounceTask: Task<Void, Never>?
+    let editorPlace = PlaygroundEditorPlace()
 }
 
 /// A place to try WriteRight without leaving its window: typos are fixed as in any app, and a
@@ -52,6 +53,7 @@ struct PlaygroundTab: View {
                 text: $session.text,
                 issueSpans: session.suggestion?.issueSpans ?? [],
                 flaggedSentenceRange: session.suggestion?.sentenceRangeInField,
+                place: session.editorPlace,
                 onUserTextChange: { oldValue, newValue in
                     handleTextChanged(oldValue: oldValue, newValue: newValue)
                 },
@@ -123,12 +125,12 @@ struct PlaygroundTab: View {
         .frame(minHeight: 24)
     }
 
-    /// The badge inside the Playground: opens the suggestion card on hover or click, like the one
-    /// that floats over other apps.
+    /// The badge inside the Playground: opens the suggestion card when pointed at or clicked,
+    /// like the one that floats over other apps.
     private var badgeButton: some View {
         Button(action: {
             let mouse = NSEvent.mouseLocation
-            popCard(near: CGRect(x: mouse.x - 34, y: mouse.y - 16, width: 68, height: 32))
+            popCard(near: CGRect(x: mouse.x - 34, y: mouse.y - 16, width: 68, height: 32), atOnce: true)
         }) {
             // Room for the badge's shadow inside the button, so it is not cut off at the edges.
             SuggestionBadge(count: 1)
@@ -150,11 +152,15 @@ struct PlaygroundTab: View {
         runGrammarCheck(immediately: true)
     }
 
-    private func popCard(near triggerScreenRect: CGRect) {
+    /// The pointer is on an underlined word or on the badge. The card opens after a moment (at
+    /// once for a click), outside the editor.
+    private func popCard(near triggerScreenRect: CGRect, atOnce: Bool = false) {
         guard let suggestion = session.suggestion else { return }
         controller.floatingPill.popPlaygroundCard(
             suggestion: suggestion,
             triggerScreenRect: triggerScreenRect,
+            editorScreenFrame: session.editorPlace.screenFrame,
+            atOnce: atOnce,
             onApply: {
                 apply(suggestion)
             },
@@ -188,6 +194,8 @@ struct PlaygroundTab: View {
     }
 
     private func handleTextChanged(oldValue: String, newValue: String) {
+        // Typing closes the card and keeps it shut for a moment, as in any other app.
+        controller.floatingPill.keyPressed(.changesText)
         controller.floatingPill.hideCardOnly()
 
         // Live typo, Caps-Lock & sentence-start fix right inside the Playground when user appends a delimiter
@@ -274,6 +282,9 @@ struct PlaygroundTab: View {
                         isTerminalBuffer: false,
                         latencyMs: res.latencyMs
                     )
+                    // The pointer may lie on the word that just got its underline: the card
+                    // waits until it moves.
+                    controller.floatingPill.pointerRestsNow()
                     session.status = "Found a correction. Point at an underlined word or the badge to see it."
                 } else {
                     let answer = await GrammarProofreader.nothingToOffer(

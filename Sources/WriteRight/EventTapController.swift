@@ -246,6 +246,10 @@ public final class EventTapController: ObservableObject {
         floatingPill.model.onDismiss = { [weak self] in
             self?.dismissCurrentSuggestion()
         }
+        // The window was moved or resized under a suggestion: look at the field again.
+        floatingPill.onSurroundingsChanged = { [weak self] in
+            self?.inspectFocusedField(delayMs: 350, preferAXField: true)
+        }
     }
 
     /// Keys were typed that this buffer did not see. In a terminal the words typed next may be the
@@ -306,10 +310,9 @@ public final class EventTapController: ObservableObject {
     private func handleScrollEvent() {
         let activeBundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         if activeBundleId == Bundle.main.bundleIdentifier { return }
-        guard floatingPill.isVisible else { return }
-        // Hide stale screen coordinates immediately while scrolling, then re-anchor when scroll settles
-        floatingPill.hideOverlaysOnly()
-        inspectFocusedField(delayMs: 350, preferAXField: true)
+        // The signs go at the first turn of the wheel, and every turn pushes the next look at
+        // the field back until the text rests (`SignBoard.scrolled`).
+        floatingPill.scrolled()
     }
 
     private func installEventTap() {
@@ -435,6 +438,12 @@ public final class EventTapController: ObservableObject {
         let hasCtrl = flags.contains(.maskControl)
         let hasAlt = flags.contains(.maskAlternate)
         let hasShift = flags.contains(.maskShift)
+
+        // Nothing of WriteRight lies over the text while it changes, and the card stays shut for
+        // a moment after any key.
+        floatingPill.keyPressed(
+            TypedKey.effect(keyCode: keyCode, command: hasCmd, control: hasCtrl, option: hasAlt, shift: hasShift)
+        )
 
         // 1. Global hotkey: Option+Shift+Space (Fix Now / Apply active suggestion)
         if keyCode == 49 && hasAlt && hasShift && !hasCmd && !hasCtrl {
@@ -891,12 +900,6 @@ public final class EventTapController: ObservableObject {
                     }
                 }
 
-                let badgeRect = AccessibilityContext.alignedBadgeAnchor(
-                    elementScreenFrame: context.elementScreenFrame,
-                    firstSpanRect: spanRects.first,
-                    fallback: context.badgeAnchorRect
-                )
-
                 let suggestion = GrammarSuggestion(
                     original: result.original,
                     corrected: result.corrected,
@@ -913,7 +916,7 @@ public final class EventTapController: ObservableObject {
                     suggestion,
                     spanRects: spanRects,
                     sentenceHighlightRects: sentenceHighlightRects,
-                    badgeAnchorRect: badgeRect
+                    around: context
                 )
             } catch is ModelNotRunning {
                 if !Task.isCancelled { self.floatingPill.hideAll() }
@@ -935,7 +938,7 @@ public final class EventTapController: ObservableObject {
     }
 
     public func applyCurrentSuggestion() {
-        guard let suggestion = floatingPill.currentSuggestion else { return }
+        guard let suggestion = floatingPill.suggestionToApply() else { return }
         let context = AccessibilityContext.captureFocusedContext()
         if let source = suggestion.sourceAppBundleId, source != context.appBundleId {
             // Focus moved to another app since the suggestion was made: never type into it.
@@ -973,21 +976,21 @@ public final class EventTapController: ObservableObject {
                 kind: .grammarFix,
                 appName: context.appName
             )
-            floatingPill.showToast("Fixed", style: .success, anchorRect: context.badgeAnchorRect, duration: 1.2)
+            floatingPill.showToast("Fixed", style: .success, near: context, duration: 1.2)
         } else {
-            floatingPill.showToast("Correction copied. Press ⌘V to paste.", anchorRect: context.badgeAnchorRect)
+            floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: context)
         }
     }
 
     public func triggerOnDemandGrammarFix() {
-        if floatingPill.hasActiveSuggestion {
+        if floatingPill.hasSuggestionOnScreen {
             applyCurrentSuggestion()
             return
         }
 
         guard llamaManager.state.isReady else {
             let ctx = AccessibilityContext.captureFocusedContext()
-            floatingPill.showToast(llamaManager.state.notReadyHint, style: .problem, anchorRect: ctx.badgeAnchorRect)
+            floatingPill.showToast(llamaManager.state.notReadyHint, style: .problem, near: ctx)
             return
         }
 
@@ -1026,7 +1029,7 @@ public final class EventTapController: ObservableObject {
                 let rawCopied = copied ?? ""
                 let copied = rawCopied.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard copied.count >= 3 else {
-                    self.floatingPill.showToast("Type a sentence or select text first.", anchorRect: context.badgeAnchorRect)
+                    self.floatingPill.showToast("Type a sentence or select text first.", near: context)
                     return
                 }
                 let updatedCtx = FocusedContext(
@@ -1042,8 +1045,8 @@ public final class EventTapController: ObservableObject {
                     isValueSettable: context.isValueSettable,
                     isSelectedTextSettable: context.isSelectedTextSettable,
                     elementScreenFrame: context.elementScreenFrame,
-                    anchorRect: context.anchorRect,
-                    badgeAnchorRect: context.badgeAnchorRect
+                    caretRect: context.caretRect,
+                    windowFrame: context.windowFrame
                 )
                 self.runImmediateFix(
                     text: copied,
@@ -1067,12 +1070,12 @@ public final class EventTapController: ObservableObject {
         guard text.count <= Self.maxOnDemandCharacters else {
             floatingPill.showToast(
                 "Too long to fix in one go. Select up to \(Self.maxOnDemandCharacters) characters.",
-                anchorRect: context.badgeAnchorRect,
+                near: context,
                 duration: 3.0
             )
             return
         }
-        floatingPill.showToast("Checking…", style: .working, anchorRect: context.badgeAnchorRect, duration: 8.0)
+        floatingPill.showToast("Checking…", style: .working, near: context, duration: 8.0)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1082,7 +1085,7 @@ public final class EventTapController: ObservableObject {
                         for: text, personalDictionary: self.settings.personalDictionary
                     )
                     self.floatingPill.showToast(
-                        answer.shortMessage, style: answer.isClean ? .success : .info, anchorRect: context.badgeAnchorRect,
+                        answer.shortMessage, style: answer.isClean ? .success : .info, near: context,
                         duration: answer.isClean ? 1.8 : 3.0
                     )
                     return
@@ -1108,7 +1111,7 @@ public final class EventTapController: ObservableObject {
                 let liveContext = AccessibilityContext.captureFocusedContext()
                 guard liveContext.appBundleId == context.appBundleId else {
                     self.replacer.copyToClipboard(suggestion.corrected)
-                    self.floatingPill.showToast("Correction copied. Press ⌘V to paste.", anchorRect: liveContext.badgeAnchorRect, duration: 2.0)
+                    self.floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: liveContext, duration: 2.0)
                     return
                 }
                 // A selection captured with ⌘C is not visible through Accessibility, so that one path
@@ -1137,12 +1140,12 @@ public final class EventTapController: ObservableObject {
                         kind: .grammarFix,
                         appName: context.appName
                     )
-                    self.floatingPill.showToast("Fixed · \(result.latencyMs) ms", style: .success, anchorRect: context.badgeAnchorRect, duration: 1.4)
+                    self.floatingPill.showToast("Fixed · \(result.latencyMs) ms", style: .success, near: context, duration: 1.4)
                 } else {
-                    self.floatingPill.showToast("Correction copied. Press ⌘V to paste.", anchorRect: context.badgeAnchorRect, duration: 2.0)
+                    self.floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: context, duration: 2.0)
                 }
             } catch {
-                self.floatingPill.showToast("The check did not work", style: .problem, anchorRect: context.badgeAnchorRect)
+                self.floatingPill.showToast("The check did not work", style: .problem, near: context)
             }
         }
     }

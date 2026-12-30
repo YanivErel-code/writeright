@@ -2,9 +2,21 @@ import AppKit
 import SwiftUI
 import WriteRightCore
 
+/// Where the Playground's editor is on screen. The suggestion card stays out of it, as it stays
+/// out of the text field of any other app.
+@MainActor
+final class PlaygroundEditorPlace {
+    weak var scrollView: NSScrollView?
+
+    var screenFrame: CGRect? {
+        guard let scrollView, let window = scrollView.window else { return nil }
+        return window.convertToScreen(scrollView.convert(scrollView.bounds, to: nil))
+    }
+}
+
 /// The Playground's text view. It draws the same red underlines and sentence tint that WriteRight
-/// draws over other apps, and reports when the pointer is over an underlined word so the suggestion
-/// card can open right below it.
+/// draws over other apps, and reports when the pointer is over an underlined word, so that the
+/// suggestion card can open for it.
 final class HoverablePlaygroundTextView: NSTextView {
     var issueSpans: [IssueSpan] = []
     var flaggedSentenceRange: NSRange?
@@ -61,16 +73,14 @@ final class HoverablePlaygroundTextView: NSTextView {
         )
         guard fraction < 1.0 else { return }
 
-        // Check if hovered character is inside any red-underlined IssueSpan or the pink-highlighted sentence
+        // An underlined word is a trigger. The tint behind the rest of the sentence is not: the
+        // pointer is there whenever somebody edits the sentence.
         var matchedRange: NSRange?
         for span in issueSpans {
             if NSLocationInRange(charIdx, span.rangeInSentence) {
                 matchedRange = span.rangeInSentence
                 break
             }
-        }
-        if matchedRange == nil, let sentRange = flaggedSentenceRange, NSLocationInRange(charIdx, sentRange) {
-            matchedRange = issueSpans.first?.rangeInSentence ?? sentRange
         }
 
         guard let targetRange = matchedRange else { return }
@@ -114,6 +124,7 @@ struct PlaygroundEditorView: NSViewRepresentable {
     @Binding var text: String
     var issueSpans: [IssueSpan]
     var flaggedSentenceRange: NSRange?
+    var place: PlaygroundEditorPlace
     var onUserTextChange: (_ old: String, _ new: String) -> Void
     var onHoverIssueRect: (CGRect) -> Void
     var onApplyShortcut: () -> Bool
@@ -152,11 +163,13 @@ struct PlaygroundEditorView: NSViewRepresentable {
 
         scroll.documentView = tv
         context.coordinator.textView = tv
+        place.scrollView = scroll
         return scroll
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
+        place.scrollView = scrollView
         guard let tv = scrollView.documentView as? HoverablePlaygroundTextView else { return }
         tv.onHoverIssueRect = onHoverIssueRect
         tv.onApplyShortcut = onApplyShortcut

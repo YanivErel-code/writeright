@@ -2,6 +2,22 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.5
+
+**Nothing of WriteRight lies over the text you write.**
+
+- **The badge stands beside the text field, never in it.** It used to sit inside the field, at the right end of the flagged line, which in a small box, as in a chat app, is on the words themselves. It now stands above or below the field or next to it, where the window is empty, else in the window's title bar. If no place is free, the red underlines alone mark the mistake, and **⌥Tab** still applies the suggestion. However large the field is, the badge does not go inside it, and in a terminal it does not go into the text below the title bar.
+- **The suggestion card no longer opens by itself.** It used to open as soon as a suggestion appeared, right below the word and over the lines that follow, and again whenever the pointer lay on the sentence. Now you point at it: move the pointer onto an underlined word or the badge and rest there for a moment, or click the badge. It does not open right after a key or while a mouse button is held. It opens outside the text field and off the badge; in a field too large to go around it opens next to the flagged line, on the side where less lies under it.
+- **Typing clears the view.** With the next character the underlines, the badge and the card leave the screen, and they come back once the sentence has been checked again. So nothing stays behind when a line wraps or a box grows by a line. Press **⌥Tab** while they are away and the suggestion is applied as soon as the check has brought it back.
+- **Scrolling clears it too,** with the wheel or with Page Up, Page Down, Home and End, and so does a switch to another Space or full-screen window, a change of displays, and a field that moves, grows or gets text without a key press (dictation, for one). The signs are placed again once things rest. Nothing is put on screen while a mouse button is held.
+- **Short messages** ("Fixed", "Checking…") appear beside the field as well, inside it only when it fills the whole display, and let clicks through. One that stands close to the field goes when you type on, and every message goes when you click elsewhere, switch to another app or Space, or move the window.
+- When you move or resize the window, the underlines and the badge go and are placed again once the window rests.
+- Underlines stay within the part of the field you can see, and a word for which the app reports a rectangle of several lines gets no underline instead of a wrong one.
+- The card can be reached with the pointer when it sits several lines away from the word.
+- The badge is a little smaller.
+- Pausing WriteRight for the app in front takes its underlines and badge off that app at once.
+- To find a free place, WriteRight asks the app in front what kind of element lies at a number of points around the text field: positions, sizes and kinds, never their text. While something of WriteRight is shown at a field, it also looks a few times a second whether the field has moved, changed its size or holds another number of characters: the number only. The README's **Privacy & safety** section says so.
+
 ## 1.3.4
 
 **Built for macOS 26 and later, not only for macOS 27.**

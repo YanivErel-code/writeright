@@ -19,9 +19,15 @@ public struct FocusedContext {
     public let caretUTF16Location: Int?
     public let isValueSettable: Bool
     public let isSelectedTextSettable: Bool
+    /// The part of the focused element that is on screen, in AppKit coordinates. A text view
+    /// inside a scroll view reports its whole document; this is what of it can be seen. An empty
+    /// rectangle (`CGRect.null`) when it is scrolled out of sight; nil when the app does not tell
+    /// the frame, and for a terminal, whose text view is not asked.
     public let elementScreenFrame: CGRect?
-    public let anchorRect: CGRect?
-    public let badgeAnchorRect: CGRect
+    /// Where the caret is, when the element tells it.
+    public let caretRect: CGRect?
+    /// The window the element is in.
+    public let windowFrame: CGRect?
 }
 
 public enum AccessibilityContext {
@@ -327,7 +333,7 @@ public enum AccessibilityContext {
         let appName = frontApp?.localizedName ?? "App"
         let isTerminal = KeystrokeBuffer.terminalBundleIDs.contains(bundleId)
 
-        let defaultBadge = fallbackBadgeAnchor(for: frontApp)
+        let windowFrame = frontApp.flatMap { AXGeometry.focusedWindow(pid: $0.processIdentifier)?.frame }
 
         if IsSecureEventInputEnabled() {
             return FocusedContext(
@@ -343,8 +349,8 @@ public enum AccessibilityContext {
                 isValueSettable: false,
                 isSelectedTextSettable: false,
                 elementScreenFrame: nil,
-                anchorRect: nil,
-                badgeAnchorRect: defaultBadge
+                caretRect: nil,
+                windowFrame: windowFrame
             )
         }
 
@@ -362,8 +368,8 @@ public enum AccessibilityContext {
                 isValueSettable: false,
                 isSelectedTextSettable: false,
                 elementScreenFrame: nil,
-                anchorRect: fallbackWindowAnchor(for: frontApp),
-                badgeAnchorRect: defaultBadge
+                caretRect: nil,
+                windowFrame: windowFrame
             )
         }
 
@@ -379,8 +385,7 @@ public enum AccessibilityContext {
         var isValueSettable = false
         var isSelectedTextSettable = false
         var elementScreenFrame: CGRect?
-        var anchorRect: CGRect?
-        var badgeAnchorRect = defaultBadge
+        var caretRect: CGRect?
 
         if let element {
             let subrole = copyStringAttribute(element, kAXSubroleAttribute as CFString)
@@ -422,24 +427,17 @@ public enum AccessibilityContext {
 
                 if !isTerminal {
                     if let rawFrame = copyAXFrame(element), rawFrame.width > 10 && rawFrame.height > 10 {
-                        let appKitFrame = convertQuartzToAppKit(rawFrame)
-                        elementScreenFrame = appKitFrame
-                        if appKitFrame.width >= 120 && appKitFrame.height >= 26 {
-                            badgeAnchorRect = CGRect(
-                                x: appKitFrame.maxX - 80,
-                                y: appKitFrame.minY + 10,
-                                width: 68,
-                                height: 32
-                            )
-                        }
+                        // Underlines are clipped to this and nothing is placed over it, so it has
+                        // to be what can be seen of the field, not the whole document.
+                        elementScreenFrame = AXGeometry.visibleFrame(
+                            of: element,
+                            frame: convertQuartzToAppKit(rawFrame),
+                            window: windowFrame
+                        ) ?? .null
                     }
-                    anchorRect = caretOrElementAnchor(for: element)
+                    caretRect = AXGeometry.caretFrame(of: element)
                 }
             }
-        }
-
-        if anchorRect == nil {
-            anchorRect = fallbackWindowAnchor(for: frontApp)
         }
 
         return FocusedContext(
@@ -455,30 +453,9 @@ public enum AccessibilityContext {
             isValueSettable: isValueSettable,
             isSelectedTextSettable: isSelectedTextSettable,
             elementScreenFrame: elementScreenFrame,
-            anchorRect: anchorRect,
-            badgeAnchorRect: badgeAnchorRect
+            caretRect: caretRect,
+            windowFrame: windowFrame
         )
-    }
-
-    /// Places the `[✦ 1]` badge cleanly at the right edge of the text field, vertically aligned
-    /// with the flagged line so in tall compose boxes (like Gmail) it stays right beside the text.
-    public static func alignedBadgeAnchor(
-        elementScreenFrame: CGRect?,
-        firstSpanRect: CGRect?,
-        fallback: CGRect
-    ) -> CGRect {
-        guard let frame = elementScreenFrame, frame.width >= 120, frame.height >= 26 else {
-            return fallback
-        }
-        let x = frame.maxX - 80
-        let y: CGFloat
-        if let span = firstSpanRect {
-            let desiredY = span.minY - 8
-            y = min(max(desiredY, frame.minY + 8), frame.maxY - 40)
-        } else {
-            y = frame.minY + 10
-        }
-        return CGRect(x: x, y: y, width: 68, height: 32)
     }
 
     /// Queries exact screen rectangles (in AppKit bottom-left coordinates) for UTF-16 character ranges
@@ -615,63 +592,6 @@ public enum AccessibilityContext {
         let err = AXUIElementCopyAttributeValue(element, attr, &value)
         guard err == .success, let str = value as? String else { return nil }
         return str
-    }
-
-    private static func caretOrElementAnchor(for element: AXUIElement) -> CGRect? {
-        var rangeRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
-           let rangeRef
-        {
-            var boundsRef: CFTypeRef?
-            let err = AXUIElementCopyParameterizedAttributeValue(
-                element,
-                kAXBoundsForRangeParameterizedAttribute as CFString,
-                rangeRef,
-                &boundsRef
-            )
-            if err == .success, let boundsRef {
-                var rect = CGRect.zero
-                if let boundsRefValue = axValue(boundsRef), AXValueGetValue(boundsRefValue, .cgRect, &rect),
-                   rect.size.height > 0 && rect.size.height < 200
-                {
-                    return convertQuartzToAppKit(rect)
-                }
-            }
-        }
-
-        if let frame = copyAXFrame(element), frame.width > 10 && frame.height > 10 {
-            let appKitFrame = convertQuartzToAppKit(frame)
-            return CGRect(x: appKitFrame.minX + 12, y: appKitFrame.minY, width: 20, height: 22)
-        }
-        return nil
-    }
-
-    private static func fallbackWindowAnchor(for app: NSRunningApplication?) -> CGRect? {
-        if let win = focusedWindowAppKitFrame(for: app) {
-            return CGRect(x: win.maxX - 420, y: win.minY + 44, width: 24, height: 24)
-        }
-        let visible = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        return CGRect(x: visible.maxX - 420, y: visible.minY + 54, width: 24, height: 24)
-    }
-
-    private static func fallbackBadgeAnchor(for app: NSRunningApplication?) -> CGRect {
-        if let win = focusedWindowAppKitFrame(for: app) {
-            return CGRect(x: win.maxX - 88, y: win.minY + 20, width: 68, height: 32)
-        }
-        let visible = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-        return CGRect(x: visible.maxX - 88, y: visible.minY + 28, width: 68, height: 32)
-    }
-
-    private static func focusedWindowAppKitFrame(for app: NSRunningApplication?) -> CGRect? {
-        guard let pid = app?.processIdentifier, AXIsProcessTrusted() else { return nil }
-        let appEl = AXUIElementCreateApplication(pid)
-        var winRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
-              let winRef,
-              let windowElement = axElement(winRef), let frame = copyAXFrame(windowElement),
-              frame.width > 100 && frame.height > 80
-        else { return nil }
-        return convertQuartzToAppKit(frame)
     }
 
     private static func copyAXFrame(_ element: AXUIElement) -> CGRect? {

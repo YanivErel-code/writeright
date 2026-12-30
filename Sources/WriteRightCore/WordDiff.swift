@@ -1,36 +1,74 @@
 import Foundation
 
 public enum HoverGeometry {
-    /// Returns true if the mouse cursor is over the trigger rect, over the popup card,
-    /// or traversing the narrow corridor connecting them (preventing hover flicker).
+    /// True while the pointer is on the trigger (a flagged word or the badge), on the card, or on
+    /// its way from one to the other.
+    ///
+    /// The card sits outside the text field, so it can be several lines away from the word. The
+    /// way between them is the smallest shape that holds both: narrow at the word, as wide as the
+    /// card at the card. A pointer inside it is heading for the card; one that leaves it sideways
+    /// has gone elsewhere, and the card closes.
     public static func contains(mouse: NSPoint, triggerRect: CGRect?, cardFrame: CGRect?) -> Bool {
-        if let trigger = triggerRect, trigger.insetBy(dx: -10, dy: -10).contains(mouse) {
+        let trigger = triggerRect?.insetBy(dx: -10, dy: -10)
+        let card = cardFrame?.insetBy(dx: -12, dy: -12)
+        if let trigger, trigger.contains(mouse) {
             return true
         }
-        if let card = cardFrame, card.insetBy(dx: -12, dy: -12).contains(mouse) {
+        if let card, card.contains(mouse) {
             return true
         }
-        if let trigger = triggerRect, let card = cardFrame {
-            let minX = min(trigger.minX, card.minX) - 10
-            let maxX = max(trigger.maxX, card.maxX) + 10
-            if mouse.x >= minX && mouse.x <= maxX {
-                // Card below trigger (AppKit coordinates: lower Y is further down)
-                if card.maxY <= trigger.minY + 6 {
-                    let gap = trigger.minY - card.maxY
-                    if gap <= 36 && mouse.y >= card.maxY - 6 && mouse.y <= trigger.minY + 6 {
-                        return true
-                    }
-                }
-                // Card above trigger
-                if trigger.maxY <= card.minY + 6 {
-                    let gap = card.minY - trigger.maxY
-                    if gap <= 36 && mouse.y >= trigger.maxY - 6 && mouse.y <= card.minY + 6 {
-                        return true
-                    }
+        guard let trigger, let card else { return false }
+        return hull(of: corners(trigger) + corners(card)).contains(mouse)
+    }
+
+    private static func corners(_ rect: CGRect) -> [CGPoint] {
+        [
+            CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+            CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY),
+        ]
+    }
+
+    /// A convex shape, its corners in counter-clockwise order.
+    struct Hull {
+        let corners: [CGPoint]
+
+        func contains(_ point: CGPoint) -> Bool {
+            guard corners.count >= 3 else { return false }
+            for index in corners.indices {
+                let a = corners[index]
+                let b = corners[(index + 1) % corners.count]
+                if HoverGeometry.cross(a, b, point) < 0 {
+                    return false
                 }
             }
+            return true
         }
-        return false
+    }
+
+    /// The smallest convex shape around the points (Andrew's monotone chain).
+    static func hull(of points: [CGPoint]) -> Hull {
+        let sorted = points.sorted { $0.x != $1.x ? $0.x < $1.x : $0.y < $1.y }
+        guard sorted.count >= 3 else { return Hull(corners: sorted) }
+        var lower: [CGPoint] = []
+        for point in sorted {
+            while lower.count >= 2, cross(lower[lower.count - 2], lower[lower.count - 1], point) <= 0 {
+                lower.removeLast()
+            }
+            lower.append(point)
+        }
+        var upper: [CGPoint] = []
+        for point in sorted.reversed() {
+            while upper.count >= 2, cross(upper[upper.count - 2], upper[upper.count - 1], point) <= 0 {
+                upper.removeLast()
+            }
+            upper.append(point)
+        }
+        return Hull(corners: Array(lower.dropLast()) + Array(upper.dropLast()))
+    }
+
+    /// Positive when `c` lies to the left of the line from `a` to `b`.
+    private static func cross(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
+        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     }
 }
 

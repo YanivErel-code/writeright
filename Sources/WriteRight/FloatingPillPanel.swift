@@ -68,9 +68,10 @@ struct SuggestionBadge: View {
                 .frame(minWidth: 20, minHeight: 20)
                 .background(FloatingStyle.mistake, in: Capsule())
         }
-        .padding(.leading, 9)
-        .padding(.trailing, 5)
-        .padding(.vertical, 5)
+        // Three points around the count: the badge is 26 points high, which fits a title bar.
+        .padding(.leading, 8)
+        .padding(.trailing, 3)
+        .padding(.vertical, 3)
         .background(FloatingStyle.surface, in: outline)
         .overlay(outline.strokeBorder(FloatingStyle.hairline, lineWidth: 1))
         .floatingShadow(opacity: 0.16, radius: 6, y: 2)
@@ -89,7 +90,7 @@ private struct CompactBadgeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("Shows the suggested correction")
-        .padding(6)
+        .padding(FloatingPillPanelController.badgePadding)
     }
 }
 
@@ -324,10 +325,28 @@ private final class NonActivatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// What the pointer is on in the Playground, WriteRight's own window: there the editor reports the
+/// flagged word under the pointer, and no underline panel floats over it.
+private struct PlaygroundPointer {
+    let word: CGRect
+}
+
+/// Shows the underlines, the badge, the card and the short messages over the app in front.
+///
+/// What is on screen is decided by `SignBoard` (WriteRightCore), where each decision is tested:
+/// which key takes the signs away, what scrolling does, when a suggestion may be shown, when
+/// Option-Tab applies. Where a piece goes is decided by `OverlayPlacement`. This class carries
+/// both out: it tells the board what happened and makes the panels show what the board says
+/// (`render`).
 @MainActor
 public final class FloatingPillPanelController {
     public let model = FloatingPillModel()
     public let underlineOverlay = UnderlineOverlayPanelController()
+
+    /// Called when the field of the current suggestion has to be looked at again: its window
+    /// was moved or resized, the text was scrolled, the field grew. The signs have been taken
+    /// off the screen. The owner waits a moment, and every further call pushes the look back.
+    public var onSurroundingsChanged: (() -> Void)?
 
     private let badgePanel: NonActivatingPanel
     private let badgeHosting: NSHostingView<CompactBadgeView>
@@ -338,46 +357,98 @@ public final class FloatingPillPanelController {
     private let toastPanel: NonActivatingPanel
     private let toastHosting: NSHostingView<StatusToastView>
 
+    /// What is on screen, and what each thing that happens does to it.
+    private var board = SignBoard()
+    /// The underlines the board may show.
+    private var underlines: (spans: [CGRect], sentence: [CGRect])?
+
     private var activeTriggerRect: CGRect?
     private var hoverHideWorkItem: DispatchWorkItem?
+    private var hoverWaitWorkItem: DispatchWorkItem?
+    private var hoverWaitDue: TimeInterval?
     private var toastHideWorkItem: DispatchWorkItem?
     private var lastHoverEvalTime: TimeInterval = 0
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
+    private var displayObserver: NSObjectProtocol?
+
+    /// The field of the current suggestion and what is around it: where its pieces may go.
+    private var placer: OverlayPlacer?
+    /// The same for the message on screen.
+    private var toastPlacer: OverlayPlacer?
+    private var playgroundPointer: PlaygroundPointer?
+    private let windowWatcher = WindowFrameWatcher()
+    private let fieldWatcher = FieldWatcher()
+    /// The field as it was when it was last found changed. A suggestion is shown only once the
+    /// field is the same at two looks in a row.
+    private var fieldWhenItChanged: FieldWatch?
+    /// The slow second look at the place the badge was given, and at the message's.
+    private var badgeConfirmation: Task<Void, Never>?
+    private var toastConfirmation: Task<Void, Never>?
+
+    /// The transparent room around each piece inside its panel, for the shadow. A piece keeps at
+    /// least this distance from the text field, so not even its shadow lies on it; the placement
+    /// rule uses the same numbers.
+    static let badgePadding = OverlayPieces.badgeShadowRoom
+    static let cardPadding = OverlayPieces.cardShadowRoom
+    static let toastPadding = OverlayPieces.messageShadowRoom
+
+    private static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     /// True while a suggestion is shown via red underlines, badge, or popped hover card.
     public var isVisible: Bool {
-        cardPanel.isVisible || badgePanel.isVisible || underlineOverlay.isVisible
+        board.signsOnScreen
     }
 
     public var isCardPopped: Bool {
-        cardPanel.isVisible
+        board.card != nil
     }
 
+    /// True while Option-Tab is WriteRight's key: a suggestion has a sign on screen, or its
+    /// signs stepped aside for typing or scrolling and the next check's answer is awaited. In
+    /// the second case the key is held, and what the check brings back is applied.
     public var hasActiveSuggestion: Bool {
-        model.suggestion != nil && isVisible
+        model.suggestion != nil && board.takesOptionTab(at: Self.now)
+    }
+
+    /// True while a suggestion can be applied as it stands: it has a sign on screen.
+    public var hasSuggestionOnScreen: Bool {
+        model.suggestion != nil && board.signsOnScreen
     }
 
     public var currentSuggestion: GrammarSuggestion? {
         model.suggestion
     }
 
+    /// The suggestion to apply now, when Option-Tab or the card asks for it. Nil while its signs
+    /// are away: then it is applied as soon as the next check has brought it back, and not at
+    /// all if that check finds nothing.
+    public func suggestionToApply() -> GrammarSuggestion? {
+        guard let suggestion = model.suggestion else { return nil }
+        return board.applyAsked(at: Self.now) == .applyNow ? suggestion : nil
+    }
+
     public init() {
         self.badgeHosting = NSHostingView(rootView: CompactBadgeView(model: model))
-        self.badgePanel = Self.makePanel(contentRect: CGRect(x: 0, y: 0, width: 78, height: 44), contentView: badgeHosting)
+        self.badgePanel = Self.makePanel(contentRect: CGRect(x: 0, y: 0, width: 64, height: 38), contentView: badgeHosting)
 
         self.cardHosting = NSHostingView(rootView: HoverSuggestionCardView(model: model))
         self.cardPanel = Self.makePanel(contentRect: CGRect(x: 0, y: 0, width: 410, height: 150), contentView: cardHosting)
 
         self.toastHosting = NSHostingView(rootView: StatusToastView(model: model))
         self.toastPanel = Self.makePanel(contentRect: CGRect(x: 0, y: 0, width: 220, height: 48), contentView: toastHosting)
+        // A message is only read. A click where it lies belongs to the app under it.
+        toastPanel.ignoresMouseEvents = true
 
         model.onBadgeClick = { [weak self] in
-            guard let self, self.model.suggestion != nil else { return }
-            self.popCard(near: self.badgePanel.frame, preferBelow: false)
+            guard let self, self.model.suggestion != nil, let badge = self.board.badge else { return }
+            // A click is as deliberate as it gets: no waiting.
+            self.popCard(trigger: badge)
         }
 
         installMouseHoverMonitors()
+        installSpaceObservers()
     }
 
     isolated deinit {
@@ -386,6 +457,12 @@ public final class FloatingPillPanelController {
         }
         if let localMouseMonitor {
             NSEvent.removeMonitor(localMouseMonitor)
+        }
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+        }
+        if let displayObserver {
+            NotificationCenter.default.removeObserver(displayObserver)
         }
     }
 
@@ -409,9 +486,18 @@ public final class FloatingPillPanelController {
     }
 
     private func installMouseHoverMonitors() {
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+        // A released button counts too: a suggestion that arrived during a drag waits for it.
+        let released: Set<NSEvent.EventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp, .rightMouseUp, .otherMouseUp]
+        ) { [weak self] event in
+            let wasReleased = released.contains(event.type)
             Task { @MainActor [weak self] in
-                self?.handleMouseMoved(NSEvent.mouseLocation)
+                if wasReleased {
+                    self?.mouseButtonReleased()
+                } else {
+                    self?.handleMouseMoved(NSEvent.mouseLocation)
+                }
             }
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
@@ -422,232 +508,633 @@ public final class FloatingPillPanelController {
         }
     }
 
-    public func containsScreenPoint(_ point: NSPoint) -> Bool {
-        if cardPanel.isVisible && cardPanel.frame.contains(point) {
-            return true
+    /// The panels are on every Space, so on a swipe to another Space or to another full-screen
+    /// window of the same app they would stay where they were, over a window they do not belong
+    /// to. No key, click or scroll tells of that; these two notices do.
+    private func installSpaceObservers() {
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.surroundingsChanged()
+            }
         }
-        if badgePanel.isVisible && badgePanel.frame.contains(point) {
-            return true
+        displayObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.surroundingsChanged()
+            }
         }
-        return false
     }
 
-    /// Shows the red underlines + bottom-right `[✦ 1]` badge, and immediately pops the card
-    /// if the user's mouse cursor is already hovering an underlined span or the badge.
+    /// True for a click on the badge or the card themselves, which is WriteRight's own.
+    public func containsScreenPoint(_ point: NSPoint) -> Bool {
+        board.ownsClick(at: point)
+    }
+
+    // MARK: - From the board to the screen
+
+    /// Makes the panels show what the board says, and nothing else. Called after everything
+    /// that changes the board. It asks no other app anything.
+    private func render() {
+        if board.underlinesShown, let underlines {
+            if !underlineOverlay.isVisible {
+                underlineOverlay.show(spanRects: underlines.spans, sentenceHighlightRects: underlines.sentence)
+            }
+        } else {
+            underlines = nil
+            if underlineOverlay.isVisible {
+                underlineOverlay.hide()
+            }
+        }
+
+        show(board.badge, in: badgePanel, padding: Self.badgePadding)
+        if board.badge == nil {
+            badgeConfirmation?.cancel()
+            badgeConfirmation = nil
+        }
+
+        show(board.card, in: cardPanel, padding: Self.cardPadding)
+        if board.card == nil {
+            hoverHideWorkItem?.cancel()
+            hoverHideWorkItem = nil
+            activeTriggerRect = nil
+        }
+
+        show(board.message, in: toastPanel, padding: Self.toastPadding)
+        if board.message == nil {
+            toastHideWorkItem?.cancel()
+            toastHideWorkItem = nil
+            toastConfirmation?.cancel()
+            toastConfirmation = nil
+            toastPlacer = nil
+            if model.statusToast != nil {
+                model.statusToast = nil
+            }
+        }
+
+        if !board.watchesField {
+            fieldWatcher.stop()
+        }
+        if !board.hasSuggestion {
+            if model.suggestion != nil {
+                model.suggestion = nil
+            }
+            placer = nil
+            fieldWhenItChanged = nil
+            windowWatcher.stop()
+        }
+    }
+
+    /// - Parameter body: the piece as it is seen; nil takes the panel off the screen.
+    private func show(_ body: CGRect?, in panel: NSPanel, padding: CGFloat) {
+        guard let body else {
+            if panel.isVisible {
+                panel.orderOut(nil)
+            }
+            return
+        }
+        let frame = body.insetBy(dx: -padding, dy: -padding)
+        if panel.frame != frame {
+            panel.setFrame(frame, display: true)
+        }
+        if !panel.isVisible {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    private func carryOut(_ actions: [SignBoard.Action]) {
+        for action in actions {
+            switch action {
+            case .checkAgain:
+                onSurroundingsChanged?()
+            case .forgetSuggestion:
+                // `render` has dropped it and stopped the watching.
+                break
+            case .placeMessageAgain:
+                guard let toastPlacer else { break }
+                placeToast(with: OverlayPlacer(surroundings: toastPlacer.surroundings.readAgain()))
+            }
+        }
+    }
+
+    // MARK: - Showing a suggestion
+
+    /// Shows the red underlines and the badge for a suggestion in the field of `context`.
+    ///
+    /// The badge goes beside the field, never into it (see `OverlayPlacement`); when no place is
+    /// free and underlines mark the mistake, there is no badge. The card does not open here: it
+    /// waits for the pointer to move onto a flagged word or the badge. While the text is being
+    /// scrolled or a mouse button is held, nothing is shown yet.
     public func presentSuggestion(
         _ suggestion: GrammarSuggestion,
         spanRects: [CGRect],
         sentenceHighlightRects: [CGRect] = [],
-        badgeAnchorRect: CGRect
+        around context: FocusedContext
     ) {
-        hoverHideWorkItem?.cancel()
+        cancelHoverWork()
+        playgroundPointer = nil
+        underlines = nil
+        // The field as it is now. The check took a moment: the box may have grown by a line,
+        // its window may have moved, or more text may have come in since the field was read
+        // for it. Then the places of its words are those of before, and it is checked again.
+        let asChecked = FieldSurroundings(context: context)
+        let surroundings = asChecked.readAgain()
+        var fieldChanged = FieldWatch.moved(from: asChecked.field, to: surroundings.field)
+        if let before = fieldWhenItChanged, let now = surroundings.asRead,
+           before.hasChanged(frame: now.frame, characters: now.characters)
+        {
+            fieldChanged = true
+        }
+        fieldWhenItChanged = fieldChanged ? surroundings.asRead : nil
+        let arrival = board.suggestionArrives(
+            at: Self.now,
+            buttonHeld: NSEvent.pressedMouseButtons != 0,
+            fieldChanged: fieldChanged
+        )
         model.suggestion = suggestion
         model.issueCount = 1
+        switch arrival {
+        case .apply:
+            render()
+            model.onApply?()
+            return
+        case .later(let checkAgain):
+            render()
+            if checkAgain {
+                onSurroundingsChanged?()
+            }
+            return
+        case .show:
+            break
+        }
 
-        if !spanRects.isEmpty {
-            underlineOverlay.show(spanRects: spanRects, sentenceHighlightRects: sentenceHighlightRects)
-        } else {
+        // Only rectangles that are one line of text, in the part of the field that can be seen,
+        // get an underline or a tint.
+        let drawable = UnderlineGeometry.drawable(
+            spans: spanRects,
+            sentence: sentenceHighlightRects,
+            caret: surroundings.caret,
+            within: surroundings.field
+        )
+        let underlined = !drawable.spans.isEmpty
+        underlines = underlined ? drawable : nil
+        if underlineOverlay.isVisible {
+            // An earlier suggestion's: `render` draws the new ones.
             underlineOverlay.hide()
         }
 
-        positionBadge(at: badgeAnchorRect)
+        let placer = OverlayPlacer(surroundings: surroundings, flagged: drawable.spans)
+        self.placer = placer
+        let place = badgePlace(with: placer, underlinesShown: underlined)
+        let actions = board.signsPlaced(underlines: underlined, badge: place?.frame, pointer: NSEvent.mouseLocation)
+        render()
+        carryOut(actions)
+        guard board.hasSuggestion else { return }
 
-        // Check immediately if mouse is already over a red underline or the badge
-        let mouse = NSEvent.mouseLocation
-        if let hitRect = underlineOverlay.triggerRectAt(screenPoint: mouse) {
-            popCard(near: hitRect, preferBelow: true)
-        } else if badgePanel.frame.insetBy(dx: -6, dy: -6).contains(mouse) {
-            popCard(near: badgePanel.frame, preferBelow: false)
-        } else {
-            // Keep unobtrusive until user hovers an underline or the badge!
-            cardPanel.orderOut(nil)
-            activeTriggerRect = nil
+        if let place {
+            confirmBadge(place, with: placer, underlinesShown: underlined)
+        }
+        if let pid = surroundings.pid {
+            windowWatcher.watch(pid: pid) { [weak self] in
+                self?.surroundingsChanged()
+            }
+        }
+        watchField(of: surroundings)
+    }
+
+    private func badgePlace(with placer: OverlayPlacer, underlinesShown: Bool) -> OverlayPlacement.Result? {
+        badgeHosting.layoutSubtreeIfNeeded()
+        let padding = Self.badgePadding
+        let fitting = badgeHosting.fittingSize
+        let body = CGSize(width: max(40, fitting.width - 2 * padding), height: max(22, fitting.height - 2 * padding))
+        return placer.badge(
+            size: body,
+            underlinesShown: underlinesShown,
+            keepOff: board.others(than: .badge),
+            probe: placer.makeProbe()
+        )
+    }
+
+    /// A browser answers a row of quick questions with guesses, so a place can look free with a
+    /// button on it. The place the badge was given is looked at again, slowly and without
+    /// holding anything up. Only a place both looks agree on is kept: otherwise the badge moves
+    /// on, a few times at most, and then goes if underlines mark the mistake anyway
+    /// (`PlaceTrial`).
+    private func confirmBadge(_ place: OverlayPlacement.Result, with placer: OverlayPlacer, underlinesShown: Bool) {
+        badgeConfirmation?.cancel()
+        badgeConfirmation = nil
+        guard let probe = placer.makeProbe(slow: true) else { return }
+        let given = place.frame
+        badgeConfirmation = Task { @MainActor [weak self] in
+            let found = await probe.lookAgainSlowly(given)
+            guard let self, !Task.isCancelled, self.board.badge == given else { return }
+            var next = placer
+            let verdict = next.trial.secondLook(at: given, calledFree: place.isClear, found: found, mustBeShown: !underlinesShown)
+            guard verdict != .stays else { return }
+            self.placer = next
+            let again = verdict == .movesOn ? self.badgePlace(with: next, underlinesShown: underlinesShown) : nil
+            let actions = self.board.badgeMoved(to: again?.frame)
+            self.render()
+            self.carryOut(actions)
+            if let again, self.board.badge == again.frame {
+                self.confirmBadge(again, with: next, underlinesShown: underlinesShown)
+            }
         }
     }
 
-    /// Used by the built-in Playground editor so hovering underlined words inside Playground
-    /// pops the exact same hover card right below the word.
+    /// While something of WriteRight stands on the field or close to it, the field is looked at
+    /// a few times a second: when it has moved, grown or got more text without a key press, the
+    /// signs go and it is checked again. A terminal's text view is left alone, as everywhere.
+    private func watchField(of surroundings: FieldSurroundings) {
+        guard board.watchesField, surroundings.field != nil, let pid = surroundings.pid, let element = surroundings.element else {
+            return
+        }
+        fieldWatcher.watch(pid: pid, element: element, asRead: surroundings.asRead) { [weak self] now in
+            self?.fieldChanged(to: now)
+        }
+    }
+
+    /// The pointer is on a flagged word, or on the badge, in the Playground. The card opens as it
+    /// does over other apps: after a moment, outside the editor.
+    ///
+    /// - Parameters:
+    ///   - triggerScreenRect: the word or the badge, on screen.
+    ///   - editorScreenFrame: the Playground's editor, which the card stays out of.
+    ///   - atOnce: true for a click.
     public func popPlaygroundCard(
         suggestion: GrammarSuggestion,
         triggerScreenRect: CGRect,
+        editorScreenFrame: CGRect?,
+        atOnce: Bool = false,
         onApply: @escaping () -> Void,
         onDismiss: @escaping () -> Void
     ) {
         hoverHideWorkItem?.cancel()
+        hoverHideWorkItem = nil
+        if playgroundPointer == nil || !board.hasSuggestion {
+            // The Playground takes over: nothing floats over another app from here on, and
+            // nothing of another app's is still looked at.
+            board.suggestionInOwnWindow()
+        }
         model.suggestion = suggestion
         model.issueCount = 1
         model.onApply = onApply
         model.onDismiss = onDismiss
-        popCard(near: triggerScreenRect, preferBelow: true)
+        playgroundPointer = PlaygroundPointer(word: triggerScreenRect)
+        render()
+        placer = OverlayPlacer(
+            surroundings: FieldSurroundings(
+                pid: nil,
+                element: nil,
+                field: editorScreenFrame,
+                window: nil,
+                caret: nil
+            )
+        )
+        if atOnce {
+            cancelHoverWait()
+            if board.card == nil {
+                popCard(trigger: triggerScreenRect)
+            }
+        } else {
+            pointer(at: NSEvent.mouseLocation, moved: true)
+        }
     }
+
+    /// A suggestion appeared in the Playground. Until the pointer moves, nothing opens.
+    public func pointerRestsNow() {
+        board.pointerRests(at: NSEvent.mouseLocation)
+    }
+
+    // MARK: - Hiding
 
     public func hideCardOnly() {
-        hoverHideWorkItem?.cancel()
-        activeTriggerRect = nil
-        cardPanel.orderOut(nil)
+        cancelHoverWork()
+        playgroundPointer = nil
+        board.cardClosed(pointer: NSEvent.mouseLocation)
+        render()
     }
 
+    /// Takes the underlines, the badge and the card off the screen and keeps the suggestion: the
+    /// text is being changed or scrolled, so their places no longer hold. They come back when the
+    /// next check has answered. Until then Option-Tab is held for that answer.
     public func hideOverlaysOnly() {
-        underlineOverlay.hide()
-        hideCardOnly()
+        cancelHoverWork()
+        board.signsStepAside(at: Self.now)
+        render()
     }
 
+    /// Takes everything off the screen, a message included, and drops the suggestion.
     public func hideAll() {
-        hoverHideWorkItem?.cancel()
-        activeTriggerRect = nil
-        model.suggestion = nil
-        underlineOverlay.hide()
-        cardPanel.orderOut(nil)
-        badgePanel.orderOut(nil)
+        cancelHoverWork()
+        playgroundPointer = nil
+        let actions = board.everythingGoes()
+        render()
+        carryOut(actions)
     }
 
+    /// A key was pressed in the app in front (see `SignBoard.key`).
+    ///
+    /// This runs for every key that is typed, so it only takes things off the screen. It asks no
+    /// other app anything.
+    public func keyPressed(_ effect: TypedKey.Effect) {
+        let actions = board.key(effect, at: Self.now)
+        guard effect != .leavesText else { return }
+        cancelHoverWork()
+        render()
+        carryOut(actions)
+    }
+
+    /// The text was scrolled with the wheel. Called for every turn, whether or not anything is
+    /// on screen: the signs go at the first, and every one pushes the next look at the field
+    /// back, so that they are placed again once the text rests and not in the middle of it.
+    public func scrolled() {
+        let actions = board.scrolled(at: Self.now)
+        cancelHoverWork()
+        render()
+        carryOut(actions)
+    }
+
+    /// The window was moved or resized, another Space came to the front, or the displays
+    /// changed. The signs and a message go at the first notice; every notice pushes the next
+    /// look at the field back.
+    private func surroundingsChanged() {
+        let actions = board.surroundingsChanged(at: Self.now)
+        cancelHoverWork()
+        render()
+        carryOut(actions)
+    }
+
+    /// The field moved, grew or got more text without a key press.
+    private func fieldChanged(to now: FieldWatch) {
+        fieldWhenItChanged = now
+        let actions = board.fieldChanged(at: Self.now)
+        cancelHoverWork()
+        render()
+        carryOut(actions)
+    }
+
+    private func mouseButtonReleased() {
+        carryOut(board.buttonReleased())
+    }
+
+    private func hideToast() {
+        board.messageGone()
+        render()
+    }
+
+    private func cancelHoverWait() {
+        hoverWaitWorkItem?.cancel()
+        hoverWaitWorkItem = nil
+        hoverWaitDue = nil
+    }
+
+    private func cancelHoverWork() {
+        hoverHideWorkItem?.cancel()
+        hoverHideWorkItem = nil
+        cancelHoverWait()
+    }
+
+    // MARK: - Messages
+
+    /// Shows a short message beside the field of `context`, never over it unless the field fills
+    /// the display, and lets clicks through.
     public func showToast(
         _ message: String,
         style: ToastStyle = .info,
-        anchorRect: CGRect?,
+        near context: FocusedContext,
         duration: TimeInterval = 1.8
     ) {
         toastHideWorkItem?.cancel()
         model.toastStyle = style
         model.statusToast = message
 
-        toastHosting.layoutSubtreeIfNeeded()
-        let fitting = toastHosting.fittingSize
-        let size = CGSize(width: max(150, fitting.width), height: max(42, fitting.height))
-        let origin = clampedOrigin(for: size, near: anchorRect, preferBelow: false)
-        toastPanel.setFrame(CGRect(origin: origin, size: size), display: true)
-        toastPanel.orderFrontRegardless()
+        // The field as it is now: after a correction it may be a line higher than it was.
+        placeToast(with: OverlayPlacer(surroundings: FieldSurroundings(context: context).readAgain()))
 
         let item = DispatchWorkItem { [weak self] in
-            self?.model.statusToast = nil
-            self?.toastPanel.orderOut(nil)
+            self?.hideToast()
         }
         toastHideWorkItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: item)
     }
 
+    /// - Parameter confirm: look at the place a second time, slowly, and move the message when
+    ///   that look finds the place taken.
+    private func placeToast(with placer: OverlayPlacer, confirm: Bool = true) {
+        toastConfirmation?.cancel()
+        toastConfirmation = nil
+        toastHosting.layoutSubtreeIfNeeded()
+        let fitting = toastHosting.fittingSize
+        let padding = Self.toastPadding
+        let body = CGSize(width: max(150, fitting.width) - 2 * padding, height: max(42, fitting.height) - 2 * padding)
+
+        let place = placer.toast(size: body, keepOff: board.others(than: .message), probe: placer.makeProbe())
+        let frame: CGRect
+        if let place {
+            frame = place.frame
+        } else {
+            // The display is too small for any of the places.
+            let display = placer.surroundings.display
+            frame = CGRect(x: display.maxX - body.width - 20 - padding, y: display.minY + 54 + padding, width: body.width, height: body.height)
+        }
+        toastPlacer = placer
+        board.messageShown(at: frame, field: OverlayPlacement.textArea(of: placer.scene))
+        render()
+        // Signs of a suggestion have the field watched already, from when they were placed.
+        if board.messageIsNearField, !board.signsOnScreen {
+            watchField(of: placer.surroundings)
+        }
+        if confirm, let place {
+            confirmToast(place, with: placer)
+        }
+    }
+
+    /// The second, slow look for a message (see `confirmBadge`). A message has to be shown, so
+    /// it never goes for good: it moves to the next place the rule gives.
+    private func confirmToast(_ place: OverlayPlacement.Result, with placer: OverlayPlacer) {
+        // A corner of the display and a spot inside the field were not taken on a quick look.
+        guard place.place != .screenCorner, place.place != .leastText, let probe = placer.makeProbe(slow: true) else { return }
+        let given = place.frame
+        toastConfirmation = Task { @MainActor [weak self] in
+            let found = await probe.lookAgainSlowly(given)
+            guard let self, !Task.isCancelled, self.board.message == given else { return }
+            var next = placer
+            let verdict = next.trial.secondLook(at: given, calledFree: place.isClear, found: found, mustBeShown: true)
+            guard verdict != .stays else { return }
+            self.placeToast(with: next, confirm: verdict == .movesOn)
+        }
+    }
+
+    // MARK: - Pointer
+
     public func handleMouseMoved(_ mouse: NSPoint) {
         guard model.suggestion != nil else { return }
 
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = Self.now
         if now - lastHoverEvalTime < 0.016 { return }
         lastHoverEvalTime = now
 
-        // 1. Hovering directly over a red-underlined word or highlighted mistake sentence -> pop below!
-        if let spanRect = underlineOverlay.triggerRectAt(screenPoint: mouse) {
-            hoverHideWorkItem?.cancel()
-            if !cardPanel.isVisible || activeTriggerRect != spanRect {
-                popCard(near: spanRect, preferBelow: true)
-            }
-            return
-        }
+        pointer(at: mouse, moved: true)
+    }
 
-        // 2. Hovering over the bottom-right [✦ 1] badge -> pop above badge!
-        if badgePanel.isVisible && badgePanel.frame.insetBy(dx: -6, dy: -6).contains(mouse) {
-            hoverHideWorkItem?.cancel()
-            if !cardPanel.isVisible {
-                popCard(near: badgePanel.frame, preferBelow: false)
-            }
-            return
+    /// The flagged word or the badge under the pointer.
+    private func hoverTarget(at mouse: CGPoint) -> CGRect? {
+        if let playgroundPointer {
+            return playgroundPointer.word.insetBy(dx: -7, dy: -7).contains(mouse) ? playgroundPointer.word : nil
         }
+        if board.underlinesShown, let word = underlineOverlay.wordRect(at: mouse) {
+            return word
+        }
+        if let badge = board.badge, badge.insetBy(dx: -Self.badgePadding, dy: -Self.badgePadding).contains(mouse) {
+            return badge
+        }
+        return nil
+    }
 
-        // 3. If card is open, keep it open while cursor is inside card, trigger, or connecting bridge
-        if cardPanel.isVisible {
-            if HoverGeometry.contains(mouse: mouse, triggerRect: activeTriggerRect, cardFrame: cardPanel.frame) {
+    /// - Parameter moved: false when this is the end of a wait and not a movement.
+    private func pointer(at mouse: CGPoint, moved: Bool) {
+        let target = hoverTarget(at: mouse)
+
+        if board.card != nil {
+            // 1. On a flagged word or the badge: the card stays open, and stays where it is.
+            if let target {
                 hoverHideWorkItem?.cancel()
+                hoverHideWorkItem = nil
+                activeTriggerRect = target
                 return
             }
-
-            // Schedule smooth 320ms grace hide (keeps underlines + [✦ 1] badge visible for re-hover!)
-            if hoverHideWorkItem == nil {
-                let item = DispatchWorkItem { [weak self] in
-                    guard let self else { return }
-                    self.hoverHideWorkItem = nil
-                    let currentMouse = NSEvent.mouseLocation
-                    if self.underlineOverlay.triggerRectAt(screenPoint: currentMouse) != nil
-                        || (self.badgePanel.isVisible && self.badgePanel.frame.insetBy(dx: -6, dy: -6).contains(currentMouse))
-                        || HoverGeometry.contains(mouse: currentMouse, triggerRect: self.activeTriggerRect, cardFrame: self.cardPanel.frame)
-                    {
-                        return
-                    }
-                    self.cardPanel.orderOut(nil)
-                    self.activeTriggerRect = nil
-                }
-                hoverHideWorkItem = item
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: item)
+            // 2. On the card, or on the way between the word and the card.
+            if HoverGeometry.contains(mouse: mouse, triggerRect: activeTriggerRect, cardFrame: cardPanel.frame) {
+                hoverHideWorkItem?.cancel()
+                hoverHideWorkItem = nil
+                return
             }
+            // 3. Elsewhere: close after a short grace, unless the pointer comes back.
+            scheduleCardHide()
+            return
+        }
+
+        let now = Self.now
+        let buttonHeld = NSEvent.pressedMouseButtons != 0
+        let decision = moved
+            ? board.pointerMoved(to: mouse, over: target, buttonHeld: buttonHeld, at: now)
+            : board.waitEnded(over: target, buttonHeld: buttonHeld, at: now)
+        switch decision {
+        case .idle:
+            cancelHoverWait()
+        case .wait(let until):
+            scheduleHoverWait(until: until, now: now)
+        case .open(let trigger):
+            cancelHoverWait()
+            popCard(trigger: trigger)
         }
     }
 
-    private func positionBadge(at anchorRect: CGRect) {
-        badgeHosting.layoutSubtreeIfNeeded()
-        let fitting = badgeHosting.fittingSize
-        let size = CGSize(width: max(72, fitting.width), height: max(40, fitting.height))
-
-        let screen = screenContaining(anchorRect) ?? NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-
-        let x = max(visible.minX + 10, min(anchorRect.minX, visible.maxX - size.width - 10))
-        let y = max(visible.minY + 10, min(anchorRect.minY, visible.maxY - size.height - 10))
-
-        badgePanel.setFrame(CGRect(origin: CGPoint(x: x, y: y), size: size), display: true)
-        badgePanel.orderFrontRegardless()
+    private func scheduleHoverWait(until due: TimeInterval, now: TimeInterval) {
+        if let hoverWaitDue, hoverWaitWorkItem != nil, abs(hoverWaitDue - due) < 0.001 { return }
+        cancelHoverWait()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.hoverWaitWorkItem = nil
+            self.hoverWaitDue = nil
+            guard self.model.suggestion != nil else { return }
+            self.pointer(at: NSEvent.mouseLocation, moved: false)
+        }
+        hoverWaitWorkItem = item
+        hoverWaitDue = due
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, due - now + 0.005), execute: item)
     }
 
-    private func popCard(near triggerRect: CGRect, preferBelow: Bool) {
+    private func scheduleCardHide() {
+        guard hoverHideWorkItem == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.hoverHideWorkItem = nil
+            let mouse = NSEvent.mouseLocation
+            if self.hoverTarget(at: mouse) != nil
+                || HoverGeometry.contains(mouse: mouse, triggerRect: self.activeTriggerRect, cardFrame: self.cardPanel.frame)
+            {
+                return
+            }
+            // Coming back to the word counts as pointing at it anew.
+            self.board.cardClosed(pointer: mouse)
+            self.render()
+        }
+        hoverHideWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32, execute: item)
+    }
+
+    /// Opens the card for a flagged word or the badge: outside the field, near the trigger, off
+    /// the badge. Only a field too large to go around gets it inside, on the side of the flagged
+    /// line where less lies under it.
+    private func popCard(trigger: CGRect) {
         hoverHideWorkItem?.cancel()
         hoverHideWorkItem = nil
-        activeTriggerRect = triggerRect
 
         cardHosting.layoutSubtreeIfNeeded()
         let fitting = cardHosting.fittingSize
+        let placer = self.placer ?? OverlayPlacer(
+            surroundings: FieldSurroundings(pid: nil, element: nil, field: nil, window: nil, caret: nil)
+        )
         // The card limits its own height (a long sentence scrolls inside it), so the panel takes
         // the height the card asks for and cuts nothing off. Only the screen sets a limit.
-        let screen = screenContaining(triggerRect) ?? NSScreen.main ?? NSScreen.screens.first
-        let room = (screen?.visibleFrame.height ?? 900) - 20
+        let display = AXGeometry.displayArea(holding: trigger)
+        let room = display.height - 20
         let size = CGSize(
             width: max(280, min(420, fitting.width)),
             height: max(110, min(room, fitting.height))
         )
+        let padding = Self.cardPadding
+        let body = CGSize(width: size.width - 2 * padding, height: size.height - 2 * padding)
 
-        let origin = clampedOrigin(for: size, near: triggerRect, preferBelow: preferBelow)
-        cardPanel.setFrame(CGRect(origin: origin, size: size), display: true)
-        cardPanel.orderFrontRegardless()
-    }
-
-    private func clampedOrigin(for size: CGSize, near anchor: CGRect?, preferBelow: Bool) -> CGPoint {
-        let screen = screenContaining(anchor) ?? NSScreen.main ?? NSScreen.screens.first
-        let visible = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
-
-        var origin: CGPoint
-        if let anchor {
-            let belowY = anchor.minY - size.height - 6
-            let aboveY = anchor.maxY + 6
-            if preferBelow {
-                if belowY >= visible.minY + 8 {
-                    origin = CGPoint(x: anchor.minX - 6, y: belowY)
-                } else {
-                    origin = CGPoint(x: anchor.minX - 6, y: aboveY)
-                }
-            } else {
-                if aboveY + size.height <= visible.maxY - 8 {
-                    origin = CGPoint(x: anchor.maxX - size.width, y: aboveY)
-                } else {
-                    origin = CGPoint(x: anchor.maxX - size.width, y: belowY)
-                }
-            }
+        let frame: CGRect
+        if let place = placer.card(size: body, trigger: trigger, keepOff: board.others(than: .card), probe: placer.makeProbe()) {
+            frame = place.frame
         } else {
-            origin = CGPoint(x: visible.maxX - size.width - 20, y: visible.minY + 54)
+            // The display is smaller than the card: below the trigger, pushed onto the display.
+            var origin = CGPoint(x: trigger.minX - 6, y: trigger.minY - size.height - 6)
+            origin.x = max(display.minX + 10, min(origin.x, display.maxX - size.width - 10))
+            origin.y = max(display.minY + 10, min(origin.y, display.maxY - size.height - 10))
+            frame = CGRect(origin: origin, size: size).insetBy(dx: padding, dy: padding)
         }
-
-        origin.x = max(visible.minX + 10, min(origin.x, visible.maxX - size.width - 10))
-        origin.y = max(visible.minY + 10, min(origin.y, visible.maxY - size.height - 10))
-        return origin
+        board.cardOpened(at: frame)
+        render()
+        activeTriggerRect = trigger
     }
+}
 
-    private func screenContaining(_ rect: CGRect?) -> NSScreen? {
-        guard let rect else { return nil }
-        let center = CGPoint(x: rect.midX, y: rect.midY)
-        return NSScreen.screens.first { $0.frame.contains(center) }
+extension FieldSurroundings {
+    /// The surroundings of the field a check or a shortcut was made in.
+    init(context: FocusedContext) {
+        var owner: pid_t?
+        if let element = context.element {
+            var pid: pid_t = 0
+            if AXUIElementGetPid(element, &pid) == .success {
+                owner = pid
+            }
+        }
+        let front = NSWorkspace.shared.frontmostApplication
+        let running = context.appBundleId.isEmpty
+            ? []
+            : NSRunningApplication.runningApplications(withBundleIdentifier: context.appBundleId).map(\.processIdentifier)
+        self.init(
+            pid: OverlayGround.processToAsk(
+                frontmost: front.map { (bundleId: $0.bundleIdentifier, pid: $0.processIdentifier) },
+                app: context.appBundleId,
+                running: running,
+                ownerOfElement: owner
+            ),
+            element: context.element,
+            field: context.elementScreenFrame,
+            window: context.windowFrame,
+            caret: context.caretRect
+        )
     }
 }

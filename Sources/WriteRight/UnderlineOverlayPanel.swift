@@ -107,22 +107,12 @@ public final class UnderlineOverlayPanelController {
         panel.orderOut(nil)
     }
 
-    /// Returns the hovered underlined span rect if `screenPoint` is over any error word or highlighted sentence span.
-    public func triggerRectAt(screenPoint: NSPoint) -> CGRect? {
+    /// The underlined word under `screenPoint`, with a little room around it. The tint behind the
+    /// rest of the sentence is no trigger: the pointer is there whenever somebody edits the
+    /// sentence, and the card is for pointing at a mistake.
+    public func wordRect(at screenPoint: NSPoint) -> CGRect? {
         guard isVisible else { return nil }
-        for r in spanRects {
-            if r.insetBy(dx: -7, dy: -7).contains(screenPoint) {
-                return r
-            }
-        }
-        for lineRect in sentenceHighlightRects {
-            if lineRect.insetBy(dx: -4, dy: -5).contains(screenPoint) {
-                // Anchor to the leftmost error span on that line (or the line itself)
-                let onLine = spanRects.filter { abs($0.midY - lineRect.midY) < max(14, lineRect.height) }
-                return onLine.min(by: { $0.minX < $1.minX }) ?? lineRect
-            }
-        }
-        return nil
+        return spanRects.first { $0.insetBy(dx: -7, dy: -7).contains(screenPoint) }
     }
 
     /// Groups spans on the same horizontal text line into continuous highlight rects.

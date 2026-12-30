@@ -367,6 +367,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     @objc private func toggleFrontmostAppPause() {
         guard !controller.frontmostBundleId.isEmpty else { return }
         settings.toggleIgnoredApp(controller.frontmostBundleId)
+        // A paused app gets no keys looked at, so nothing would take the signs off it again.
+        controller.floatingPill.hideAll()
     }
 
     @objc private func fixNowAction() {
