@@ -379,4 +379,63 @@ final class LaunchHardeningTests: XCTestCase {
         XCTAssertFalse(relaunched.isAppIgnored("com.utmapp.UTM"))
         XCTAssertTrue(relaunched.isAppIgnored("com.1password.1password"))
     }
+
+    func testProtectedWordIsNotDoubledWhenTheModelKeptIt() {
+        // The model inserted "the" and capitalised the product name: nothing to restore
+        XCTAssertEqual(
+            LocalGrammarLLM.restoreProtectedWords(
+                original: "open claude code",
+                corrected: "Open the Claude code.",
+                protectedWords: ["claude"]
+            ),
+            "Open the Claude code."
+        )
+        // The model replaced the protected word with another one: the original comes back
+        XCTAssertEqual(
+            LocalGrammarLLM.restoreProtectedWords(
+                original: "i use ollama daily",
+                corrected: "I use llama daily.",
+                protectedWords: ["ollama"]
+            ),
+            "I use ollama daily."
+        )
+    }
+
+    func testSelectionKeepsItsOuterWhitespace() {
+        XCTAssertEqual(
+            TextEditMath.reattachingOuterWhitespace(of: "i has a apple\n", to: "I have an apple."),
+            "I have an apple.\n"
+        )
+        XCTAssertEqual(
+            TextEditMath.reattachingOuterWhitespace(of: "  teh end ", to: "The end."),
+            "  The end. "
+        )
+        XCTAssertEqual(TextEditMath.reattachingOuterWhitespace(of: "no edges", to: "No edges."), "No edges.")
+        XCTAssertEqual(TextEditMath.reattachingOuterWhitespace(of: " \n", to: "x"), "x")
+    }
+
+    func testCaretFollowsAChangeInFrontOfIt() {
+        // "i dont |" -> "I don't |": the caret stays behind the space that was just typed
+        XCTAssertEqual(TextEditMath.caretAfterTextChange(old: "i dont ", new: "I don't ", caret: 7), 8)
+        // A change behind the caret leaves it alone
+        XCTAssertEqual(TextEditMath.caretAfterTextChange(old: "hello wrld", new: "hello world", caret: 2), 2)
+        // Shorter text in front of the caret
+        XCTAssertEqual(TextEditMath.caretAfterTextChange(old: "thhe cat ", new: "the cat ", caret: 9), 8)
+        // Never outside the new text
+        XCTAssertEqual(TextEditMath.caretAfterTextChange(old: "abcdef", new: "ab", caret: 6), 2)
+        XCTAssertEqual(TextEditMath.caretAfterTextChange(old: "same", new: "same", caret: 99), 4)
+    }
+
+    func testRealWordsAndAcronymsAreNotInTheTypoTable() {
+        let corrector = FastTypoCorrector()
+        for word in ["voce", "instal", "mac"] {
+            XCTAssertNil(corrector.correctWord(word, personalDictionary: []), word)
+        }
+        for acronym in ["HSA", "NAD", "ONT", "MAC"] {
+            XCTAssertNil(
+                corrector.correctTrailingSpan(in: "my \(acronym)", allowFieldStartCapitalization: false),
+                acronym
+            )
+        }
+    }
 }

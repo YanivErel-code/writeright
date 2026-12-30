@@ -165,9 +165,12 @@ private struct PlaygroundEditorView: NSViewRepresentable {
         if tv.string != text {
             context.coordinator.isProgrammaticUpdate = true
             let selected = tv.selectedRange()
+            // A live fix changes the word in front of the caret, often by a character ("dont" ->
+            // "don't"): keep the caret behind the same character instead of at the same offset.
+            let caret = TextEditMath.caretAfterTextChange(old: tv.string, new: text, caret: selected.location)
             tv.string = text
-            let clampedLoc = min(selected.location, (text as NSString).length)
-            tv.setSelectedRange(NSRange(location: clampedLoc, length: 0))
+            tv.setSelectedRange(NSRange(location: caret, length: 0))
+            context.coordinator.lastText = text
             context.coordinator.isProgrammaticUpdate = false
         }
         tv.applyIssueHighlights(spans: issueSpans, sentenceRange: flaggedSentenceRange)

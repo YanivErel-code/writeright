@@ -883,7 +883,9 @@ public final class EventTapController: ObservableObject {
         replacer.captureSelectionViaCopyCommand { [weak self] copied in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard let copied = copied?.trimmingCharacters(in: .whitespacesAndNewlines), copied.count >= 3 else {
+                let rawCopied = copied ?? ""
+                let copied = rawCopied.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard copied.count >= 3 else {
                     self.floatingPill.showToast("Type a sentence or select text first", anchorRect: context.badgeAnchorRect)
                     return
                 }
@@ -894,7 +896,7 @@ public final class EventTapController: ObservableObject {
                     isTerminalApp: context.isTerminalApp,
                     element: context.element,
                     elementRole: context.elementRole,
-                    selectedText: copied,
+                    selectedText: rawCopied,
                     fullValue: context.fullValue,
                     caretUTF16Location: context.caretUTF16Location,
                     isValueSettable: context.isValueSettable,

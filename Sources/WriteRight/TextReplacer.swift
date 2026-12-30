@@ -50,17 +50,22 @@ public final class TextReplacer {
         if let sel = context.selectedText, !sel.isEmpty {
             let trimmedSel = sel.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedSel == suggestion.original || sel == suggestion.original {
+                // The whole selection is replaced, so whitespace around the sentence (the newline a
+                // triple-click includes) has to go back in with it.
+                let replacement = sel == suggestion.original
+                    ? suggestion.corrected
+                    : TextEditMath.reattachingOuterWhitespace(of: sel, to: suggestion.corrected)
                 if let el = context.element, context.isSelectedTextSettable {
                     let res = AXUIElementSetAttributeValue(
                         el,
                         kAXSelectedTextAttribute as CFString,
-                        suggestion.corrected as CFTypeRef
+                        replacement as CFTypeRef
                     )
                     if res == .success {
                         return true
                     }
                 }
-                pasteViaClipboardPreservingContents(suggestion.corrected)
+                pasteViaClipboardPreservingContents(replacement)
                 return true
             }
         }

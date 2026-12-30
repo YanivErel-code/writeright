@@ -159,7 +159,6 @@ public final class FastTypoCorrector {
         "bvackground": "background",
         "magsapce": "MagSafe",
         "magsfe": "MagSafe",
-        "mac": "Mac",
         "ipad": "iPad",
         "iphone": "iPhone",
         "becuase": "because",
@@ -226,11 +225,9 @@ public final class FastTypoCorrector {
         "peple": "people",
         "peopel": "people",
         "naem": "name",
-        "voce": "voice",
         "ovice": "voice",
         "alwyas": "always",
         "alwasy": "always",
-        "instal": "install",
         "isntall": "install",
         "instlal": "install",
         "upadte": "update",
@@ -437,7 +434,9 @@ public final class FastTypoCorrector {
         "MAC", "IOS", "AWS", "GCP", "NAS", "RAID", "UPS", "LED", "LCD", "OLED", "HDR",
         "MB", "GB", "TB", "KB", "MS", "HZ", "GHZ", "MHZ", "KW", "MW", "WH", "KWH",
         "AM", "PM", "EST", "PST", "PDT", "EDT", "UTC", "GMT",
-        "CEO", "CTO", "CFO", "COO", "VP", "FAQ", "FYI", "ASAP", "ETA", "TBD", "WIP"
+        "CEO", "CTO", "CFO", "COO", "VP", "FAQ", "FYI", "ASAP", "ETA", "TBD", "WIP",
+        // Acronyms whose lowercase form is a typo in the table above ("hsa" -> "has")
+        "HSA", "NAD", "ONT"
     ]
 
     public static let invertedCaseBrands: Set<String> = [

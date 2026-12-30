@@ -272,6 +272,14 @@ public final class LocalGrammarLLM {
         guard original != corrected else { return corrected }
         let protectedLower = Set(protectedWords.map { $0.lowercased() })
         let segments = WordDiff.diff(original: original, corrected: corrected)
+        // Words the model's answer still contains. A protected word that is still there was kept
+        // (moved, or only re-capitalised next to an inserted word): putting the original back as well
+        // would leave it in the sentence twice.
+        let keptLower = Set(
+            corrected
+                .split(whereSeparator: { $0.isWhitespace })
+                .map { $0.trimmingCharacters(in: .punctuationCharacters).lowercased() }
+        )
 
         var rebuilt = ""
         var i = 0
@@ -298,7 +306,8 @@ public final class LocalGrammarLLM {
                        addIsSingleToken,
                        !remCore.isEmpty,
                        remCore != addCore,
-                       protectedLower.contains(remCore)
+                       protectedLower.contains(remCore),
+                       !keptLower.contains(remCore)
                     {
                         rebuilt += removedText
                     } else {
@@ -309,7 +318,10 @@ public final class LocalGrammarLLM {
                     // Pure deletion: keep original if it was a single protected word
                     let remTrim = seg.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let remCore = remTrim.trimmingCharacters(in: .punctuationCharacters).lowercased()
-                    if !remTrim.contains(where: { $0.isWhitespace }) && protectedLower.contains(remCore) {
+                    if !remTrim.contains(where: { $0.isWhitespace })
+                        && protectedLower.contains(remCore)
+                        && !keptLower.contains(remCore)
+                    {
                         rebuilt += seg.text
                     }
                     i += 1
