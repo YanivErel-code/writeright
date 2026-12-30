@@ -24,7 +24,7 @@ final class ModelStartTests: XCTestCase {
         use strict;
         use IO::Socket::INET;
         open(my $log, '>>', '\(log)') or exit 4;
-        print $log join(' ', @ARGV), "\\n";
+        print $log join(' ', 'metal=' . ($ENV{GGML_METAL_DEVICES} // 'unset'), @ARGV), "\\n";
         close $log;
         my $what = (join(' ', @ARGV) =~ /--device none/) ? '\(main.rawValue)' : '\(graphics.rawValue)';
         if ($what eq 'fails') { print STDERR "stand-in: no command queue\\n"; exit 1; }
@@ -47,7 +47,7 @@ final class ModelStartTests: XCTestCase {
         let manager: LlamaServerManager
         let log: String
 
-        /// The argument list of every start so far.
+        /// The setting for the graphics processor and the argument list of every start so far.
         var starts: [String] {
             ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "")
                 .split(separator: "\n").map(String.init)
@@ -105,6 +105,14 @@ final class ModelStartTests: XCTestCase {
         XCTAssertTrue(graphics.joined(separator: " ").contains("--host 127.0.0.1 --port 1234"))
     }
 
+    func testEnvironmentIsMinimalAndLeavesTheGraphicsProcessorAloneOnTheMainOne() {
+        let parent = ["HOME": "/h", "PATH": "/bin", "LLAMA_ARG_NGL": "1", "DYLD_INSERT_LIBRARIES": "x", "GGML_METAL_DEVICES": "3"]
+        let graphics = LlamaServerManager.serverEnvironment(parent: parent, apiKey: "k", device: .graphicsProcessor)
+        XCTAssertEqual(graphics, ["HOME": "/h", "PATH": "/bin", "LLAMA_API_KEY": "k"])
+        let main = LlamaServerManager.serverEnvironment(parent: parent, apiKey: "k", device: .mainProcessor)
+        XCTAssertEqual(main, ["HOME": "/h", "PATH": "/bin", "LLAMA_API_KEY": "k", "GGML_METAL_DEVICES": "0"])
+    }
+
     // MARK: - Starts with a stand-in server
 
     @MainActor
@@ -127,7 +135,9 @@ final class ModelStartTests: XCTestCase {
         let starts = stand.starts
         XCTAssertEqual(starts.count, 2)
         XCTAssertTrue(starts.first?.hasSuffix("-ngl 99") ?? false, "\(starts)")
+        XCTAssertTrue(starts.first?.hasPrefix("metal=unset ") ?? false, "\(starts)")
         XCTAssertTrue(starts.last?.hasSuffix("--device none") ?? false, "\(starts)")
+        XCTAssertTrue(starts.last?.hasPrefix("metal=0 ") ?? false, "\(starts)")
 
         // Asked again while it runs, it stays as it is
         await stand.manager.ensureRunning()
@@ -224,6 +234,7 @@ final class ModelStartTests: XCTestCase {
         for state in [LlamaServerState.failed("x"), .stopped, .preparing, .downloading(progress: 0.1, detail: "x")] {
             XCTAssertFalse(headline(state).title.contains("Active"))
             XCTAssertTrue(headline(state).detail.contains("typos are still fixed"))
+            XCTAssertTrue(headline(state).detail.contains("Sentences are not checked"))
             // With the typo fixer switched off nothing at all is corrected
             XCTAssertFalse(headline(state, fixesTypos: false).detail.contains("typos"))
         }

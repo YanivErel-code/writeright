@@ -309,9 +309,33 @@ public final class LlamaServerManager: ObservableObject {
         ]
         switch device {
         case .graphicsProcessor: return common + ["-ngl", "99"]
-        // "-ngl 0" would still set up the graphics processor, which is what failed.
+        // Not "-ngl 0", which leaves the graphics processor in use for parts of the work.
         case .mainProcessor: return common + ["--device", "none"]
         }
+    }
+
+    /// A minimal environment built from scratch: llama-server reads LLAMA_ARG_* and LLAMA_API_KEY
+    /// from its environment, so values the user set for their own llama.cpp (or DYLD_* variables)
+    /// must not reconfigure this server.
+    nonisolated static func serverEnvironment(
+        parent: [String: String],
+        apiKey: String,
+        device: ComputeDevice
+    ) -> [String: String] {
+        var env: [String: String] = [:]
+        for name in ["PATH", "HOME", "TMPDIR", "USER", "LOGNAME", "LANG"] {
+            if let value = parent[name] {
+                env[name] = value
+            }
+        }
+        // The key goes through the environment, not the argument list, which any process can read.
+        env["LLAMA_API_KEY"] = apiKey
+        if device == .mainProcessor {
+            // "--device none" alone still has the graphics code translated at the start, and that
+            // may be the very thing that does not come to an end.
+            env["GGML_METAL_DEVICES"] = "0"
+        }
+        return env
     }
 
     private enum StartOutcome {
@@ -342,19 +366,11 @@ public final class LlamaServerManager: ObservableObject {
         if let runtimeDirectoryPath {
             proc.currentDirectoryURL = URL(fileURLWithPath: runtimeDirectoryPath, isDirectory: true)
         }
-        // A minimal environment built from scratch: llama-server reads LLAMA_ARG_* and LLAMA_API_KEY
-        // from its environment, so values the user set for their own llama.cpp (or DYLD_* variables)
-        // must not reconfigure this server.
-        let parentEnvironment = ProcessInfo.processInfo.environment
-        var env: [String: String] = [:]
-        for name in ["PATH", "HOME", "TMPDIR", "USER", "LOGNAME", "LANG"] {
-            if let value = parentEnvironment[name] {
-                env[name] = value
-            }
-        }
-        // The key goes through the environment, not the argument list, which any process can read.
-        env["LLAMA_API_KEY"] = key
-        proc.environment = env
+        proc.environment = Self.serverEnvironment(
+            parent: ProcessInfo.processInfo.environment,
+            apiKey: key,
+            device: device
+        )
         proc.standardOutput = FileHandle.nullDevice
 
         let errPipe = Pipe()

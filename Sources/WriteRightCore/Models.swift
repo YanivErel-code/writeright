@@ -279,8 +279,8 @@ public struct AppStatusHeadline: Equatable, Sendable {
         // fixer works without it. A start is over in a moment (one that is not turns into
         // `.preparing`), and does not change the headline.
         let withoutModel = fixesTypos
-            ? "Obvious typos are still fixed as you type. Sentences are not checked until the model runs."
-            : "Nothing is corrected until the model runs."
+            ? "Obvious typos are still fixed. Sentences are not checked until it runs."
+            : "Nothing is corrected until it runs."
         switch model {
         case .stopped, .failed:
             return AppStatusHeadline(tone: .modelMissing, title: "Language Model Not Running", detail: withoutModel)
