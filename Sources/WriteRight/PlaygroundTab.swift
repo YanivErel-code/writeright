@@ -89,7 +89,7 @@ struct PlaygroundTab: View {
 
             if session.suggestion != nil {
                 badgeButton
-                    .padding(10)
+                    .padding(2)
             }
         }
     }
@@ -128,7 +128,9 @@ struct PlaygroundTab: View {
             let mouse = NSEvent.mouseLocation
             popCard(near: CGRect(x: mouse.x - 34, y: mouse.y - 16, width: 68, height: 32))
         }) {
+            // Room for the badge's shadow inside the button, so it is not cut off at the edges.
             SuggestionBadge(count: 1)
+                .padding(8)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Show the suggestion")

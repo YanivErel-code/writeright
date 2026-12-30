@@ -36,6 +36,12 @@ enum FloatingStyle {
 struct SuggestionBadge: View {
     let count: Int
 
+    /// Close to a capsule. A rounded rectangle is used because it draws cleanly over the text view
+    /// of the Playground too.
+    private var outline: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "sparkle")
@@ -51,10 +57,10 @@ struct SuggestionBadge: View {
         .padding(.leading, 9)
         .padding(.trailing, 5)
         .padding(.vertical, 5)
-        .background(FloatingStyle.surface, in: Capsule())
-        .overlay(Capsule().strokeBorder(FloatingStyle.hairline, lineWidth: 1))
+        .background(FloatingStyle.surface, in: outline)
+        .overlay(outline.strokeBorder(FloatingStyle.hairline, lineWidth: 1))
         .shadow(color: Color.black.opacity(0.16), radius: 6, x: 0, y: 2)
-        .contentShape(Capsule())
+        .contentShape(outline)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(count <= 1 ? "1 suggestion" : "\(count) suggestions")
     }
