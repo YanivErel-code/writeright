@@ -7,6 +7,8 @@
 # framework and its helpers) states the oldest macOS it was built for. This reads that from each
 # of them, every architecture of a universal file included, and fails, naming the files, if one
 # asks for a newer macOS than the version given, or states none. --table prints one row per file.
+# It also fails on what it could not vouch for: a link that leads out of the folder, and a static
+# library (a file for building with, which has no place in an app).
 #
 # scripts/package_dmg.sh runs it on each app it builds: the app promises a minimum macOS in its
 # Info.plist, and a single bundled file built for a newer system would break that promise only
@@ -53,10 +55,23 @@ minimums_of() {
 CHECKED=0
 NEWEST="0"
 PROBLEMS=()
+REAL_TARGET="$(cd "$TARGET" && pwd -P)"
 while IFS= read -r -d '' FILE; do
-  [[ "$(file -b "$FILE")" == *"Mach-O"* ]] || continue
-  CHECKED=$((CHECKED + 1))
   NAME="${FILE#"${TARGET}/"}"
+  if [[ -L "$FILE" ]]; then
+    POINTS_TO="$(realpath "$FILE" 2>/dev/null || true)"
+    if [[ "$POINTS_TO" != "$REAL_TARGET" && "$POINTS_TO" != "$REAL_TARGET"/* ]]; then
+      PROBLEMS+=("${NAME} is a link that leads outside (to $(readlink "$FILE"))")
+    fi
+    continue
+  fi
+  KIND="$(file -b "$FILE")"
+  if [[ "$KIND" == *"ar archive"* ]]; then
+    PROBLEMS+=("${NAME} is a static library")
+    continue
+  fi
+  [[ "$KIND" == *"Mach-O"* ]] || continue
+  CHECKED=$((CHECKED + 1))
   MINIMUMS="$(minimums_of "$FILE" | sort -u | tr '\n' ' ' | sed 's/ $//')"
   if [[ "$TABLE" == "1" ]]; then
     printf '%-8s %s\n' "${MINIMUMS:-none}" "$NAME"
@@ -73,9 +88,9 @@ while IFS= read -r -d '' FILE; do
       PROBLEMS+=("${NAME} needs macOS ${MINIMUM}")
     fi
   done
-done < <(find "$TARGET" -type f -print0)
+done < <(find "$TARGET" \( -type f -o -type l \) -print0)
 
-if [[ "$CHECKED" == "0" ]]; then
+if [[ "$CHECKED" == "0" && ${#PROBLEMS[@]} -eq 0 ]]; then
   echo "ERROR: no program or library found in ${TARGET}." >&2
   exit 1
 fi
@@ -84,7 +99,9 @@ if [[ ${#PROBLEMS[@]} -gt 0 ]]; then
   for PROBLEM in "${PROBLEMS[@]}"; do
     echo "       ${PROBLEM}" >&2
   done
-  echo "       Build those files for macOS ${FLOOR}, or raise the minimum (WRITERIGHT_MIN_MACOS)." >&2
+  if [[ "${PROBLEMS[*]}" == *" needs macOS "* ]]; then
+    echo "       Build those files for macOS ${FLOOR}, or raise the minimum (WRITERIGHT_MIN_MACOS)." >&2
+  fi
   exit 1
 fi
 echo "    Minimum macOS ${FLOOR}: ${CHECKED} programs and libraries checked, the newest requirement among them is macOS ${NEWEST}."
