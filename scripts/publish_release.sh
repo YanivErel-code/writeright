@@ -75,6 +75,11 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$BUILD_NUMBER" =~ ^[0-9]+$ 
   echo "ERROR: ${BUILD_INFO} does not name a version and build number." >&2
   exit 1
 fi
+# The release notes promise this macOS. Without the line they would promise a guess.
+if [[ ! "$MIN_MACOS" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+  echo "ERROR: ${BUILD_INFO} does not name the minimum macOS. Re-run ./scripts/package_dmg.sh." >&2
+  exit 1
+fi
 if ! grep -q '^updater: Sparkle ' "$BUILD_INFO"; then
   echo "ERROR: The DMGs in dist/ were built without the updater (a self-signed build). A release" >&2
   echo "       needs a Developer ID build, otherwise the copies people install can never update." >&2
@@ -86,10 +91,10 @@ if [[ "$TAG" != "v${VERSION}" ]]; then
   exit 1
 fi
 
-# Everything that ends up inside the app. Commits made after the build may change other files
-# (README, SECURITY.md, CHANGELOG.md, the release scripts, tests) without a rebuild; the release tag
-# still goes on the built commit.
-PACKAGED_PATHS=(Package.swift Package.resolved Sources scripts/package_dmg.sh scripts/make_icon.swift LICENSE NOTICE licenses)
+# Everything that ends up inside the app or decides what does. Commits made after the build may
+# change other files (README, SECURITY.md, CHANGELOG.md, the other release scripts, tests) without a
+# rebuild; the release tag still goes on the built commit.
+PACKAGED_PATHS=(Package.swift Package.resolved Sources scripts/package_dmg.sh scripts/build_llama_runtime.sh scripts/check_min_macos.sh scripts/make_icon.swift LICENSE NOTICE licenses)
 if [[ "$BUILT_FROM" != "$(git rev-parse HEAD)" ]]; then
   if ! git merge-base --is-ancestor "$BUILT_FROM" HEAD 2>/dev/null \
     || ! git diff --quiet "$BUILT_FROM" HEAD -- "${PACKAGED_PATHS[@]}"; then
@@ -172,7 +177,7 @@ echo "==> Creating GitHub Release ${TAG}..."
 NOTES="$(cat <<EOF
 **Designed and built by Yaniv Erel.**
 
-100% local, privacy-first macOS menu-bar and hover-to-pop writing assistant for Apple Silicon Macs (macOS ${MIN_MACOS:-15} or later).
+100% local, privacy-first macOS menu-bar and hover-to-pop writing assistant for Apple Silicon Macs (macOS ${MIN_MACOS} or later).
 
 **English only.** If you also write another language in Latin letters, switch off **Auto-fix obvious typos as I type** in Settings or pause WriteRight in that app.
 
