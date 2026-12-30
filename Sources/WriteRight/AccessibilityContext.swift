@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import IOKit
 import WriteRightCore
 
 public let kWriteRightEventTag: Int64 = 0x5752_4954
@@ -220,6 +221,22 @@ public enum AccessibilityContext {
             return .secure
         }
         return isEditableTextElement(role: role, element: element) ? .editableText : .other
+    }
+
+    /// The app that has switched secure keyboard entry on, when macOS names it. While it is on, no
+    /// key press reaches any other app.
+    public static func secureInputHolder() -> NSRunningApplication? {
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        defer { IOObjectRelease(root) }
+        guard let sessions = IORegistryEntryCreateCFProperty(
+            root, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0
+        )?.takeRetainedValue() as? [[String: Any]] else { return nil }
+        for session in sessions {
+            if let pid = (session["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, pid > 0 {
+                return NSRunningApplication(processIdentifier: pid)
+            }
+        }
+        return nil
     }
 
     public static func isSecureInputActive() -> Bool {

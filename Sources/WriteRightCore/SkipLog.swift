@@ -50,7 +50,7 @@ public enum SkipReason: String, CaseIterable, Sendable {
                 + "would replace."
         case .secureInput:
             return "While a password field is active, or an app keeps secure keyboard entry on, macOS hides all typing "
-                + "from WriteRight, in every app."
+                + "from WriteRight. In Terminal and iTerm this is a setting: Secure Keyboard Entry, in the app's own menu."
         case .inputMethod:
             return "With an input method the keys pressed are not the text that is written, so nothing is corrected."
         case .listenerRestarted:

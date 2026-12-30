@@ -37,6 +37,7 @@ The README's **Privacy & safety** section describes the behaviour. In short:
 
 ## Known limits
 
+- While an app holds secure keyboard entry (any password field; Terminal and iTerm for as long as their **Secure Keyboard Entry** setting is on), macOS delivers no key press to WriteRight. That is the protection working as intended, and WriteRight does not try to get around it: it shows a notice that names the app.
 - **Terminals that do not expose their text through Accessibility.** WriteRight cannot see there whether what you type is shown on screen. A hidden prompt (password, token) started by a program that is not on its list of commands that ask for secrets is treated as ordinary typing: it can be corrected, sent to the local model and shown in a suggestion card. The README says so and advises pausing WriteRight in such a terminal. A report of the same thing in a terminal that does expose its text, or after a command on the list, is very welcome.
 - **English only.** Words of other languages written in Latin letters can be changed by the live typo fixer. That is a known limit, not a security problem.
 

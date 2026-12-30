@@ -241,7 +241,14 @@ final class UpdateController: NSObject, ObservableObject {
 
     private func installQuietlyIfNobodyIsTyping() {
         guard heldInstall != nil, preference.installsByItself else { return }
-        let sinceLastKey = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
+        // The update test cannot wait for whoever is working at the Mac to stop typing. A copy with
+        // a test identifier (never the real app) can be told that nobody types. Every other
+        // condition still applies.
+        let nobodyTypesForTest = Bundle.main.bundleIdentifier != AppSettings.productionBundleIdentifier
+            && defaults.bool(forKey: "wr.test.nobodyTypes")
+        let sinceLastKey = nobodyTypesForTest
+            ? UpdateInstallPolicy.quietSeconds
+            : CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown)
         guard UpdateInstallPolicy.mayInstallNow(
             secondsSinceLastKeyPress: sinceLastKey,
             ownWindowOpen: ownWindowIsOpen(),

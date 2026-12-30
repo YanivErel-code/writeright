@@ -166,13 +166,19 @@ public struct AppStatusHeadline: Equatable, Sendable {
         case active
         case paused
         case needsPermission
+        /// Switched on and allowed, but macOS is hiding the typing (see `HiddenTypingNotice`).
+        case typingHidden
     }
 
     public let tone: Tone
     public let title: String
     public let detail: String
 
-    public static func make(accessibilityGranted: Bool, isEnabled: Bool) -> AppStatusHeadline {
+    public static func make(
+        accessibilityGranted: Bool,
+        isEnabled: Bool,
+        hiddenTyping: HiddenTypingNotice? = nil
+    ) -> AppStatusHeadline {
         if !accessibilityGranted {
             return AppStatusHeadline(
                 tone: .needsPermission,
@@ -186,6 +192,10 @@ public struct AppStatusHeadline: Equatable, Sendable {
                 title: "Paused",
                 detail: "WriteRight is switched off: it reads nothing and changes nothing. Turn it on in Settings or from the menu bar icon."
             )
+        }
+        // "Active" would be untrue while no key reaches WriteRight.
+        if let hiddenTyping {
+            return AppStatusHeadline(tone: .typingHidden, title: hiddenTyping.title, detail: hiddenTyping.detail)
         }
         return AppStatusHeadline(
             tone: .active,

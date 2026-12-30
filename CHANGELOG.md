@@ -2,6 +2,11 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.2.1
+
+- **WriteRight says so when macOS hides your typing from it.** With **Secure Keyboard Entry** switched on in Terminal or iTerm (the app's own menu), macOS shows what you type there to no other app. WriteRight then corrected nothing in the terminal and gave no reason, while its window said "Active Everywhere". Now the window and the menu-bar menu name the app and the setting, and **History → Not Corrected** gets a row. Switching the setting off is your decision: it also protects passwords typed in the terminal from other apps.
+- The same notice appears when another app keeps secure keyboard entry on for longer than a password field needs, which stops corrections in every app.
+
 ## 1.2.0
 
 **WriteRight now updates itself.**

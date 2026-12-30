@@ -109,8 +109,13 @@ scenario() {
   if [[ -n "${PLANTED_FAILURE_DATE:-}" ]]; then
     defaults write "$TEST_ID" SUInitialFailedFeedSigningValidationDate -date "$PLANTED_FAILURE_DATE"
   fi
-  # Start without a window, like the start after an automatic update.
-  defaults write "$TEST_ID" wr.update.quietRelaunchUntil -float "$(( $(date +%s) + 120 ))"
+  # Somebody may be working at this Mac: the copy opens no window and asks no question by itself,
+  # at this start and at every restart during the scenario. (Only a copy with a test identifier
+  # reads this switch.)
+  defaults write "$TEST_ID" wr.test.staysHidden -bool YES
+  # An automatic install waits until nobody has typed for half a minute. The test must not depend
+  # on that person: the copy is told that nobody types. (The rule itself has unit tests.)
+  defaults write "$TEST_ID" wr.test.nobodyTypes -bool YES
   REQUESTS_BEFORE="$(wc -l < "${WORK}/http.log" | tr -d ' ')"
   SCENARIO_START="$(date '+%Y-%m-%d %H:%M:%S')"
   sleep 1
@@ -242,9 +247,10 @@ expect_updated 120
 for step in "checking" "installing ${NEW_VERSION}"; do
   update_log | grep -qF "$step" && pass "went through \"$step\"" || fail "never reached \"$step\""
 done
-# The person pressed the button, so this reopening is not a quiet one: the window comes back.
+# The person pressed the button, so this reopening is not a quiet one: the app would show its
+# window again (the copy under test is told to keep it closed, see "scenario").
 update_log | grep -qF "quiet start, version ${NEW_VERSION}" \
-  && fail "the reopened copy hid its window after an update the person asked for" || pass "the reopened copy shows its window again"
+  && fail "the reopened copy took this for a quiet restart after an update the person asked for" || pass "the reopened copy does not take it for a quiet restart"
 
 # 4 -------------------------------------------------------------------------------------------
 scenario "4. The Check button on the newest version" new 0 0 check

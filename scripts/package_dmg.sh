@@ -8,9 +8,9 @@ APP_NAME="WriteRight"
 # A test copy is packaged under a sub-identifier (com.yaniverel.writeright.<name>): it then keeps its
 # settings, models and server record apart from the installed app.
 BUNDLE_ID="${WRITERIGHT_BUNDLE_ID:-com.yaniverel.writeright}"
-APP_VERSION="${WRITERIGHT_VERSION:-1.2.0}"
+APP_VERSION="${WRITERIGHT_VERSION:-1.2.1}"
 # The build number is what the updater compares. It must go up with every release.
-APP_BUILD="${WRITERIGHT_BUILD:-4}"
+APP_BUILD="${WRITERIGHT_BUILD:-5}"
 
 # In-app updates. The two apps read different feeds, so each is updated with its own kind:
 #   WriteRight.dmg       -> ${UPDATE_FEED_BASE}/appcast.xml

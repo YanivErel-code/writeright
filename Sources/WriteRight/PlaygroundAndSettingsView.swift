@@ -311,13 +311,14 @@ public struct PlaygroundAndSettingsView: View {
     private var statusHeader: some View {
         let headline = AppStatusHeadline.make(
             accessibilityGranted: controller.isAccessibilityGranted,
-            isEnabled: settings.isEnabled
+            isEnabled: settings.isEnabled,
+            hiddenTyping: controller.hiddenTyping
         )
         let dotColor: Color = {
             switch headline.tone {
             case .active: return .green
             case .paused: return .gray
-            case .needsPermission: return .orange
+            case .needsPermission, .typingHidden: return .orange
             }
         }()
         return VStack(spacing: 10) {

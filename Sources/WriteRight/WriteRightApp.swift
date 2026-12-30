@@ -47,7 +47,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         isQuietRelaunch = UpdateLaunchNotes.consumeQuietRelaunch(in: .standard)
 
         llamaManager.confirmModelDownload = { [weak self] in
-            guard let self, !self.isQuietRelaunch else { return false }
+            guard let self, !self.isQuietRelaunch, !self.staysHiddenForTest else { return false }
             return self.confirmModelDownload()
         }
 
@@ -82,9 +82,17 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         // an automatic update.
         if isQuietRelaunch {
             updates.noteQuietStart()
-        } else if !isLaunchedAsLoginItem() {
+        } else if !isLaunchedAsLoginItem() && !staysHiddenForTest {
             openPlaygroundWindow()
         }
+    }
+
+    /// `scripts/test_update_flow.sh` starts and restarts copies of the app while somebody may be
+    /// working at the Mac. Such a copy, which has an identifier of its own and is never the real
+    /// app, is told to open no window and ask no question by itself.
+    private var staysHiddenForTest: Bool {
+        Bundle.main.bundleIdentifier != AppSettings.productionBundleIdentifier
+            && UserDefaults.standard.bool(forKey: "wr.test.staysHidden")
     }
 
     private func confirmModelDownload() -> Bool {
@@ -195,6 +203,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
             statusText = "Paused"
         } else if !controller.isAccessibilityGranted {
             statusText = "Needs Accessibility Permission"
+        } else if let hidden = controller.hiddenTyping {
+            statusText = hidden.menuLine
         } else {
             statusText = "Active · \(llamaManager.state.statusText)"
         }

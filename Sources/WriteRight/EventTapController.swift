@@ -2,12 +2,15 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import Combine
+import os
 import WriteRightCore
 
 @MainActor
 public final class EventTapController: ObservableObject {
     @Published public private(set) var isAccessibilityGranted: Bool = false
     @Published public private(set) var isTapActive: Bool = false
+    /// Set while macOS hides the typing from WriteRight (see `HiddenTypingNotice`).
+    @Published public private(set) var hiddenTyping: HiddenTypingNotice?
     @Published public private(set) var frontmostAppName: String = ""
     @Published public private(set) var frontmostBundleId: String = ""
     @Published public private(set) var typosFixedCount: Int = 0
@@ -176,6 +179,41 @@ public final class EventTapController: ObservableObject {
         }
         // The notification about a changed keyboard layout can be missed as well.
         inputSource.refresh()
+        refreshHiddenTyping()
+    }
+
+    private var hiddenTypingWatch = HiddenTypingWatch()
+    private static let statusLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "WriteRight",
+        category: "status"
+    )
+
+    /// While an app holds secure keyboard entry, no key press reaches this class at all, so nothing
+    /// in the key path can notice it. Looked at here, on the timer, instead.
+    private func refreshHiddenTyping() {
+        let on = settings.isEnabled && IsSecureEventInputEnabled()
+        let holder = on ? AccessibilityContext.secureInputHolder() : nil
+        let began = hiddenTypingWatch.update(
+            secureInputOn: on,
+            holderBundleId: holder?.bundleIdentifier,
+            holderName: holder?.localizedName,
+            holderIsPaused: settings.isAppIgnored(holder?.bundleIdentifier)
+        )
+        let notice = hiddenTypingWatch.notice
+        guard notice != hiddenTyping else { return }
+        hiddenTyping = notice
+        guard let notice else {
+            Self.statusLog.notice("typing is visible again")
+            return
+        }
+        // App names only, as everywhere in the log.
+        Self.statusLog.notice(
+            "typing is hidden by \(notice.appName.isEmpty ? "an app" : notice.appName, privacy: .public)\(notice.isTerminal ? " (Secure Keyboard Entry)" : "", privacy: .public)"
+        )
+        if began {
+            // One row in "Not Corrected" when it begins, not one for every look.
+            skipLog.note(.secureInput, appName: notice.appName.isEmpty ? frontmostAppName : notice.appName)
+        }
     }
 
     private func bindExternalPillCallbacks() {
@@ -200,7 +238,11 @@ public final class EventTapController: ObservableObject {
     /// True while a terminal is in front and a line is being typed or edited there. A restart of
     /// WriteRight at that moment would forget what the line began with.
     var hasOpenTerminalLine: Bool {
-        buffer.isTerminalApp && (!buffer.text.isEmpty || buffer.lineTainted)
+        // Without a working listener, or while macOS hides the typing, WriteRight knows nothing
+        // about the line: there is nothing a restart could lose, and no Return that would ever
+        // be seen to end the wait.
+        guard isTapActive, hiddenTyping == nil else { return false }
+        return buffer.isTerminalApp && (!buffer.text.isEmpty || buffer.lineTainted)
     }
 
     private func updateFrontmostApp(_ app: NSRunningApplication?) {
