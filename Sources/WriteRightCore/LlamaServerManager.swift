@@ -1,19 +1,51 @@
 import Foundation
 import Combine
+import Darwin
 
+/// Runs the local llama.cpp server that proofreads text.
+///
+/// Everything the user writes is sent to this server, so the app only ever talks to a server it
+/// started itself:
+/// - it never adopts a server that is already listening (another local process could sit on the port
+///   and collect every sentence);
+/// - it marks the server ready only once its own child process holds the listening socket;
+/// - each start generates a random API key, so no other local program or web page can use the server
+///   or read what it is processing;
+/// - requests stop as soon as the child exits.
 @MainActor
 public final class LlamaServerManager: ObservableObject {
     @Published public private(set) var state: LlamaServerState = .stopped
     @Published public private(set) var isUsingAppleIntelligence: Bool = false
 
-    public private(set) var port: Int
+    /// Port the app's own server listens on. This is the preferred port unless something else holds it.
+    @Published public private(set) var port: Int
     public private(set) var modelPath: String
     public let binaryPath: String
     public let runtimeDirectoryPath: String?
 
+    /// Secret for the current server process; empty while no server is running.
+    public private(set) var apiKey: String = ""
+
+    /// True while the app's own server process is alive and ready. Text is only sent when this holds.
+    public var isServing: Bool {
+        state.isReady && !isUsingAppleIntelligence && (process?.isRunning ?? false)
+    }
+
+    private var preferredPort: Int
+    private let stateDirectory: String
     private var process: Process?
-    private var startedByUs: Bool = false
+    private var runningModelPath: String?
+    private var startGeneration: Int = 0
     private var stderrBuffer: String = ""
+
+    /// Loopback requests must never be handed to a proxy (a system proxy or PAC file could otherwise
+    /// forward the user's text off the machine).
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 1.5
+        return URLSession(configuration: config)
+    }()
 
     public static func resolveBundledRuntime() -> (binary: String, runtimeDir: String?) {
         let bundleURL = Bundle.main.bundleURL
@@ -22,15 +54,25 @@ public final class LlamaServerManager: ObservableObject {
         if FileManager.default.isExecutableFile(atPath: bundledBin) {
             return (bundledBin, runtimeDir.path)
         }
+        #if DEBUG
+        // Development builds run outside an app bundle and use the Homebrew llama.cpp.
         return ("/opt/homebrew/bin/llama-server", nil)
+        #else
+        // A released app only ever runs the runtime it was shipped and signed with. If that is
+        // missing, say so instead of running whatever llama-server happens to be installed.
+        return (bundledBin, nil)
+        #endif
     }
 
     public init(
         port: Int = AppSettings.defaultServerPort,
         modelPath: String = AppSettings.defaultModelPath,
-        binaryPath: String? = nil
+        binaryPath: String? = nil,
+        stateDirectory: String = AppSettings.appSupportRunDirectory
     ) {
         self.port = port
+        self.preferredPort = port
+        self.stateDirectory = stateDirectory
         self.modelPath = modelPath
         if let binaryPath {
             self.binaryPath = binaryPath
@@ -51,14 +93,11 @@ public final class LlamaServerManager: ObservableObject {
         settings: AppSettings? = nil,
         downloader: ModelDownloader? = nil
     ) async {
-        let fm = FileManager.default
-
         // 1. Explicit Apple Intelligence mode
         if engineMode == .appleIntelligence {
             let appleReady = await AppleFoundationGrammarEngine.probeAvailability(forceRefresh: true)
             if appleReady {
                 stop()
-                stopStaleServerOnWriteRightPortOnly()
                 isUsingAppleIntelligence = true
                 state = .ready(modelName: "Apple Intelligence · Built-in 0 MB")
                 return
@@ -71,16 +110,7 @@ public final class LlamaServerManager: ObservableObject {
         }
 
         // 2. Check for an existing bundled or installed local GGUF model (fastest: ~46 ms on Metal GPU)
-        var resolvedLocalModel: String?
-        if fm.fileExists(atPath: modelPath) {
-            resolvedLocalModel = modelPath
-        } else if let bundled = AppSettings.bundledModelPath(), fm.fileExists(atPath: bundled) {
-            resolvedLocalModel = bundled
-        } else if let existing = AppSettings.availableModels().first(where: { fm.fileExists(atPath: $0) }) {
-            resolvedLocalModel = existing
-        }
-
-        if let resolvedLocalModel {
+        if let resolvedLocalModel = installedLocalModelPath() {
             isUsingAppleIntelligence = false
             modelPath = resolvedLocalModel
             settings?.modelPath = resolvedLocalModel
@@ -90,38 +120,49 @@ public final class LlamaServerManager: ObservableObject {
 
         isUsingAppleIntelligence = false
 
-        // 3. Lite DMG fallback when no local GGUF is installed yet: download Gemma 3 1B
-        if let downloader {
-            state = .downloading(progress: 0, detail: "Downloading \(ModelDownloader.defaultLiteModel.displayName)...")
-            if let downloadedPath = await downloader.download(ModelDownloader.defaultLiteModel) {
-                modelPath = downloadedPath
-                settings?.modelPath = downloadedPath
-            } else {
-                state = .failed(downloader.errorMessage ?? "Model download canceled")
-                return
-            }
+        // 3. No local GGUF is installed yet (Lite DMG). Download one only when the caller passed a
+        //    downloader, which the app does only after the user agreed to the download.
+        guard let downloader else {
+            state = .failed("No language model installed. Download one in Settings, or switch to Apple Intelligence.")
+            return
         }
+        state = .downloading(progress: 0, detail: "Downloading \(ModelDownloader.defaultLiteModel.displayName)...")
+        guard let downloadedPath = await downloader.download(ModelDownloader.defaultLiteModel) else {
+            state = .failed(downloader.errorMessage ?? "Model download canceled")
+            return
+        }
+        modelPath = downloadedPath
+        settings?.modelPath = downloadedPath
 
         await ensureRunning()
+    }
+
+    /// The local model that would be used right now, or nil when none is installed (Lite build before
+    /// its first download).
+    public func installedLocalModelPath() -> String? {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: modelPath) {
+            return modelPath
+        }
+        if let bundled = AppSettings.bundledModelPath(), fm.fileExists(atPath: bundled) {
+            return bundled
+        }
+        return AppSettings.availableModels().first(where: { fm.fileExists(atPath: $0) })
     }
 
     public func ensureRunning() async {
         let modelName = AppSettings.displayName(forModelPath: modelPath)
 
-        // Reuse an already-healthy server on our dedicated port ONLY if it's serving the same model filename
-        if await isHealthy(matchingModelPath: modelPath) {
+        // Our own server is already up with this model
+        if let running = process, running.isRunning, runningModelPath == modelPath, await isHealthy() {
             state = .ready(modelName: modelName)
             return
         }
 
-        // If an older server on our dedicated WriteRight port (18495) is serving a different model, stop it cleanly
-        if await isHealthy(matchingModelPath: nil) {
-            if startedByUs {
-                stop()
-            } else {
-                stopStaleServerOnWriteRightPortOnly()
-            }
-        }
+        startGeneration &+= 1
+        let generation = startGeneration
+        stop()
+        terminateLeftoverServer()
 
         let fm = FileManager.default
         guard fm.isExecutableFile(atPath: binaryPath) else {
@@ -132,28 +173,45 @@ public final class LlamaServerManager: ObservableObject {
             state = .failed("Model not found at \(modelPath)")
             return
         }
+        guard let chosenPort = Self.availableLoopbackPort(preferred: preferredPort) else {
+            state = .failed("No free local port for the grammar model")
+            return
+        }
 
         state = .starting
         stderrBuffer = ""
+        port = chosenPort
+        let key = Self.makeAPIKey()
+        apiKey = key
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
         proc.arguments = [
             "-m", modelPath,
             "--host", "127.0.0.1",
-            "--port", String(port),
+            "--port", String(chosenPort),
             "-c", "2048",
             "-np", "1",
             "--no-webui",
+            "--no-slots",
             "--reasoning-budget", "0",
             "-ngl", "99"
         ]
         if let runtimeDirectoryPath {
             proc.currentDirectoryURL = URL(fileURLWithPath: runtimeDirectoryPath, isDirectory: true)
         }
-        var env = ProcessInfo.processInfo.environment
-        env.removeValue(forKey: "GGML_BACKEND_PATH")
-        env.removeValue(forKey: "DYLD_LIBRARY_PATH")
+        // A minimal environment built from scratch: llama-server reads LLAMA_ARG_* and LLAMA_API_KEY
+        // from its environment, so values the user set for their own llama.cpp (or DYLD_* variables)
+        // must not reconfigure this server.
+        let parentEnvironment = ProcessInfo.processInfo.environment
+        var env: [String: String] = [:]
+        for name in ["PATH", "HOME", "TMPDIR", "USER", "LOGNAME", "LANG"] {
+            if let value = parentEnvironment[name] {
+                env[name] = value
+            }
+        }
+        // The key goes through the environment, not the argument list, which any process can read.
+        env["LLAMA_API_KEY"] = key
         proc.environment = env
         proc.standardOutput = FileHandle.nullDevice
 
@@ -161,7 +219,13 @@ public final class LlamaServerManager: ObservableObject {
         proc.standardError = errPipe
         errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
+            guard !data.isEmpty else {
+                // End of file (the server exited). Without this the handler is called in a tight
+                // loop forever and pins a CPU core.
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let chunk = String(data: data, encoding: .utf8) else { return }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.stderrBuffer += chunk
@@ -170,17 +234,26 @@ public final class LlamaServerManager: ObservableObject {
                 }
             }
         }
+        proc.terminationHandler = { [weak self] finished in
+            Task { @MainActor [weak self] in
+                self?.handleTermination(of: finished)
+            }
+        }
 
         do {
             try proc.run()
             self.process = proc
-            self.startedByUs = true
+            self.runningModelPath = modelPath
+            writePidFile(pid: proc.processIdentifier)
         } catch {
+            apiKey = ""
             state = .failed("Failed to launch llama-server: \(error.localizedDescription)")
             return
         }
 
         for _ in 0..<100 {
+            // A newer start request replaced this one (and stopped this process)
+            guard generation == startGeneration, self.process === proc else { return }
             if !proc.isRunning {
                 let tail = stderrBuffer
                     .split(separator: "\n")
@@ -188,17 +261,24 @@ public final class LlamaServerManager: ObservableObject {
                     .joined(separator: " | ")
                 state = .failed("llama-server exited (\(proc.terminationStatus)): \(tail)")
                 self.process = nil
-                self.startedByUs = false
+                self.runningModelPath = nil
+                self.apiKey = ""
+                removePidFile()
                 return
             }
-            if await isHealthy(matchingModelPath: nil) {
+            // Ready only when OUR child holds the listening socket. A health answer alone could come
+            // from any other process that grabbed the port first.
+            if Self.processIsListening(pid: proc.processIdentifier, port: chosenPort), await isHealthy() {
+                guard generation == startGeneration, self.process === proc, proc.isRunning else { return }
                 state = .ready(modelName: modelName)
                 return
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
 
-        state = .failed("Timed out waiting for llama-server on 127.0.0.1:\(port)")
+        guard generation == startGeneration, self.process === proc else { return }
+        stop()
+        state = .failed("Timed out waiting for llama-server on 127.0.0.1:\(chosenPort)")
     }
 
     public func restart(
@@ -211,18 +291,22 @@ public final class LlamaServerManager: ObservableObject {
         stop()
         self.modelPath = newModelPath
         if let newPort {
-            self.port = newPort
+            self.preferredPort = newPort
         }
         await ensureReady(engineMode: engineMode, settings: settings, downloader: downloader)
     }
 
     public func stop() {
-        guard startedByUs, let proc = process else {
+        guard let proc = process else {
             if case .starting = state {
                 state = .stopped
             }
             return
         }
+        // Clear first so the termination handler treats this exit as expected
+        process = nil
+        runningModelPath = nil
+        apiKey = ""
         if proc.isRunning {
             proc.terminate()
             let deadline = Date().addingTimeInterval(2.0)
@@ -233,63 +317,167 @@ public final class LlamaServerManager: ObservableObject {
                 kill(proc.processIdentifier, SIGKILL)
             }
         }
-        process = nil
-        startedByUs = false
+        removePidFile()
         state = .stopped
     }
 
-    /// Stops only a leftover llama-server bound strictly to WriteRight's dedicated port (e.g., 18495).
-    /// NEVER touches any other llama-server port on the system.
-    private func stopStaleServerOnWriteRightPortOnly() {
-        guard port == AppSettings.defaultServerPort else { return }
-        let lsof = Process()
-        lsof.executableURL = URL(fileURLWithPath: "/usr/sbin/lsof")
-        lsof.arguments = ["-t", "-iTCP:\(port)", "-sTCP:LISTEN"]
-        let pipe = Pipe()
-        lsof.standardOutput = pipe
-        lsof.standardError = FileHandle.nullDevice
-        do {
-            try lsof.run()
-            lsof.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            if let text = String(data: data, encoding: .utf8) {
-                for line in text.split(separator: "\n") {
-                    if let pid = Int32(line.trimmingCharacters(in: .whitespaces)) {
-                        kill(pid, SIGTERM)
-                    }
-                }
-                Thread.sleep(forTimeInterval: 0.4)
-            }
-        } catch {
-            // ignore
-        }
+    /// The server process ended on its own (crash, killed, out of memory).
+    private func handleTermination(of finished: Process) {
+        guard process === finished else { return }
+        guard state.isReady else { return } // the start loop reports failures while starting
+        process = nil
+        runningModelPath = nil
+        apiKey = ""
+        removePidFile()
+        state = .failed("Local AI stopped unexpectedly (exit \(finished.terminationStatus))")
     }
 
-    public func isHealthy(matchingModelPath expectedPath: String? = nil) async -> Bool {
+    public func isHealthy() async -> Bool {
         guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return false }
         var req = URLRequest(url: url)
         req.timeoutInterval = 1.5
         do {
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await session.data(for: req)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                 return false
             }
             guard let body = String(data: data, encoding: .utf8), body.contains("ok") else {
                 return false
             }
-            if let expectedPath, let propsURL = URL(string: "http://127.0.0.1:\(port)/props") {
-                var pReq = URLRequest(url: propsURL)
-                pReq.timeoutInterval = 1.5
-                if let (pData, _) = try? await URLSession.shared.data(for: pReq),
-                   let pStr = String(data: pData, encoding: .utf8)
-                {
-                    let expectedFile = (expectedPath as NSString).lastPathComponent
-                    return pStr.contains(expectedFile)
-                }
-            }
             return true
         } catch {
             return false
         }
+    }
+
+    // MARK: - Leftover server from a previous run
+
+    private var pidFilePath: String {
+        (stateDirectory as NSString).appendingPathComponent("llama-server.pid")
+    }
+
+    private func writePidFile(pid: pid_t) {
+        let fm = FileManager.default
+        try? fm.createDirectory(
+            atPath: stateDirectory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let resolved = URL(fileURLWithPath: binaryPath).resolvingSymlinksInPath().path
+        try? "\(pid)\n\(resolved)\n".write(toFile: pidFilePath, atomically: true, encoding: .utf8)
+    }
+
+    private func removePidFile() {
+        try? FileManager.default.removeItem(atPath: pidFilePath)
+    }
+
+    /// If the app crashed or was force-quit, its server keeps running with no owner. Stop exactly that
+    /// process: the PID this app recorded, still running the same llama-server binary, and orphaned.
+    /// Nothing else is ever signalled, whatever is listening on whichever port.
+    private func terminateLeftoverServer() {
+        defer { removePidFile() }
+        guard let contents = try? String(contentsOfFile: pidFilePath, encoding: .utf8) else { return }
+        let lines = contents.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        guard lines.count >= 2, let pid = pid_t(lines[0]), pid > 1 else { return }
+        guard Self.executablePath(ofPid: pid) == lines[1],
+              lines[1] == URL(fileURLWithPath: binaryPath).resolvingSymlinksInPath().path,
+              Self.parentPid(ofPid: pid) == 1
+        else { return }
+        kill(pid, SIGTERM)
+        let deadline = Date().addingTimeInterval(1.5)
+        while Self.executablePath(ofPid: pid) == lines[1] && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+
+    // MARK: - Process and socket checks
+
+    nonisolated static func makeAPIKey() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return (0..<32)
+            .map { _ in String(format: "%02x", UInt8.random(in: .min ... .max, using: &generator)) }
+            .joined()
+    }
+
+    /// The preferred port when it is free, otherwise a free port picked by the system.
+    nonisolated static func availableLoopbackPort(preferred: Int) -> Int? {
+        if (1...65535).contains(preferred), let port = bindLoopback(port: UInt16(preferred)) {
+            return port
+        }
+        return bindLoopback(port: 0)
+    }
+
+    /// Binds 127.0.0.1:`port` (0 = any free port), reports the bound port and releases it.
+    private nonisolated static func bindLoopback(port: UInt16) -> Int? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = port.bigEndian
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0 else { return nil }
+
+        var actual = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &actual) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(fd, $0, &length)
+            }
+        }
+        guard named == 0 else { return nil }
+        return Int(UInt16(bigEndian: actual.sin_port))
+    }
+
+    /// True when process `pid` itself holds a TCP socket listening on `port`.
+    nonisolated static func processIsListening(pid: pid_t, port: Int) -> Bool {
+        let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard needed > 0 else { return false }
+        let capacity = Int(needed) / MemoryLayout<proc_fdinfo>.stride + 16
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: capacity)
+        let used = proc_pidinfo(
+            pid, PROC_PIDLISTFDS, 0, &fds,
+            Int32(capacity * MemoryLayout<proc_fdinfo>.stride)
+        )
+        guard used > 0 else { return false }
+        let count = min(capacity, Int(used) / MemoryLayout<proc_fdinfo>.stride)
+
+        for fd in fds.prefix(count) where fd.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) {
+            var info = socket_fdinfo()
+            let size = proc_pidfdinfo(
+                pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info,
+                Int32(MemoryLayout<socket_fdinfo>.size)
+            )
+            guard size == Int32(MemoryLayout<socket_fdinfo>.size),
+                  info.psi.soi_kind == Int32(SOCKINFO_TCP)
+            else { continue }
+            let tcp = info.psi.soi_proto.pri_tcp
+            let localPort = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)))
+            if localPort == port && tcp.tcpsi_state == Int32(TSI_S_LISTEN) {
+                return true
+            }
+        }
+        return false
+    }
+
+    nonisolated static func executablePath(ofPid pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        guard length > 0 else { return nil }
+        return URL(fileURLWithPath: String(cString: buffer)).resolvingSymlinksInPath().path
+    }
+
+    nonisolated static func parentPid(ofPid pid: pid_t) -> pid_t? {
+        var info = proc_bsdinfo()
+        let size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
+        guard size == Int32(MemoryLayout<proc_bsdinfo>.size) else { return nil }
+        return pid_t(info.pbi_ppid)
     }
 }

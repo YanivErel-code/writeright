@@ -149,6 +149,11 @@ public final class AppSettings: ObservableObject {
         (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/WriteRight/models")
     }
 
+    /// Per-user runtime state (the PID of the app's own model server).
+    public static var appSupportRunDirectory: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent("Library/Application Support/WriteRight/run")
+    }
+
     public static let defaultServerPort = 18495
 
     /// Looks for a bundled fine-tuned WriteRight GGUF inside `WriteRight.app/Contents/Resources/`.
@@ -202,6 +207,8 @@ public final class AppSettings: ObservableObject {
         static let localServerPort = "wr.localServerPort"
         static let modelPath = "wr.modelPath"
         static let ignoredApps = "wr.ignoredApps"
+        static let ignoredAppsSeedVersion = "wr.ignoredAppsSeedVersion"
+        static let autoCorrectInCodeEditors = "wr.autoCorrectInCodeEditors"
         static let personalDictionary = "wr.personalDictionary"
     }
 
@@ -239,6 +246,45 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(Array(ignoredApps).sorted(), forKey: Keys.ignoredApps) }
     }
 
+    /// Off by default: in a code editor, "fixing" `let i = 0` or a keyword at the start of a line
+    /// breaks the code. Grammar suggestions are still offered there and applied only on request.
+    @Published public var autoCorrectInCodeEditors: Bool {
+        didSet { defaults.set(autoCorrectInCodeEditors, forKey: Keys.autoCorrectInCodeEditors) }
+    }
+
+    /// Apps WriteRight starts out paused in: password managers, and remote-desktop and
+    /// virtual-machine clients, where keys go to another computer and the text on screen (login
+    /// prompts included) cannot be seen through Accessibility. Each can be switched back on from
+    /// the menu while that app is in front.
+    public static let defaultPausedApps: Set<String> = [
+        // Password managers
+        "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
+        "com.lastpass.LastPass", "com.dashlane.dashlanephonefinal", "org.keepassxc.keepassxc",
+        "com.apple.keychainaccess", "com.apple.Passwords", "in.sinew.Enpass-Desktop",
+        "me.proton.pass.electron", "com.markmcguill.strongbox.mac", "com.nordpass.macos.NordPass",
+        // Remote desktop
+        "com.apple.ScreenSharing", "com.apple.RemoteDesktop", "com.microsoft.rdc.macos",
+        "com.citrix.receiver.icaviewer.mac", "com.teamviewer.TeamViewer", "com.philandro.anydesk",
+        "com.p5sys.jump.mac.viewer", "com.lemonmojo.RoyalTSX.App", "com.realvnc.vncviewer",
+        "com.moonlight-stream.Moonlight", "tv.parsec.www", "com.nomachine.nxplayer",
+        // Virtual machines
+        "com.parallels.desktop.console", "com.parallels.vm", "com.vmware.fusion",
+        "com.utmapp.UTM", "org.virtualbox.app.VirtualBoxVM"
+    ]
+
+    public static let codeEditorBundleIDs: Set<String> = [
+        "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.vscodium",
+        "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed", "dev.zed.Zed-Preview",
+        "com.apple.dt.Xcode", "com.google.android.studio", "com.sublimetext.4", "com.sublimetext.3",
+        "com.panic.Nova", "com.barebones.bbedit", "com.macromates.TextMate", "org.gnu.Emacs",
+        "org.vim.MacVim", "com.neovide.neovide", "com.coteditor.CotEditor"
+    ]
+
+    public static func isCodeEditor(_ bundleId: String?) -> Bool {
+        guard let bundleId, !bundleId.isEmpty else { return false }
+        return codeEditorBundleIDs.contains(bundleId) || bundleId.hasPrefix("com.jetbrains.")
+    }
+
     @Published public var personalDictionary: Set<String> {
         didSet { defaults.set(Array(personalDictionary).sorted(), forKey: Keys.personalDictionary) }
     }
@@ -257,15 +303,22 @@ public final class AppSettings: ObservableObject {
         if let storedPath = defaults.string(forKey: Keys.modelPath),
            (storedPath.hasPrefix(Self.appSupportModelsDirectory) || (Bundle.main.resourceURL.map { storedPath.hasPrefix($0.path) } ?? false)),
            FileManager.default.fileExists(atPath: storedPath),
-           (allowedModels.isEmpty || allowedModels.contains(storedPath))
+           allowedModels.contains(storedPath)
         {
             self.modelPath = storedPath
         } else {
             self.modelPath = Self.defaultModelPath
         }
 
-        let storedIgnored = defaults.stringArray(forKey: Keys.ignoredApps) ?? []
-        self.ignoredApps = Set(storedIgnored)
+        var ignored = Set(defaults.stringArray(forKey: Keys.ignoredApps) ?? [])
+        if defaults.integer(forKey: Keys.ignoredAppsSeedVersion) < 1 {
+            // First run (or first run of a version that has the list): start paused in sensitive apps
+            ignored.formUnion(Self.defaultPausedApps)
+            defaults.set(Array(ignored).sorted(), forKey: Keys.ignoredApps)
+            defaults.set(1, forKey: Keys.ignoredAppsSeedVersion)
+        }
+        self.ignoredApps = ignored
+        self.autoCorrectInCodeEditors = defaults.object(forKey: Keys.autoCorrectInCodeEditors) as? Bool ?? false
 
         if let storedDict = defaults.stringArray(forKey: Keys.personalDictionary) {
             self.personalDictionary = Set(storedDict.map { $0.lowercased() })

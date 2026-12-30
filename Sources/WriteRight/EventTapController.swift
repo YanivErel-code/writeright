@@ -25,6 +25,7 @@ public final class EventTapController: ObservableObject {
     public let floatingPill = FloatingPillPanelController()
 
     private var buffer = KeystrokeBuffer()
+    private let inputSource = InputSourceMonitor()
     private var lastAutoCorrection: LastAutoCorrection?
     private var dismissedOriginals: Set<String> = []
     private var eventTap: CFMachPort?
@@ -36,6 +37,7 @@ public final class EventTapController: ObservableObject {
     private var localScrollMonitor: Any?
 
     private static let delimiterSet: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
+    private static let maxOnDemandCharacters = 1500
     private static let navigationKeyCodes: Set<Int64> = [115, 116, 119, 121, 123, 124, 125, 126]
 
     public init(settings: AppSettings, llamaManager: LlamaServerManager, downloader: ModelDownloader? = nil) {
@@ -84,6 +86,7 @@ public final class EventTapController: ObservableObject {
     }
 
     public func start() {
+        AccessibilityContext.configureMessagingTimeout()
         refreshAccessibilityAndTap()
         if isAccessibilityGranted {
             inspectFocusedField(delayMs: 400, preferAXField: true)
@@ -152,6 +155,13 @@ public final class EventTapController: ObservableObject {
         frontmostBundleId = bid
         frontmostAppName = app?.localizedName ?? "App"
         buffer.reset(appBundleId: bid)
+        wakeAccessibilityIfChecking(app)
+    }
+
+    /// Chromium and Electron apps only expose their text once asked to. Do not ask an app WriteRight
+    /// is paused in (or any app while WriteRight is switched off): paused means it is left alone.
+    private func wakeAccessibilityIfChecking(_ app: NSRunningApplication?) {
+        guard settings.isEnabled, !settings.isAppIgnored(app?.bundleIdentifier) else { return }
         AccessibilityContext.enableManualAccessibilityIfNeeded(for: app)
     }
 
@@ -167,7 +177,7 @@ public final class EventTapController: ObservableObject {
         lastAutoCorrection = nil
         grammarDebounceTask?.cancel()
         floatingPill.hideAll()
-        AccessibilityContext.enableManualAccessibilityIfNeeded(for: app)
+        wakeAccessibilityIfChecking(app)
         // Inspect whatever editable text box is focused in the newly activated app
         inspectFocusedField(delayMs: 320, preferAXField: true)
     }
@@ -232,6 +242,10 @@ public final class EventTapController: ObservableObject {
         event: CGEvent
     ) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            // Keys typed while the tap was off never reached the buffer, so it no longer matches the
+            // text on screen. Start clean instead of counting Backspaces from stale text.
+            buffer.reset()
+            lastAutoCorrection = nil
             if let tap = eventTap {
                 CGEvent.tapEnable(tap: tap, enable: true)
             }
@@ -325,7 +339,17 @@ public final class EventTapController: ObservableObject {
 
         // Command or Control shortcuts alter editor/terminal state -> reset buffer & inspect after
         if hasCmd || hasCtrl {
-            buffer.reset(appBundleId: activeBundleId)
+            if buffer.isTerminalApp {
+                // Ctrl+C and Ctrl+U leave an empty prompt. Any other shortcut (history search, paste,
+                // word kills, completion) leaves a line this app has not seen in full.
+                if hasCtrl && !hasCmd && (keyCode == 8 || keyCode == 32) {
+                    buffer.startFreshLine()
+                } else {
+                    buffer.invalidateLine()
+                }
+            } else {
+                buffer.reset(appBundleId: activeBundleId)
+            }
             lastAutoCorrection = nil
             grammarDebounceTask?.cancel()
             floatingPill.hideAll()
@@ -337,8 +361,8 @@ public final class EventTapController: ObservableObject {
         }
 
         // Arrow & navigation keys
-        if Self.navigationKeyCodes.contains(keyCode) {
-            buffer.markCursorMoved()
+        if Self.navigationKeyCodes.contains(keyCode) || keyCode == 117 {
+            invalidateTypedText(in: activeBundleId)
             lastAutoCorrection = nil
             if !buffer.isTerminalApp {
                 inspectFocusedField(delayMs: 350, preferAXField: true)
@@ -348,7 +372,15 @@ public final class EventTapController: ObservableObject {
 
         // Return (36), Enter (76), or plain Tab (48)
         if keyCode == 36 || keyCode == 76 || keyCode == 48 {
-            buffer.reset(appBundleId: activeBundleId)
+            if keyCode == 48 {
+                if buffer.isTerminalApp {
+                    buffer.invalidateLine() // Tab completion: the shell wrote part of this line
+                } else {
+                    buffer.reset(appBundleId: activeBundleId)
+                }
+            } else {
+                buffer.submitLine()
+            }
             corrector.resetCapsLockStreak()
             lastAutoCorrection = nil
             grammarDebounceTask?.cancel()
@@ -370,9 +402,25 @@ public final class EventTapController: ObservableObject {
                 return nil
             }
             lastAutoCorrection = nil
-            buffer.handleBackspace()
+            if hasAlt {
+                invalidateTypedText(in: activeBundleId) // Option+Delete removes a whole word
+            } else {
+                buffer.handleBackspace()
+            }
             floatingPill.hideOverlaysOnly()
             inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
+            return Unmanaged.passUnretained(event)
+        }
+
+        // With an input method active (Japanese, Chinese, Korean...) the keys pressed are not the text
+        // in the document. Never track them or inject Backspaces into a live composition.
+        if !inputSource.isPlainKeyboardLayout {
+            buffer.reset(appBundleId: activeBundleId)
+            lastAutoCorrection = nil
+            floatingPill.hideOverlaysOnly()
+            if !buffer.isTerminalApp {
+                inspectFocusedField(delayMs: 350, preferAXField: true)
+            }
             return Unmanaged.passUnretained(event)
         }
 
@@ -380,20 +428,18 @@ public final class EventTapController: ObservableObject {
             return Unmanaged.passUnretained(event)
         }
 
-        if typed.unicodeScalars.allSatisfy({ $0.value < 32 }) {
+        // Control characters and function keys (F-keys, Help, Clear... arrive as private-use code
+        // points) are not text.
+        if typed.unicodeScalars.allSatisfy({ $0.value < 32 || $0.value == 127 || (0xF700...0xF8FF).contains($0.value) }) {
             return Unmanaged.passUnretained(event)
         }
 
         // Word boundary delimiter -> Tier 1 live typo, Caps-Lock & sentence-start capitalization
         if Self.delimiterSet.contains(typed) {
             if settings.liveTypoAutoCorrect
-                && !buffer.isShellCommandLine(guardEnabled: settings.smartTerminalCommandGuard)
-                && !AccessibilityContext.isFocusedElementSecure(),
-               let span = corrector.correctTrailingSpan(
-                   in: buffer.text,
-                   allowFieldStartCapitalization: !buffer.isTerminalApp,
-                   personalDictionary: settings.personalDictionary
-               )
+                && liveCorrectionAllowed(afterDelimiter: typed, in: activeBundleId)
+                && !buffer.isShellCommandLine(guardEnabled: settings.smartTerminalCommandGuard),
+               let span = verifiedLiveCorrection()
             {
                 lastAutoCorrection = LastAutoCorrection(
                     originalWord: span.original,
@@ -402,7 +448,14 @@ public final class EventTapController: ObservableObject {
                     timestamp: Date(),
                     appBundleId: activeBundleId
                 )
-                buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: typed)
+                if buffer.text.hasSuffix(span.original) {
+                    buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: typed)
+                } else {
+                    // The fix was computed from the text in the field, which reaches further back
+                    // than the keystroke log does
+                    buffer.reset(appBundleId: activeBundleId)
+                    buffer.append(span.replacement + typed)
+                }
                 let appLabel = frontmostAppName
                 DispatchQueue.main.async { [weak self] in
                     self?.recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo, appName: appLabel)
@@ -426,6 +479,94 @@ public final class EventTapController: ObservableObject {
         return Unmanaged.passUnretained(event)
     }
 
+    /// The caret moved, or text was removed in a way a single Backspace does not describe: what was
+    /// typed so far is no longer the text before the caret.
+    private func invalidateTypedText(in bundleId: String) {
+        if buffer.isTerminalApp {
+            buffer.invalidateLine() // may now be a recalled or edited command line
+        } else {
+            buffer.reset(appBundleId: bundleId)
+        }
+        buffer.markCursorMoved()
+        corrector.resetCapsLockStreak()
+    }
+
+    /// Cheap checks made before a word is looked at.
+    private func liveCorrectionAllowed(afterDelimiter delimiter: String, in bundleId: String) -> Bool {
+        // In a terminal a dot, colon or comma is far more often part of a file name, host, URL or
+        // token than the end of a sentence, so only Space ends a word there.
+        if buffer.isTerminalApp && delimiter != " " { return false }
+        if !settings.autoCorrectInCodeEditors && AppSettings.isCodeEditor(bundleId) { return false }
+        // "i.e.", "e.g.", "a.m.": a single letter followed by a dot is an abbreviation, not a word
+        if delimiter == ".", (buffer.trailingToken?.count ?? 0) <= 1 { return false }
+        return true
+    }
+
+    /// The correction for the word just typed, or nil. A correction is typed as Backspaces followed
+    /// by the new word, so it is only made with positive proof of what those Backspaces will delete:
+    ///
+    /// - In a terminal, the line must be echoed on screen (a password prompt echoes nothing).
+    /// - Everywhere else, the focused element must be an editable text element (not a password
+    ///   field, canvas, list, game view or remote screen), and the fix is computed from the text
+    ///   read back from that element right before the caret, not from this app's own record of
+    ///   keystrokes, which goes stale on every click, arrow key, paste or autocomplete. If that
+    ///   text cannot be read, or does not yet end with the word just typed, nothing is changed.
+    private func verifiedLiveCorrection() -> (oldLength: Int, original: String, replacement: String)? {
+        let dictionary = settings.personalDictionary
+
+        if buffer.isTerminalApp {
+            guard let span = corrector.correctTrailingSpan(
+                in: buffer.text,
+                allowFieldStartCapitalization: false,
+                personalDictionary: dictionary
+            ) else { return nil }
+            guard terminalDisplaysTypedLine(buffer.text) else {
+                corrector.resetCapsLockStreak()
+                return nil
+            }
+            return span
+        }
+
+        // First pass on the keystroke log. Most words need no fix, and then no other app is queried.
+        let streakBefore = corrector.capsLockStreakActive
+        guard corrector.correctTrailingSpan(
+            in: buffer.text,
+            allowFieldStartCapitalization: true,
+            personalDictionary: dictionary
+        ) != nil else { return nil }
+
+        let caret = AccessibilityContext.caretContext()
+        guard caret.kind == .editableText,
+              let textBeforeCaret = caret.textBeforeCaret,
+              let typedWord = buffer.trailingWordForCorrection(),
+              textBeforeCaret.hasSuffix(typedWord)
+        else {
+            corrector.resetCapsLockStreak()
+            return nil
+        }
+        // A leading capital at the start of a field only where the field really starts here, and
+        // only in multi-line text: not in a search box, address bar, user-name or file-name field.
+        return corrector.correctTrailingSpan(
+            in: textBeforeCaret,
+            allowFieldStartCapitalization: caret.reachesFieldStart && caret.isMultiLineText,
+            personalDictionary: dictionary,
+            resumingCapsLockStreak: streakBefore
+        )
+    }
+
+    /// Terminals do not echo secrets (sudo / ssh password prompts, `read -s`), yet those keystrokes still
+    /// reach the keystroke buffer. Before a terminal line is rewritten, sent to the grammar model or
+    /// shown in a suggestion card, make sure the terminal is actually displaying what was typed.
+    /// Always true outside terminals, where the text comes from the focused field itself.
+    private func terminalDisplaysTypedLine(_ typed: String) -> Bool {
+        guard buffer.isTerminalApp else { return true }
+        if let visibleTail = AccessibilityContext.focusedElementTextTail(maxUTF16Length: 6000) {
+            return KeystrokeBuffer.isTypedTextEchoed(typed, inVisibleTail: visibleTail)
+        }
+        // This terminal does not expose its text: fall back to what was just run.
+        return !buffer.mayPromptForSecret
+    }
+
     private func unicodeString(from event: CGEvent) -> String? {
         var length = 0
         var chars = [UniChar](repeating: 0, count: 8)
@@ -442,6 +583,10 @@ public final class EventTapController: ObservableObject {
             appleEngine.prewarmStandby()
             return try await appleEngine.proofread(text, personalDictionary: settings.personalDictionary)
         }
+        // Only ever send text to the server process this app started and is still running
+        guard llamaManager.isServing else { return nil }
+        let serverPort = llamaManager.port
+        let serverKey = llamaManager.apiKey
         let isFineTunedGEC = llamaManager.modelPath.lowercased().contains("writeright-gemma3-270m-gec")
             || settings.modelPath.lowercased().contains("writeright-gemma3-270m-gec")
         if isFineTunedGEC {
@@ -462,7 +607,8 @@ public final class EventTapController: ObservableObject {
 
             let llmResult = try await localLLM.proofread(
                 preCleaned,
-                port: settings.localServerPort,
+                port: serverPort,
+                apiKey: serverKey,
                 includeFewShot: false
             )
             var finalText = llmResult?.corrected ?? preCleaned
@@ -478,7 +624,7 @@ public final class EventTapController: ObservableObject {
                 latencyMs: llmResult?.latencyMs ?? 1
             )
         }
-        guard let rawRes = try await localLLM.proofread(text, port: settings.localServerPort, includeFewShot: true) else {
+        guard let rawRes = try await localLLM.proofread(text, port: serverPort, apiKey: serverKey, includeFewShot: true) else {
             return nil
         }
         let protected = LocalGrammarLLM.restoreProtectedWords(
@@ -533,6 +679,17 @@ public final class EventTapController: ObservableObject {
                     return
                 }
                 guard self.buffer.text == snapshotBufText else { return }
+                // The keystroke log is used as the draft only where it is known to be text on screen:
+                // an echoing terminal, or a real text element whose value just cannot be read. Never
+                // for a remote screen, VM window or canvas, where it could be a password.
+                if context.isTerminalApp {
+                    guard self.terminalDisplaysTypedLine(snapshotBufText) else { return }
+                } else {
+                    guard AccessibilityContext.isEditableTextElement(
+                        role: context.elementRole,
+                        element: context.element
+                    ) else { return }
+                }
                 draft = snapshotBufText.trimmingCharacters(in: .whitespacesAndNewlines)
             }
 
@@ -628,6 +785,10 @@ public final class EventTapController: ObservableObject {
 
     public func dismissCurrentSuggestion() {
         if let suggestion = floatingPill.currentSuggestion {
+            // Bounded: dismissed sentences are not kept in memory for the life of the process
+            if dismissedOriginals.count >= 100 {
+                dismissedOriginals.removeAll()
+            }
             dismissedOriginals.insert(suggestion.original)
         }
         floatingPill.hideAll()
@@ -636,6 +797,11 @@ public final class EventTapController: ObservableObject {
     public func applyCurrentSuggestion() {
         guard let suggestion = floatingPill.currentSuggestion else { return }
         let context = AccessibilityContext.captureFocusedContext()
+        if let source = suggestion.sourceAppBundleId, source != context.appBundleId {
+            // Focus moved to another app since the suggestion was made: never type into it.
+            floatingPill.hideAll()
+            return
+        }
         let currentBuf = buffer.text
         let moved = buffer.cursorMoved
 
@@ -650,8 +816,16 @@ public final class EventTapController: ObservableObject {
         )
 
         if applied {
-            let hadTrailingSpace = currentBuf.hasSuffix(" ")
-            buffer.text = suggestion.corrected + (hadTrailingSpace && !suggestion.corrected.hasSuffix(" ") ? " " : "")
+            if let plan = KeystrokeBuffer.tailReplacementPlan(
+                buffer: currentBuf,
+                original: suggestion.original,
+                corrected: suggestion.corrected
+            ) {
+                buffer.text = plan.newBufferText
+            } else {
+                let hadTrailingSpace = currentBuf.hasSuffix(" ")
+                buffer.text = suggestion.corrected + (hadTrailingSpace && !suggestion.corrected.hasSuffix(" ") ? " " : "")
+            }
             buffer.cursorMoved = false
             recordCorrection(
                 original: suggestion.original,
@@ -697,7 +871,10 @@ public final class EventTapController: ObservableObject {
 
         // 3. Current tracked typing buffer (Terminal / CLI prompts)
         let bufTrimmed = buffer.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if bufTrimmed.count >= 3 && !buffer.isShellCommandLine(guardEnabled: settings.smartTerminalCommandGuard) {
+        if bufTrimmed.count >= 3
+            && !buffer.isShellCommandLine(guardEnabled: settings.smartTerminalCommandGuard)
+            && terminalDisplaysTypedLine(buffer.text)
+        {
             runImmediateFix(text: bufTrimmed, sentenceRange: nil, context: context, isBufferReplacement: true)
             return
         }
@@ -716,6 +893,7 @@ public final class EventTapController: ObservableObject {
                     isSecureField: false,
                     isTerminalApp: context.isTerminalApp,
                     element: context.element,
+                    elementRole: context.elementRole,
                     selectedText: copied,
                     fullValue: context.fullValue,
                     caretUTF16Location: context.caretUTF16Location,
@@ -725,7 +903,13 @@ public final class EventTapController: ObservableObject {
                     anchorRect: context.anchorRect,
                     badgeAnchorRect: context.badgeAnchorRect
                 )
-                self.runImmediateFix(text: copied, sentenceRange: nil, context: updatedCtx, isBufferReplacement: false)
+                self.runImmediateFix(
+                    text: copied,
+                    sentenceRange: nil,
+                    context: updatedCtx,
+                    isBufferReplacement: false,
+                    reusesCapturedContext: true
+                )
             }
         }
     }
@@ -734,11 +918,18 @@ public final class EventTapController: ObservableObject {
         text: String,
         sentenceRange: NSRange?,
         context: FocusedContext,
-        isBufferReplacement: Bool
+        isBufferReplacement: Bool,
+        reusesCapturedContext: Bool = false
     ) {
-        let snapshotBuf = buffer.text
-        let moved = buffer.cursorMoved
-
+        // The model returns at most a few hundred words. A longer passage would come back cut off.
+        guard text.count <= Self.maxOnDemandCharacters else {
+            floatingPill.showToast(
+                "Too long to fix in one go. Select up to \(Self.maxOnDemandCharacters) characters.",
+                anchorRect: context.badgeAnchorRect,
+                duration: 3.0
+            )
+            return
+        }
         floatingPill.showToast("Checking grammar...", anchorRect: context.badgeAnchorRect, duration: 8.0)
 
         Task { @MainActor [weak self] in
@@ -763,16 +954,33 @@ public final class EventTapController: ObservableObject {
                 )
 
                 self.floatingPill.hideAll()
+
+                // The model took a while. Apply against what is on screen NOW, not the snapshot taken
+                // before the request: the user may have kept typing or switched apps meanwhile.
+                let liveContext = AccessibilityContext.captureFocusedContext()
+                guard liveContext.appBundleId == context.appBundleId else {
+                    self.replacer.copyToClipboard(suggestion.corrected)
+                    self.floatingPill.showToast("Fix copied to clipboard (⌘V)", anchorRect: liveContext.badgeAnchorRect, duration: 2.0)
+                    return
+                }
+                // A selection captured with ⌘C is not visible through Accessibility, so that one path
+                // keeps the context it was captured with.
+                let applyContext = reusesCapturedContext ? context : liveContext
+                let liveBuffer = self.buffer.text
                 let applied = self.replacer.applyFullSuggestion(
                     suggestion,
-                    currentBufferText: isBufferReplacement ? snapshotBuf : "",
-                    cursorMoved: isBufferReplacement ? moved : true,
-                    context: context
+                    currentBufferText: isBufferReplacement ? liveBuffer : "",
+                    cursorMoved: isBufferReplacement ? self.buffer.cursorMoved : true,
+                    context: applyContext
                 )
 
                 if applied {
                     if isBufferReplacement {
-                        self.buffer.text = suggestion.corrected
+                        self.buffer.text = KeystrokeBuffer.tailReplacementPlan(
+                            buffer: liveBuffer,
+                            original: suggestion.original,
+                            corrected: suggestion.corrected
+                        )?.newBufferText ?? suggestion.corrected
                         self.buffer.cursorMoved = false
                     }
                     self.recordCorrection(

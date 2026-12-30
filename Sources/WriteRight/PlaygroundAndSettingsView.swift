@@ -350,7 +350,7 @@ public struct PlaygroundAndSettingsView: View {
             case .starting:
                 ProgressView()
                     .controlSize(.small)
-                Text("Starting Local AI on 127.0.0.1:\(settings.localServerPort)...")
+                Text("Starting Local AI on 127.0.0.1:\(String(llamaManager.port))...")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
             case .stopped:
@@ -540,6 +540,8 @@ public struct PlaygroundAndSettingsView: View {
             Section("Correction Behavior") {
                 Toggle("Enable WriteRight globally", isOn: $settings.isEnabled)
                 Toggle("Auto-fix obvious typos as I type (on Space / punctuation)", isOn: $settings.liveTypoAutoCorrect)
+                Toggle("Also auto-fix in code editors (VS Code, Xcode, JetBrains...); off keeps code untouched", isOn: $settings.autoCorrectInCodeEditors)
+                    .disabled(!settings.liveTypoAutoCorrect)
                 Toggle("Show red underlines & [✦ 1] hover badge after typing pause", isOn: $settings.floatingGrammarPill)
                 Toggle("Smart Terminal Command Guard (skip shell commands & /slash commands, fix English prompts in agy & codex)", isOn: $settings.smartTerminalCommandGuard)
                 Toggle("Launch WriteRight at Login", isOn: $launchAtLogin)
@@ -628,6 +630,7 @@ public struct PlaygroundAndSettingsView: View {
                                 Text("\(Int(downloader.downloadedMB))/\(Int(downloader.totalMB)) MB")
                                     .font(.caption)
                                     .foregroundColor(.secondary)
+                                Button("Cancel") { downloader.cancel() }
                             } else {
                                 Button("Download Gemma 3 1B — Higher Accuracy (769 MB)") {
                                     Task {
@@ -650,7 +653,7 @@ public struct PlaygroundAndSettingsView: View {
                 }
 
                 LabeledContent("Server Endpoint") {
-                    Text(llamaManager.isUsingAppleIntelligence ? "Apple FoundationModels (In-Process)" : "http://127.0.0.1:\(String(settings.localServerPort))")
+                    Text(llamaManager.isUsingAppleIntelligence ? "Apple FoundationModels (In-Process)" : "http://127.0.0.1:\(String(llamaManager.port)) (this app only)")
                         .font(.system(.body, design: .monospaced))
                         .foregroundColor(.secondary)
                 }

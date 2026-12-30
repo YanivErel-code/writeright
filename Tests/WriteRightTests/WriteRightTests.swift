@@ -237,17 +237,43 @@ final class WriteRightTests: XCTestCase {
         XCTAssertFalse(HoverGeometry.contains(mouse: NSPoint(x: 700, y: 200), triggerRect: trigger, cardFrame: cardBelow))
     }
 
-    func testLiveGemma4GrammarProofreading() async throws {
+    /// Live tests need a local llama-server binary and a GGUF model, and their assertions depend on
+    /// model quality, so they are opt-in: `WRITERIGHT_LIVE_TESTS=1 swift test`.
+    /// They run on their own port so they never touch a running WriteRight app's server.
+    private static let liveTestPort = AppSettings.defaultServerPort + 1
+
+    private func requireLiveTestsEnabled() throws {
+        try XCTSkipUnless(
+            ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_TESTS"] == "1",
+            "Live model tests are opt-in: run WRITERIGHT_LIVE_TESTS=1 swift test"
+        )
+    }
+
+    func testLiveLocalModelGrammarProofreading() async throws {
+        try requireLiveTestsEnabled()
+        let livePort = Self.liveTestPort
         let manager = await MainActor.run {
             LlamaServerManager(
-                port: AppSettings.defaultServerPort,
-                modelPath: AppSettings.defaultModelPath
+                port: livePort,
+                modelPath: AppSettings.defaultModelPath,
+                stateDirectory: NSTemporaryDirectory() + "writeright-live-test-\(ProcessInfo.processInfo.processIdentifier)"
             )
         }
+        let binaryPath = await MainActor.run { manager.binaryPath }
+        let modelPath = await MainActor.run { manager.modelPath }
+        try XCTSkipUnless(
+            FileManager.default.isExecutableFile(atPath: binaryPath),
+            "llama-server not found at \(binaryPath)"
+        )
+        try XCTSkipUnless(
+            FileManager.default.fileExists(atPath: modelPath),
+            "No GGUF model found at \(modelPath)"
+        )
+
         await manager.ensureRunning()
         let ready = await MainActor.run { manager.state.isReady }
         let statusText = await MainActor.run { manager.state.statusText }
-        XCTAssertTrue(ready, "Local llama-server should become ready on 127.0.0.1:18495, state: \(statusText)")
+        XCTAssertTrue(ready, "Local llama-server should become ready on 127.0.0.1:\(livePort), state: \(statusText)")
 
         defer {
             Task { @MainActor in
@@ -258,6 +284,17 @@ final class WriteRightTests: XCTestCase {
         let llm = LocalGrammarLLM(timeoutSeconds: 15.0)
         let corrector = FastTypoCorrector()
         let activeModelPath = await MainActor.run { manager.modelPath }
+        let serverPort = await MainActor.run { manager.port }
+        let serverKey = await MainActor.run { manager.apiKey }
+        XCTAssertEqual(serverKey.count, 64, "Each server start must get its own random API key")
+
+        // The server must refuse callers that do not present this launch's key
+        var anonymous = URLRequest(url: URL(string: "http://127.0.0.1:\(serverPort)/v1/chat/completions")!)
+        anonymous.httpMethod = "POST"
+        anonymous.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        anonymous.httpBody = Data(#"{"messages":[{"role":"user","content":"hi"}],"max_tokens":1}"#.utf8)
+        let (_, anonymousResponse) = try await URLSession.shared.data(for: anonymous)
+        XCTAssertEqual((anonymousResponse as? HTTPURLResponse)?.statusCode, 401, "Unauthenticated requests must be rejected")
         let isFineTunedGEC = activeModelPath.lowercased().contains("writeright-gemma3-270m-gec")
 
         func proofreadHybrid(_ sentence: String) async throws -> GrammarCheckResult? {
@@ -269,12 +306,12 @@ final class WriteRightTests: XCTestCase {
                 let preCleaned = hasTrailingPunct
                     ? cleanedRaw
                     : (cleanedRaw.hasSuffix(" ") ? String(cleanedRaw.dropLast()) : cleanedRaw)
-                let llmResult = try await llm.proofread(preCleaned, port: AppSettings.defaultServerPort, includeFewShot: false)
+                let llmResult = try await llm.proofread(preCleaned, port: serverPort, apiKey: serverKey, includeFewShot: false)
                 let finalText = llmResult?.corrected ?? preCleaned
                 guard finalText != trimmedOrig else { return nil }
                 return GrammarCheckResult(original: trimmedOrig, corrected: finalText, latencyMs: llmResult?.latencyMs ?? 1)
             }
-            return try await llm.proofread(sentence, port: AppSettings.defaultServerPort, includeFewShot: true)
+            return try await llm.proofread(sentence, port: serverPort, apiKey: serverKey, includeFewShot: true)
         }
 
         // 1. Long multi-typo question — must be proofread, NOT answered!
@@ -342,6 +379,7 @@ final class WriteRightTests: XCTestCase {
     }
 
     func testAppleFoundationModelsLiveProbeAndProofread() async throws {
+        try requireLiveTestsEnabled()
         let ready = await AppleFoundationGrammarEngine.probeAvailability()
         guard ready else {
             print("Apple Intelligence unavailable on this Mac: \(AppleFoundationGrammarEngine.availabilityDescription)")

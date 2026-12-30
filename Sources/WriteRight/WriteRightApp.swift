@@ -37,10 +37,16 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
         controller.start()
         Task {
+            // A build without a model (Lite) needs one large download. Ask first: an app that
+            // promises to work locally must not open a network connection on its own.
+            var allowedDownloader: ModelDownloader? = downloader
+            if settings.engineMode == .localGGUF && llamaManager.installedLocalModelPath() == nil {
+                allowedDownloader = confirmModelDownload() ? downloader : nil
+            }
             await llamaManager.ensureReady(
                 engineMode: settings.engineMode,
                 settings: settings,
-                downloader: downloader
+                downloader: allowedDownloader
             )
         }
 
@@ -50,6 +56,25 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         if !isLaunchedAsLoginItem() {
             openPlaygroundWindow()
         }
+    }
+
+    private func confirmModelDownload() -> Bool {
+        let spec = ModelDownloader.defaultLiteModel
+        let alert = NSAlert()
+        alert.messageText = "Download the language model?"
+        alert.informativeText = """
+        This copy of WriteRight does not include a model. It can download \(spec.displayName) \
+        from \(spec.url.host ?? "huggingface.co") now. This is the only thing WriteRight downloads; \
+        nothing you type ever leaves this Mac.
+
+        The model is Google's Gemma, provided under the Gemma Terms of Use (gemma.ai/resources/terms).
+
+        You can also choose Apple Intelligence in Settings instead, or download later from Settings.
+        """
+        alert.addButton(withTitle: "Download")
+        alert.addButton(withTitle: "Not Now")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func isLaunchedAsLoginItem() -> Bool {

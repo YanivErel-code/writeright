@@ -157,16 +157,16 @@ public final class AppleFoundationGrammarEngine {
             case .unavailable(let reason):
                 switch reason {
                 case .appleIntelligenceNotEnabled:
-                    return "Disabled in System Settings (using local model automatically)"
+                    return "Apple Intelligence is turned off in System Settings. Turn it on, or choose the local model here."
                 case .deviceNotEligible:
-                    return "Device not eligible (using local model automatically)"
+                    return "This Mac does not support Apple Intelligence. Choose the local model here."
                 case .modelNotReady:
                     if readCachedProbe() == nil {
                         return "Checking Apple Intelligence..."
                     }
-                    return "macOS status: modelNotReady (bundled 270M active)"
+                    return "Apple Intelligence is not ready yet (macOS is still preparing its model). Try again later, or choose the local model here."
                 @unknown default:
-                    return "Unavailable (using local model automatically)"
+                    return "Apple Intelligence is unavailable. Choose the local model here."
                 }
             }
         }

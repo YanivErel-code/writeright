@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
     public let id: String
@@ -7,13 +8,27 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
     public let filename: String
     public let url: URL
     public let approxSizeMB: Int
+    /// Exact size and SHA-256 of the one file this build accepts. The model is parsed by native code
+    /// running as the user, so "whatever the URL serves today" is not good enough.
+    public let sizeBytes: Int64
+    public let sha256: String
 
-    public init(id: String, displayName: String, filename: String, url: URL, approxSizeMB: Int) {
+    public init(
+        id: String,
+        displayName: String,
+        filename: String,
+        url: URL,
+        approxSizeMB: Int,
+        sizeBytes: Int64,
+        sha256: String
+    ) {
         self.id = id
         self.displayName = displayName
         self.filename = filename
         self.url = url
         self.approxSizeMB = approxSizeMB
+        self.sizeBytes = sizeBytes
+        self.sha256 = sha256
     }
 }
 
@@ -23,8 +38,11 @@ public final class ModelDownloader: NSObject, ObservableObject {
         id: "gemma-3-1b-it-q4km",
         displayName: "Gemma 3 1B (769 MB)",
         filename: "gemma-3-1b-it-Q4_K_M.gguf",
-        url: URL(string: "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf")!,
-        approxSizeMB: 769
+        // Pinned to one commit of the repository, not to its moving `main` branch
+        url: URL(string: "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/f0b45be0aac41bd6a100a4b5734cad5f67255bfb/gemma-3-1b-it-Q4_K_M.gguf")!,
+        approxSizeMB: 769,
+        sizeBytes: 806_058_272,
+        sha256: "8270790f3ab69fdfe860b7b64008d9a19986d8df7e407bb018184caa08798ebd"
     )
 
     @Published public private(set) var isDownloading: Bool = false
@@ -37,6 +55,7 @@ public final class ModelDownloader: NSObject, ObservableObject {
     private var downloadTask: URLSessionDownloadTask?
     private var continuation: CheckedContinuation<String?, Never>?
     private var targetPath: String = ""
+    private var activeSpec: DownloadableModelSpec?
     private var session: URLSession!
 
     public override init() {
@@ -52,7 +71,7 @@ public final class ModelDownloader: NSObject, ObservableObject {
         try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
 
         let dest = (dir as NSString).appendingPathComponent(spec.filename)
-        if fm.fileExists(atPath: dest) && Self.isValidGGUF(atPath: dest) {
+        if fm.fileExists(atPath: dest) && Self.isValidGGUF(atPath: dest) && Self.fileSize(atPath: dest) == spec.sizeBytes {
             return dest
         }
 
@@ -67,6 +86,7 @@ public final class ModelDownloader: NSObject, ObservableObject {
         activeModelName = spec.displayName
         errorMessage = nil
         targetPath = dest
+        activeSpec = spec
 
         return await withCheckedContinuation { cont in
             self.continuation = cont
@@ -84,6 +104,38 @@ public final class ModelDownloader: NSObject, ObservableObject {
             continuation = nil
             cont.resume(returning: nil)
         }
+    }
+
+    nonisolated public static func fileSize(atPath path: String) -> Int64? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        return (attributes?[.size] as? NSNumber)?.int64Value
+    }
+
+    /// SHA-256 of a file as lowercase hex, read in chunks so a large model is never held in memory.
+    nonisolated public static func sha256Hex(ofFileAtPath path: String) -> String? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = handle.readData(ofLength: 4 * 1024 * 1024)
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Nil when the file is exactly the expected model; otherwise the reason it was rejected.
+    nonisolated public static func verificationFailure(ofFileAtPath path: String, against spec: DownloadableModelSpec) -> String? {
+        guard isValidGGUF(atPath: path) else {
+            return "Downloaded file is not a GGUF model."
+        }
+        guard fileSize(atPath: path) == spec.sizeBytes else {
+            return "Downloaded model has the wrong size. It was not installed."
+        }
+        guard sha256Hex(ofFileAtPath: path) == spec.sha256.lowercased() else {
+            return "Downloaded model does not match the expected checksum. It was not installed."
+        }
+        return nil
     }
 
     nonisolated public static func isValidGGUF(atPath path: String) -> Bool {
@@ -123,16 +175,19 @@ extension ModelDownloader: URLSessionDownloadDelegate {
         didFinishDownloadingTo location: URL
     ) {
         let fm = FileManager.default
-        let dest = DispatchQueue.main.sync { self.targetPath }
+        let (dest, spec) = DispatchQueue.main.sync { (self.targetPath, self.activeSpec) }
         let partPath = dest + ".part"
 
         do {
             try? fm.removeItem(atPath: partPath)
             try fm.moveItem(at: location, to: URL(fileURLWithPath: partPath))
-            guard ModelDownloader.isValidGGUF(atPath: partPath) else {
+            // Verify before the file is put where the app would load it
+            let failure = spec.map { ModelDownloader.verificationFailure(ofFileAtPath: partPath, against: $0) }
+                ?? "Downloaded model could not be verified."
+            if let failure {
                 try? fm.removeItem(atPath: partPath)
                 Task { @MainActor [weak self] in
-                    self?.finish(path: nil, error: "Downloaded file failed GGUF header validation.")
+                    self?.finish(path: nil, error: failure)
                 }
                 return
             }

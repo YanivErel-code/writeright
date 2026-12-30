@@ -11,6 +11,8 @@ public struct FocusedContext {
     public let isSecureField: Bool
     public let isTerminalApp: Bool
     public let element: AXUIElement?
+    /// Accessibility role of the focused element (e.g. `AXTextField`, `AXTextArea`), when known.
+    public let elementRole: String?
     public let selectedText: String?
     public let fullValue: String?
     public let caretUTF16Location: Int?
@@ -50,6 +52,176 @@ public enum AccessibilityContext {
         AXUIElementSetAttributeValue(appEl, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
     }
 
+    /// Bounds every Accessibility call this process makes. All of them run on the main thread, which
+    /// also services the keyboard event tap, so the default 6-second timeout would freeze typing
+    /// system-wide whenever the frontmost app stops answering Accessibility requests.
+    public static func configureMessagingTimeout(seconds: Float = 0.35) {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds)
+    }
+
+    /// Roles whose whole value is one plain string, so rewriting `AXValue` cannot destroy rich-text
+    /// formatting, attachments or the undo history the way it does in a multi-line text view.
+    public static func isPlainSingleLineTextRole(_ role: String?) -> Bool {
+        role == (kAXTextFieldRole as String) || role == (kAXComboBoxRole as String)
+    }
+
+    /// The last `maxUTF16Length` UTF-16 units of the focused element's text, read with
+    /// `AXStringForRange` so a terminal's whole scrollback is never copied. Returns nil when the
+    /// element does not expose its text through Accessibility.
+    public static func focusedElementTextTail(maxUTF16Length: Int = 800) -> String? {
+        guard AXIsProcessTrusted(),
+              let element = copyFocusedElement(for: NSWorkspace.shared.frontmostApplication)
+        else { return nil }
+
+        var countRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &countRef) == .success,
+           let total = (countRef as? NSNumber)?.intValue, total > 0
+        {
+            let length = min(total, maxUTF16Length)
+            var cfRange = CFRange(location: total - length, length: length)
+            if let axRange = AXValueCreate(.cfRange, &cfRange) {
+                var strRef: CFTypeRef?
+                let err = AXUIElementCopyParameterizedAttributeValue(
+                    element,
+                    kAXStringForRangeParameterizedAttribute as CFString,
+                    axRange,
+                    &strRef
+                )
+                if err == .success, let str = strRef as? String {
+                    return str
+                }
+            }
+        }
+        if let value = copyStringAttribute(element, kAXValueAttribute as CFString), !value.isEmpty {
+            return String(value.suffix(maxUTF16Length))
+        }
+        return nil
+    }
+
+    /// Other apps decide what their Accessibility attributes contain, and a Swift cast to a Core
+    /// Foundation type checks nothing at run time. Check the type before treating a value as one.
+    static func axValue(_ ref: CFTypeRef?) -> AXValue? {
+        guard let ref, CFGetTypeID(ref) == AXValueGetTypeID() else { return nil }
+        return (ref as! AXValue)
+    }
+
+    static func axElement(_ ref: CFTypeRef?) -> AXUIElement? {
+        guard let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() else { return nil }
+        return (ref as! AXUIElement)
+    }
+
+    /// What is really in the focused element right before the caret.
+    public struct CaretContext {
+        public let kind: FocusKind
+        /// A multi-line text area or editable document, as opposed to a one-line field (search box,
+        /// address bar, user name, file name) where a leading capital is usually unwanted.
+        public let isMultiLineText: Bool
+        /// The text immediately before the caret, nil when it cannot be read.
+        public let textBeforeCaret: String?
+        /// True when `textBeforeCaret` starts at the very beginning of the element's text.
+        public let reachesFieldStart: Bool
+    }
+
+    /// Reads the focused element's kind and up to `maxUTF16Length` units of text before the caret.
+    /// The live typo fixer uses this, not its own record of keystrokes, to decide what to delete:
+    /// the keystroke log goes stale on every click, arrow key, paste or autocomplete, and
+    /// Backspaces computed from stale text delete the wrong characters.
+    public static func caretContext(maxUTF16Length: Int = 240) -> CaretContext {
+        func context(_ kind: FocusKind, multiLine: Bool = false, _ text: String? = nil, _ atStart: Bool = false) -> CaretContext {
+            CaretContext(kind: kind, isMultiLineText: multiLine, textBeforeCaret: text, reachesFieldStart: atStart)
+        }
+        guard AXIsProcessTrusted(),
+              let element = copyFocusedElement(for: NSWorkspace.shared.frontmostApplication)
+        else { return context(.other) }
+
+        let role = copyStringAttribute(element, kAXRoleAttribute as CFString)
+        let subrole = copyStringAttribute(element, kAXSubroleAttribute as CFString)
+        if subrole == (kAXSecureTextFieldSubrole as String) || subrole == "AXSecureTextField"
+            || role == "AXSecureTextField"
+        {
+            return context(.secure)
+        }
+        guard isEditableTextElement(role: role, element: element) else { return context(.other) }
+        let multiLine = !isPlainSingleLineTextRole(role)
+
+        var rangeRef: CFTypeRef?
+        var selection = CFRange(location: 0, length: 0)
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let rangeValue = axValue(rangeRef),
+              AXValueGetValue(rangeValue, .cfRange, &selection),
+              selection.location >= 0, selection.length == 0
+        else { return context(.editableText, multiLine: multiLine) }
+
+        let start = max(0, selection.location - maxUTF16Length)
+        let length = selection.location - start
+        if length == 0 {
+            return context(.editableText, multiLine: multiLine, "", true)
+        }
+        var wanted = CFRange(location: start, length: length)
+        if let axRange = AXValueCreate(.cfRange, &wanted) {
+            var stringRef: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                kAXStringForRangeParameterizedAttribute as CFString,
+                axRange,
+                &stringRef
+            ) == .success, let text = stringRef as? String {
+                return context(.editableText, multiLine: multiLine, text, start == 0)
+            }
+        }
+        if let value = copyStringAttribute(element, kAXValueAttribute as CFString) {
+            let whole = value as NSString
+            if selection.location <= whole.length {
+                let text = whole.substring(with: NSRange(location: start, length: length))
+                return context(.editableText, multiLine: multiLine, text, start == 0)
+            }
+        }
+        return context(.editableText, multiLine: multiLine)
+    }
+
+    public enum FocusKind: Equatable {
+        /// A password field
+        case secure
+        /// A text field, text area or editable web document: typed characters become text here
+        case editableText
+        /// Anything else: a canvas, list, button, game view, remote screen, or nothing at all
+        case other
+    }
+
+    private static let editableTextRoles: Set<String> = [
+        kAXTextFieldRole as String, kAXTextAreaRole as String, kAXComboBoxRole as String
+    ]
+
+    /// True when keys typed into this element become text in it. Text fields and text areas always;
+    /// a web area only when the page itself is editable (a mail composer), never an ordinary page.
+    public static func isEditableTextElement(role: String?, element: AXUIElement?) -> Bool {
+        guard let role else { return false }
+        if editableTextRoles.contains(role) { return true }
+        if role == "AXWebArea", let element {
+            var settable: DarwinBoolean = false
+            return AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable) == .success
+                && settable.boolValue
+        }
+        return false
+    }
+
+    /// What kind of element has keyboard focus. Typed text is only ever rewritten in `.editableText`:
+    /// elsewhere a key press is a command (a tool shortcut, a list selection, a game key) or goes to
+    /// a screen this app cannot see, and a "correction" would send Backspace into it.
+    public static func focusedElementKind() -> FocusKind {
+        guard AXIsProcessTrusted(),
+              let element = copyFocusedElement(for: NSWorkspace.shared.frontmostApplication)
+        else { return .other }
+        let role = copyStringAttribute(element, kAXRoleAttribute as CFString)
+        let subrole = copyStringAttribute(element, kAXSubroleAttribute as CFString)
+        if subrole == (kAXSecureTextFieldSubrole as String) || subrole == "AXSecureTextField"
+            || role == "AXSecureTextField"
+        {
+            return .secure
+        }
+        return isEditableTextElement(role: role, element: element) ? .editableText : .other
+    }
+
     public static func isSecureInputActive() -> Bool {
         if IsSecureEventInputEnabled() {
             return true
@@ -83,17 +255,17 @@ public enum AccessibilityContext {
             let appEl = AXUIElementCreateApplication(pid)
             var focusedRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-               let focusedRef
+               let focused = axElement(focusedRef)
             {
-                return (focusedRef as! AXUIElement)
+                return focused
             }
         }
         let systemWide = AXUIElementCreateSystemWide()
         var focusedRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-           let focusedRef
+           let focused = axElement(focusedRef)
         {
-            return (focusedRef as! AXUIElement)
+            return focused
         }
         return nil
     }
@@ -147,6 +319,7 @@ public enum AccessibilityContext {
                 isSecureField: true,
                 isTerminalApp: isTerminal,
                 element: nil,
+                elementRole: nil,
                 selectedText: nil,
                 fullValue: nil,
                 caretUTF16Location: nil,
@@ -165,6 +338,7 @@ public enum AccessibilityContext {
                 isSecureField: false,
                 isTerminalApp: isTerminal,
                 element: nil,
+                elementRole: nil,
                 selectedText: nil,
                 fullValue: nil,
                 caretUTF16Location: nil,
@@ -181,6 +355,7 @@ public enum AccessibilityContext {
         let element = copyFocusedElement(for: frontApp)
 
         var isSecure = false
+        var elementRole: String?
         var selectedText: String?
         var fullValue: String?
         var caretLoc: Int?
@@ -193,6 +368,7 @@ public enum AccessibilityContext {
         if let element {
             let subrole = copyStringAttribute(element, kAXSubroleAttribute as CFString)
             let role = copyStringAttribute(element, kAXRoleAttribute as CFString)
+            elementRole = role
             if subrole == (kAXSecureTextFieldSubrole as String)
                 || subrole == "AXSecureTextField"
                 || role == "AXSecureTextField"
@@ -208,7 +384,7 @@ public enum AccessibilityContext {
                    let rangeRef
                 {
                     var cfRange = CFRange(location: 0, length: 0)
-                    if AXValueGetValue(rangeRef as! AXValue, .cfRange, &cfRange), cfRange.location >= 0 {
+                    if let rangeRefValue = axValue(rangeRef), AXValueGetValue(rangeRefValue, .cfRange, &cfRange), cfRange.location >= 0 {
                         caretLoc = cfRange.location
                     }
                 }
@@ -255,6 +431,7 @@ public enum AccessibilityContext {
             isSecureField: isSecure,
             isTerminalApp: isTerminal,
             element: element,
+            elementRole: elementRole,
             selectedText: selectedText,
             fullValue: fullValue,
             caretUTF16Location: caretLoc,
@@ -392,7 +569,7 @@ public enum AccessibilityContext {
         )
         guard err == .success, let boundsRef else { return nil }
         var qRect = CGRect.zero
-        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &qRect) else { return nil }
+        guard let boundsRefValue = axValue(boundsRef), AXValueGetValue(boundsRefValue, .cgRect, &qRect) else { return nil }
         guard qRect.width >= 2 && qRect.height >= 4 && qRect.height <= 140 else { return nil }
 
         let appKitRect = convertQuartzToAppKit(qRect)
@@ -437,7 +614,7 @@ public enum AccessibilityContext {
             )
             if err == .success, let boundsRef {
                 var rect = CGRect.zero
-                if AXValueGetValue(boundsRef as! AXValue, .cgRect, &rect),
+                if let boundsRefValue = axValue(boundsRef), AXValueGetValue(boundsRefValue, .cgRect, &rect),
                    rect.size.height > 0 && rect.size.height < 200
                 {
                     return convertQuartzToAppKit(rect)
@@ -474,7 +651,7 @@ public enum AccessibilityContext {
         var winRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
               let winRef,
-              let frame = copyAXFrame(winRef as! AXUIElement),
+              let windowElement = axElement(winRef), let frame = copyAXFrame(windowElement),
               frame.width > 100 && frame.height > 80
         else { return nil }
         return convertQuartzToAppKit(frame)
@@ -490,8 +667,8 @@ public enum AccessibilityContext {
 
         var origin = CGPoint.zero
         var size = CGSize.zero
-        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &origin),
-              AXValueGetValue(sizeRef as! AXValue, .cgSize, &size)
+        guard let posRefValue = axValue(posRef), AXValueGetValue(posRefValue, .cgPoint, &origin),
+              let sizeRefValue = axValue(sizeRef), AXValueGetValue(sizeRefValue, .cgSize, &size)
         else { return nil }
 
         return CGRect(origin: origin, size: size)

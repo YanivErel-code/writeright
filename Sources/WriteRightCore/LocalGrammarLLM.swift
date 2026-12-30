@@ -34,6 +34,8 @@ public final class LocalGrammarLLM {
 
     public init(timeoutSeconds: TimeInterval = 12.0) {
         let config = URLSessionConfiguration.ephemeral
+        // Loopback only: never hand the user's text to a system proxy or PAC-selected proxy
+        config.connectionProxyDictionary = [:]
         config.timeoutIntervalForRequest = timeoutSeconds
         config.timeoutIntervalForResource = timeoutSeconds + 3.0
         self.session = URLSession(configuration: config)
@@ -42,6 +44,7 @@ public final class LocalGrammarLLM {
     public func proofread(
         _ text: String,
         port: Int = AppSettings.defaultServerPort,
+        apiKey: String? = nil,
         includeFewShot: Bool = true
     ) async throws -> GrammarCheckResult? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -83,6 +86,9 @@ public final class LocalGrammarLLM {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (data, response) = try await session.data(for: request)
@@ -99,13 +105,19 @@ public final class LocalGrammarLLM {
                     let content: String?
                 }
                 let message: Message
+                let finish_reason: String?
             }
             let choices: [Choice]
         }
 
         let decoded = try JSONDecoder().decode(ChatCompletionResponse.self, from: data)
-        guard let rawContent = decoded.choices.first?.message.content else {
+        guard let choice = decoded.choices.first, let rawContent = choice.message.content else {
             throw LocalGrammarLLMError.invalidResponse
+        }
+        // The reply stopped at the token limit, so it is the user's text with the end missing.
+        // It must never be offered or applied as a correction.
+        if choice.finish_reason == "length" {
+            return nil
         }
 
         let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
@@ -155,6 +167,16 @@ public final class LocalGrammarLLM {
             return nil
         }
 
+        // A correction is the same text, repaired. Reject a reply that adds line breaks or invisible
+        // characters (it would be typed into the user's document or shell), and one that shares too
+        // few words with the original: that is an answer, a refusal or invented text, whatever its length.
+        if introducesControlCharacters(cleaned, comparedTo: trimmedOrig) {
+            return nil
+        }
+        if !isPlausibleRewrite(of: trimmedOrig, as: cleaned) {
+            return nil
+        }
+
         // Conversational filler / question-answering guard
         // (Compare first alphabetic word for yes/no/sure so adding a comma like "yes I ..." -> "Yes, I ..." is NEVER rejected!)
         let lowerCleaned = cleaned.lowercased()
@@ -184,6 +206,60 @@ public final class LocalGrammarLLM {
         }
 
         return cleaned
+    }
+
+    /// True when `candidate` contains a line break, control character or invisible formatting
+    /// character (zero-width, bidi override...) that `original` does not.
+    public static func introducesControlCharacters(_ candidate: String, comparedTo original: String) -> Bool {
+        func isControlOrFormat(_ scalar: Unicode.Scalar) -> Bool {
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return true
+            default: return false
+            }
+        }
+        let alreadyThere = Set(original.unicodeScalars.filter(isControlOrFormat))
+        return candidate.unicodeScalars.contains { isControlOrFormat($0) && !alreadyThere.contains($0) }
+    }
+
+    /// True when `candidate` reads as a corrected version of `original`: most of the original words
+    /// are still there (allowing for the misspellings that were fixed) and, for longer text, the
+    /// ending survived. Short inputs are left to the length and prefix guards.
+    public static func isPlausibleRewrite(of original: String, as candidate: String) -> Bool {
+        func words(_ text: String) -> [String] {
+            text.lowercased()
+                .split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "'") })
+                .map(String.init)
+        }
+        func similar(_ a: String, _ b: String) -> Bool {
+            if a == b { return true }
+            let longer = max(a.count, b.count)
+            guard longer >= 3, abs(a.count - b.count) <= 2 else { return false }
+            return FastTypoCorrector.damerauLevenshteinDistance(a, b) <= (longer >= 6 ? 2 : 1)
+        }
+
+        let originalWords = words(original)
+        guard originalWords.count >= 4 else { return true }
+        var remaining = words(candidate)
+        guard !remaining.isEmpty else { return false }
+        let candidateTail = Array(remaining.suffix(5))
+
+        var kept = 0
+        for word in originalWords {
+            if let index = remaining.firstIndex(of: word) ?? remaining.firstIndex(where: { similar(word, $0) }) {
+                kept += 1
+                remaining.remove(at: index)
+            }
+        }
+        if Double(kept) / Double(originalWords.count) < 0.4 {
+            return false
+        }
+        if originalWords.count >= 8 {
+            let endSurvived = originalWords.suffix(3).contains { word in
+                candidateTail.contains { similar(word, $0) }
+            }
+            if !endSurvived { return false }
+        }
+        return true
     }
 
     /// Restores any protected technical/personal-dictionary word (e.g. `agy`, `codex`, `ollama`, `writeright`)

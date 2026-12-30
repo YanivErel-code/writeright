@@ -266,7 +266,7 @@ public final class FastTypoCorrector {
         "sucessful": "successful",
         "occurence": "occurrence",
         "begining": "beginning",
-        "refering": "referencing",
+        "refering": "referring",
         "performace": "performance",
         "preformance": "performance",
         "responce": "response",
@@ -446,7 +446,7 @@ public final class FastTypoCorrector {
         "eBay", "eSIM", "eBook", "mRNA", "cURL", "pH", "dB", "mW", "kW", "mAh"
     ]
 
-    private var capsLockStreakActive: Bool = false
+    public private(set) var capsLockStreakActive: Bool = false
 
     public init() {
         self.spellDocumentTag = NSSpellChecker.uniqueSpellDocumentTag()
@@ -474,9 +474,9 @@ public final class FastTypoCorrector {
     ) -> String? {
         guard !word.isEmpty else { return nil }
 
-        // Standalone lowercase "i" -> "I"
+        // Standalone lowercase "i" -> "I", unless the user undid it or keeps "i" as a word of their own
         if word == "i" {
-            return "I"
+            return (sessionIgnoredWords.contains("i") || personalDictionary.contains("i")) ? nil : "I"
         }
 
         // Skip single-character tokens
@@ -527,6 +527,11 @@ public final class FastTypoCorrector {
             let styled = applyCaseStyle(from: word, to: mapped)
             return styled == word ? nil : styled
         }
+
+        // A word typed with a capital letter that the dictionary does not know is far more often a
+        // name, a product or a place than a typo. Only the curated table above may change one;
+        // silently turning somebody's surname into a different word is the worst thing this can do.
+        if word.first?.isUppercase == true { return nil }
 
         // 2. Contextual NSSpellChecker fallback for words >= 3 characters
         guard word.count >= 3 else { return nil }
@@ -787,9 +792,15 @@ public final class FastTypoCorrector {
     public func correctTrailingSpan(
         in bufferText: String,
         allowFieldStartCapitalization: Bool,
-        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
+        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary,
+        resumingCapsLockStreak: Bool? = nil
     ) -> (oldLength: Int, original: String, replacement: String)? {
-        correctTrailingSpanInternal(
+        // Lets a caller evaluate the same keystroke a second time (against the text read back from
+        // the app) from the same starting state as the first.
+        if let resumingCapsLockStreak {
+            capsLockStreakActive = resumingCapsLockStreak
+        }
+        return correctTrailingSpanInternal(
             in: bufferText,
             allowFieldStartCapitalization: allowFieldStartCapitalization,
             personalDictionary: personalDictionary,
