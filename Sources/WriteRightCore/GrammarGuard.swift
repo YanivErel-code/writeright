@@ -37,7 +37,7 @@ import Foundation
 ///                for (`groupWordFits`); for the others the check only knows the swap is a known
 ///                slip and not an invention.
 ///   FORM         Another form of the same word, where a word next to it calls for that form.
-///                Number: "a", "every", "this" before a noun, a number above one before a noun,
+///                Number: "a", "every" before a noun, a number above one before a noun,
 ///                "he" or "the system" before a verb, "they" or "the reports" before a verb. The
 ///                base form after "did", "to" or "can"; the participle directly after "have"; the
 ///                -ing form after "be" or a preposition; the past only when the verb's own clause
@@ -1103,7 +1103,7 @@ public enum GrammarGuard {
         let wanted = straighten(to.core)
         if straighten(word) != wanted, straighten(word).lowercased() == wanted.lowercased() {
             switch judgeCapitals(from: word, to: wanted, atSentenceStart: context.isSentenceStart(i)) {
-            case .capital where isNoNameHere(i, context):
+            case .capital where isNoNameHere(i, context) || isAVariable(i, context):
                 piece.changes.append(Change(from: word, to: wanted, kept: false, reason: .capitals))
             case .capital:
                 piece.changes.append(Change(from: word, to: wanted, kept: true, reason: .capital))
@@ -1470,8 +1470,64 @@ public enum GrammarGuard {
         case "you", "we", "they": return ["are", "were", "do"].contains(typed) && ["is", "was", "does", "am"].contains(proposed)
         case "he", "she", "it": return ["is", "was", "does"].contains(typed) && ["are", "were", "do", "am"].contains(proposed)
         case "i": return ["am", "was", "do"].contains(typed) && ["is", "are", "were", "does"].contains(proposed)
-        default: return false
+        default: return isAskedOfWhatStandsInFront(i, typed: typed, proposed: proposed, context)
         }
+    }
+
+    /// "The tickets is Sam bringing them?", "the plates is anybody using those", "your keys is there a spare set",
+    /// "the reason for the delays is that nobody called": the plural in front is what the question is about,
+    /// or stands beside the subject, and the verb goes with the word behind it.
+    private static func isAskedOfWhatStandsInFront(_ i: Int, typed: String, proposed: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let speaksOfOne = ["is", "was", "does", "has"].contains(typed) && ["are", "were", "do", "have"].contains(proposed)
+        guard speaksOfOne || ["are", "were", "do", "have"].contains(typed) && ["is", "was", "does", "has"].contains(proposed),
+              i > context.sentenceStart(of: i), i + 2 < context.a.count, context.a[i + 1].trail.isEmpty
+        else { return false }
+        let next = context.word(i + 1), second = context.word(i + 2)
+        if speaksOfOne {
+            if ["that", "this"].contains(next) { return typed == "is" || typed == "was" }
+            // "they is somebody I know", "the kids has somebody to play with": a slip all the same
+            guard !data.pluralSubjects.contains(context.wordBack(i)) else { return false }
+            if ["anyone", "anybody", "someone", "somebody", "everyone", "everybody", "nobody"].contains(next) {
+                return typed != "has" || isPastForm(second) || Inflection.isParticiple(second)
+            }
+            if next == "there" {
+                // "was there a minute ago", "is there a lot"
+                let isWhen = data.whenItIsDone.contains(context.word(i + 3)) || ["minute", "second", "moment", "while", "few", "lot", "bit"].contains(context.word(i + 3))
+                if data.articles.contains(second) && !isWhen || ["any", "some", "enough", "another", "one", "more"].contains(second) { return true }
+            }
+        }
+        // What is asked about is taken up again: "is Sam bringing THEM"
+        let isTakenUpAgain = (i + 2...max(i + 2, context.sentenceEnd(of: i))).contains { ["them", "those", "these", "it"].contains(context.word($0)) }
+        // "is there space for them"
+        if next == "there" { return speaksOfOne && isTakenUpAgain && !data.notANoun.contains(second) && !data.placeWords.contains(second) && !isIngForm(second) }
+        if data.determiners.contains(next) {
+            return isTakenUpAgain && (isIngForm(context.word(i + 3)) && context.a[i + 2].trail.isEmpty) && isPluralLooking(second) != speaksOfOne
+        }
+        guard speaksOfOne, isIngForm(second), !next.hasSuffix("ly"), !data.notANoun.contains(next), !data.adverbsBetween.contains(next),
+              !data.timeAdverbs.contains(next), !data.placeWords.contains(next), !data.saysHowAThingIs.contains(next)
+        else { return false }
+        // ("the kids is alwas playing": a word the proposal repairs is no name)
+        let staysAsTyped = context.partner[i + 1].map { context.b[$0].lower == next } ?? false
+        return mayBeAName(i + 1, context) && staysAsTyped || isTakenUpAgain && !["home", "happy", "tired", "upstairs", "downstairs"].contains(next)
+    }
+
+    /// Somebody's name, or what somebody is called by: "Sam", "mia", "mom".
+    private static func mayBeAName(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let token = context.a[i]
+        guard token.core.count >= 2, isPlainWord(token.core) else { return false }
+        return token.core != token.lower && !context.isSentenceStart(i) || data.shortNames.contains(token.lower) || data.wordsSpokenTo.contains(token.lower)
+            || data.peopleOfAFamily.contains(token.lower) && !data.timeAdverbs.contains(token.lower) || !Lexicon.shared.isKnown(token.lower)
+    }
+
+    /// Token `i` is the first word of its line, or only a greeting, a name or a word like "so" stands in front of it.
+    private static func opensTheLine(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let start = context.sentenceStart(of: i)
+        guard i > start, context.a[i - 1].trail.isEmpty else { return i >= start }
+        return (start..<i).allSatisfy { data.wordsBeforeTheSentenceProper.contains(context.word($0)) || data.greetings.contains(context.word($0)) }
+            || i == start + 1 && mayBeAName(start, context)
     }
 
     /// The word at token `i` stands where a question word belongs: "___ do I", "___ is the".
@@ -1612,6 +1668,7 @@ public enum GrammarGuard {
         case "there":
             return closesTheClause || data.afterThere.contains(next)
         case "than":
+            if comparesWithNothing(i, context) { return false }
             // After a word that compares: "better than", "more useful than"
             return (1...3).contains { k in
                 let word = context.wordBack(i, k)
@@ -1620,7 +1677,8 @@ public enum GrammarGuard {
         case "then":
             return !data.comparers.contains(previous) && !isComparative(previous)
         case "have":
-            return typed != "of" || data.haveCallers.contains(previous)
+            // "you should of called", "I know I should of", and not "I would of course pay"
+            return typed != "of" || data.haveCallers.contains(previous) && (closesTheClause || isInFrontOfWhatWasDone(i, context))
         case "of":
             if typed == "have" { return false }
             // "turn it off before you leave": "of" has what it belongs to behind it
@@ -1656,6 +1714,8 @@ public enum GrammarGuard {
         case "i", "he", "she", "we", "they":
             // An object at the end of its clause stays one: "for you and me", "she told him"
             if data.objectPronouns.contains(typed), closesTheClause || next.isEmpty { return false }
+        case "me", "him", "her", "us", "them":
+            if data.subjectPronouns.contains(typed), hasItsVerbBehindIt(i, typed: typed, context) { return false }
         case "stationery":
             // Paper and pens, a noun: not in front of another noun ("the stationary bus"),
             // unless it is one that stationery comes with ("stationery shop")
@@ -1683,12 +1743,111 @@ public enum GrammarGuard {
             // ("the build passed last night", "all users lose their settings"). Behind "the"
             // and one more word it is the verb only when the sentence goes on with what a verb
             // takes: "the funny think is" has its verb after it.
-            if data.beforeAVerb.contains(previous) { return false }
+            if data.beforeAVerb.contains(previous) || lacksItsEnding(i, proposed, context) { return false }
             guard subject(of: i, context) != nil else { return true }
             return closesTheClause || next.isEmpty || data.beForms.contains(next) || data.modals.contains(next)
                 || ["and", "or", "but", "has", "have", "had", "does", "do", "did"].contains(next)
         }
         return true
+    }
+
+    /// "Is Thursday better then?", "it was cheaper then and we had more time", "if it gets worse then call me":
+    /// behind "then" stands nothing to compare with, so it is no "than".
+    private static func comparesWithNothing(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard context.a[i].trail.isEmpty, i + 1 < context.a.count else { return true }
+        let next = context.word(i + 1), second = context.a[i + 1].trail.isEmpty ? context.word(i + 2) : ""
+        if ["and", "but", "so", "or", "because", "though", "although", "than", "too"].contains(next) || data.saidAside.contains(next) { return true }
+        // "If ... then": what is to be done, or what somebody can or will do. "I would rather walk then drive" is "than".
+        var k = i - 1
+        while k >= 0, context.a[k].trail.isEmpty, !["if", "when", "once", "unless"].contains(context.word(k)), k > context.sentenceStart(of: i) { k -= 1 }
+        guard k >= 0, context.a[k].trail.isEmpty, ["if", "when", "once", "unless"].contains(context.word(k)),
+              !(1...3).contains(where: { context.wordBack(i, $0) == "rather" })
+        else { return false }
+        if ["let's", "lets", "please", "don't", "just"].contains(next) || isAVerbForSure(next) { return true }
+        if data.wordsASubjectStartsWith.contains(next) {
+            // "If you are older then you pay more", and not "if it costs more then you think"
+            return data.modals.contains(second) || ["don't", "can't", "won't"].contains(second)
+                || isAVerbForSure(second) && !data.verbsOfTheMind.contains(second) && second != "have" && !context.endsAClause(i + 2)
+        }
+        return next.hasSuffix("'ll") || couldBeABaseVerb(next) && (data.wordsASubjectStartsWith.contains(second) || data.objectPronouns.contains(second))
+    }
+
+    /// "Should of called", "might of already left", "could of at least said so": behind "have" stands what was
+    /// done, directly or with a small word between. In "would of course", "of" belongs to the word behind it.
+    private static func isInFrontOfWhatWasDone(_ i: Int, _ context: Context) -> Bool {
+        var k = i + 1
+        if context.word(k) == "at", context.word(k + 1) == "least" {
+            k += 2
+        } else if GrammarGuardData.adverbsBetween.contains(context.word(k)) || context.word(k).hasSuffix("ly") || ["all", "both"].contains(context.word(k)) {
+            k += 1
+        }
+        // The word as typed, or what the proposal makes of it ("should of went" -> "should have gone")
+        return [context.word(k), context.partner[k].map { context.b[$0].lower } ?? ""].contains {
+            ["been", "agreed"].contains($0) || isPastForm($0) || Inflection.isParticiple($0) || Inflection.pastEqualsBase.contains($0)
+        }
+    }
+
+    /// A word that is the base form of a verb wherever it stands without an article: "go", "want".
+    private static func isAVerbForSure(_ word: String) -> Bool {
+        GrammarGuardData.plainVerbs.contains(word) || Inflection.irregularBases.contains(word) || GrammarGuardData.verbsOfTheMind.contains(word)
+    }
+
+    /// "When I ask he says no", "until I pay they keep the car": the pronoun has its own verb behind it, so it
+    /// is the one who does it, and nothing is done to it. Not "let they go", "give they the keys", "I saw she
+    /// at the market".
+    private static func hasItsVerbBehindIt(_ i: Int, typed: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard context.a[i].trail.isEmpty else { return false }
+        // "he never answers"
+        let k = data.adverbsBetween.contains(context.word(i + 1)) && context.a[i + 1].trail.isEmpty ? i + 2 : i + 1
+        let verb = context.word(k), previous = context.wordBack(i)
+        guard !verb.isEmpty else { return false }
+        if ["is", "are", "am", "was", "were", "has", "had", "does", "did"].contains(verb) || data.modals.contains(verb) || verb.hasSuffix("n't") { return true }
+
+        // "When I ask she changes the subject", and not "I met she parents": where the word may be a noun as
+        // well, a clause has to stand in front
+        let start = context.sentenceStart(of: i)
+        let isTheSecondClause = i - start >= 2 && (start..<(i - 1)).contains { j in
+            let word = context.word(j)
+            return data.opensTheClauseInFront.contains(word)
+                || ["time", "moment", "minute", "day"].contains(word) && data.subjectPronouns.contains(context.word(j + 1))
+                || word == "the" && (data.comparers.contains(context.word(j + 1)) || isComparative(context.word(j + 1)))
+        }
+        if typed == "he" || typed == "she" {
+            for form in Inflection.analyses(verb) where form.form == .s {
+                if isAVerbForSure(form.lemma) || isTheSecondClause && couldBeABaseVerb(form.lemma) { return true }
+            }
+        } else if !data.verbsThatHaveItDone.contains(previous) {
+            if isAVerbForSure(verb) { return true }
+            if isTheSecondClause, couldBeABaseVerb(verb), !data.hardlyEverAVerb.contains(verb), !data.verbsThatGive.contains(previous) { return true }
+        }
+        // "once I paid they shipped it", and not "we found he locked out"
+        return isPastForm(verb) && (isTheSecondClause || !data.verbsThatHaveItDone.contains(previous) && !data.verbsThatLeaveSomebodySo.contains(previous))
+    }
+
+    /// "I'm write to you" -> "right", "we're buy a house" -> "by", "it is write in Python" -> "right": directly
+    /// behind a form of "be" the verb has lost its ending, and the other word is right only where the clause
+    /// closes ("I think you are write"). "We are hear to help" and "the shop is buy the station" say where.
+    static func lacksItsEnding(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let typed = context.a[i].lower, be = context.wordBack(i)
+        guard ["accept", "hear", "write", "buy", "see", "meet", "wait", "wear", "lose", "affect", "advise", "steal", "breathe", "think"].contains(typed),
+              data.beForms.contains(be), context.a[i].trail.isEmpty, !context.endsAClause(i)
+        else { return false }
+        let next = context.word(i + 1)
+        let isSomebody = data.subjectPronouns.contains(context.wordBack(i, 2)) || ["i'm", "you're", "we're", "they're", "he's", "she's"].contains(be)
+        switch proposed {
+        case "here": return data.determiners.contains(next) || data.objectPronouns.contains(next) || ["you", "it", "about"].contains(next)
+        case "by", "where": return isSomebody
+        // "The screw is lose again"
+        case "loose": return isSomebody || data.determiners.contains(next)
+        // "You are write about the price", "the hotel is write next to it", and not "I'm write about my order", "it is write in Python"
+        case "right":
+            if ["next", "here", "there", "behind", "beside", "outside", "under", "above", "now", "after", "before", "across", "around", "near", "over"].contains(next) { return false }
+            return !isSomebody || next != "about" || ["am", "i'm"].contains(be)
+        default: return true
+        }
     }
 
     // MARK: Forms of a word
@@ -1713,12 +1872,14 @@ public enum GrammarGuard {
                 let word = context.wordBack(i, k)
                 return data.participleCallers.contains(word) || data.beForms.contains(word)
             }
+            if !behindAHelper, leavesOutItsHelper(i, typed: typed, context) { return false }
             return Inflection.isParticiple(proposed) == behindAHelper
         case .regularised:
             return true
         case .toBase:
             guard gapless else { return false }
             if data.baseFormCallers.contains(before[0]) { return true }
+            if isAskedByAHelper(i, proposed, context) { return true }
             return data.baseFormCallers.contains(before[1])
                 && (data.adverbsBetween.contains(before[0]) || data.pluralSubjects.contains(before[0])
                     || data.singularSubjects.contains(before[0]))
@@ -1730,6 +1891,7 @@ public enum GrammarGuard {
             if gapless, data.participleCallers.contains(before[1]), data.adverbsBetween.contains(before[0]) { return true }
             // "was suppose to" -> "was supposed to"
             if gapless, data.beForms.contains(before[0]), context.word(i + 1) == "to" { return true }
+            if gapless, isWhatIsDoneToIt(i, typed: typed, context) { return true }
             return alsoPast && pastIsCalledFor(typed: typed, at: i, context)
         case .toIng:
             guard gapless else { return false }
@@ -1740,7 +1902,130 @@ public enum GrammarGuard {
             guard before[0] == "to" else { return false }
             if data.ingAfterTo.contains(before[1]) { return true }
             return data.ingAfterBeTo.contains(before[1])
-                && (data.beForms.contains(before[2]) || ["get", "gets", "got", "getting"].contains(before[2]))
+                && (data.beForms.contains(before[2]) && (before[1] != "used" || isSomebody(before[2], in: context.wordBack(i, 4)))
+                    || ["get", "gets", "got", "getting"].contains(before[2])
+                    // "I'm not used to drive here"
+                    || !context.kinds.isEmpty && before[2] == "not" && isSomebody(context.wordBack(i, 4), in: context.wordBack(i, 5)))
+        }
+    }
+
+    /// "I am used to working", and not "the barn is used to store hay": only somebody gets used to a thing.
+    /// "They" may be the keys.
+    private static func isSomebody(_ be: String, in front: String) -> Bool {
+        let data = GrammarGuardData.self
+        return ["i'm", "you're", "we're", "he's", "she's"].contains(be) || data.subjectPronouns.contains(front) && front != "they"
+            || data.peopleOfAFamily.contains(front) || ["kids", "children", "people", "everyone", "everybody", "parents"].contains(front)
+    }
+
+    /// "You done with the car", "anyone seen my keys", "we done here", "he gone yet": "have" or "are" was left out,
+    /// as people do when they ask. "You did with the car" says something else. Not "I done my homework", "look
+    /// what you done", "you done a great job", "you seen him yesterday".
+    private static func leavesOutItsHelper(_ i: Int, typed: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard !clauseSpeaksOfThePast(around: i, context) else { return false }
+        let next = context.a[i].trail.isEmpty ? context.word(i + 1) : ""
+        var k = context.indexBack(i, 1)
+        while k > 0, context.a[k - 1].trail.isEmpty, data.adverbsBetween.contains(context.word(k)) || ["guys", "all", "two", "both"].contains(context.word(k)) { k -= 1 }
+        guard k >= 0, context.a[k].trail.isEmpty else { return false }
+        let who = context.word(k), opens = opensTheLine(k, context)
+        if ["you", "y'all", "anyone", "anybody"].contains(who), opens {
+            return !(typed == "done" && ["a", "an", "good", "great", "well", "nothing"].contains(next))
+        }
+        if next == "yet" || (1...4).contains(where: { context.word(i + $0) == "yet" && context.endsAClause(i + $0) }) { return true }
+        // "The work done here is good": which work is told first, and the verb comes later
+        let last = context.clause(around: i).upperBound
+        if !data.subjectPronouns.contains(who), i < last, ((i + 1)...last).contains(where: { data.beForms.contains(context.word($0)) || data.modals.contains(context.word($0)) }) { return true }
+        guard typed == "done" || typed == "gone" else { return false }
+        // "Look what he done with the car"
+        let isAThing = (context.sentenceStart(of: i)..<i).contains { ["what", "whatever", "which", "how", "that"].contains(context.word($0)) }
+        if typed == "done", !isAThing, next == "with" || isIngForm(next) { return true }
+        return opens && data.beforeAVerb.contains(who) && (context.endsAClause(i) || ["here", "already", "now"].contains(next) && context.endsAClause(i + 1))
+    }
+
+    /// "Does the app saves its settings", "why did the price went up": the helper verb opened the question, its
+    /// subject stands between, and the verb goes back to its base form. Only for a measured model, and only
+    /// where no other verb follows: "did the boys lost at the fair turn up", "does the heart beats counter reset".
+    static func isAskedByAHelper(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard !context.kinds.isEmpty, couldBeABaseVerb(proposed) || isAVerbForSure(proposed), !context.a[i].lower.hasSuffix("ing") else { return false }
+        let isANoun = { (word: String) in
+            word.count >= 2 && !data.notANoun.contains(word) && !data.adverbsBetween.contains(word) && !word.hasSuffix("ly") && isPlainWord(word)
+        }
+        // "the app", "the new app", "Sarah", "people"
+        let noun = context.wordBack(i)
+        let words: Int
+        if data.singularSubjects.contains(noun) || data.pluralSubjects.contains(noun) {
+            words = 1
+        } else if !isANoun(noun) {
+            return false
+        } else if data.determiners.contains(context.wordBack(i, 2)) {
+            words = 2
+        } else if data.determiners.contains(context.wordBack(i, 3)), isANoun(context.wordBack(i, 2)) {
+            words = 3
+        } else if mayBeAName(i - 1, context) || isPluralLooking(noun) {
+            words = 1
+        } else {
+            return false
+        }
+        let helper = context.wordBack(i, words + 1), place = context.indexBack(i, words + 1)
+        guard helper != "to", data.baseFormCallers.contains(helper) else { return false }
+        // It opens the question itself, or a question word does ("what time did the bus left")
+        let start = context.sentenceStart(of: i)
+        var first = start
+        while first < place, data.wordsBeforeTheSentenceProper.contains(context.word(first)) { first += 1 }
+        let asks = data.questionWords.contains(context.word(first)) || place > 0 && data.questionWords.contains(context.word(place - 1))
+        // "Do the dishes left in the sink" is an order
+        let opens = first == place || !context.a[max(place - 1, 0)].trail.isEmpty
+        guard asks || opens && (helper != "do" || context.a[context.sentenceEnd(of: i)].trail.contains("?")) else { return false }
+        return !anotherVerbFollows(i, helper: helper, context)
+    }
+
+    /// Behind token `i` and in its clause stands a word that can only be the verb of the question.
+    private static func anotherVerbFollows(_ i: Int, helper: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let typed = context.a[i].lower, last = context.clause(around: i).upperBound
+        guard i < last else { return false }
+        let opensANounPhrase: Set<String> = ["in", "on", "at", "for", "from", "with", "by", "of", "under", "near", "between", "into", "as"]
+        // "the parcel sent on Monday", "the kids lost at the fair": what was done to it may be told first
+        let mayTellWhichOne = isPastForm(typed) && data.placeWords.contains(context.word(i + 1))
+        return ((i + 1)...last).contains { k in
+            let word = context.word(k), before = context.word(k - 1)
+            guard couldBeABaseVerb(word) || word.hasSuffix("ss") && Lexicon.shared.inDictionary(word + "ing"), !data.hardlyEverAVerb.contains(word),
+                  before != "to", !data.determiners.contains(before), !data.possessives.contains(before),
+                  !data.pluralQuantifiers.contains(before), !opensANounPhrase.contains(before)
+            else { return false }
+            if k == i + 1 {
+                // "did the team finished work early", and "will the test results change", "did the money raised help"
+                return typed.hasSuffix("s") ? helper != "does" : isAVerbForSure(word) || k == last && isPastForm(typed)
+            }
+            if isAVerbForSure(word) || mayTellWhichOne { return true }
+            // "the new house", "with fresh paint"
+            let two = context.word(k - 2)
+            return !data.notANoun.contains(before) && !(k - 2 > i && (data.determiners.contains(two) || opensANounPhrase.contains(two)))
+        }
+    }
+
+    /// "The house was build in 1920", "your order will be send tomorrow": directly behind a form of "be", with
+    /// the place, the time or the end of the clause behind it. Only for a measured model. Not "all he did was
+    /// complain", "the plan is move in June", "the shop is open on Sunday", "there will be rain in the afternoon".
+    private static func isWhatIsDoneToIt(_ i: Int, typed: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let be = context.wordBack(i)
+        guard !context.kinds.isEmpty, data.beForms.contains(be), !["there's", "what's", "who's"].contains(be), couldBeABaseVerb(typed),
+              !data.verbsThatSayHowItIs.contains(typed), !data.verbsWithoutAnObject.contains(typed)
+        else { return false }
+        let next = context.a[i].trail.isEmpty ? context.word(i + 1) : ""
+        if typed == "close", ["to", "by", "enough"].contains(next) { return false }
+        // "The door was lock, so we left", and not "surround, coding, and styled"
+        let goesOn = context.a[i].trail.contains(",") && !data.clauseOpeners.contains(context.word(i + 1)) && !data.wordsASubjectStartsWith.contains(context.word(i + 1))
+        guard context.endsAClause(i) && !goesOn || data.placeWords.contains(next) || data.timeAdverbs.contains(next) || data.weekdays.contains(next) || next.hasSuffix("ly")
+            || ["of", "to", "into", "as", "about", "during", "through", "without", "twice", "early", "late"].contains(next)
+            || ["this", "last", "next", "every"].contains(next) && (data.whenItIsDone.contains(context.word(i + 2)) || data.months.contains(context.word(i + 2)))
+        else { return false }
+        let start = context.sentenceStart(of: i)
+        return !(start..<i).contains { k in
+            let word = context.word(k)
+            return data.whatIsToBeDone.contains(word) || word == "there" || word == "all" && data.subjectPronouns.contains(context.word(k + 1))
         }
     }
 
@@ -1768,6 +2053,9 @@ public enum GrammarGuard {
     ) -> Bool {
         let data = GrammarGuardData.self
         let previous = context.wordBack(i)
+        // "the loop ends when i is zero", "i never reaches 10"
+        let who = context.indexBack(i, data.adverbsBetween.contains(previous) ? 2 : 1)
+        if who >= 0, isAVariable(who, context) { return false }
 
         // "be" goes with its subject, and with "I" in its own way
         if lemma == "be" {
@@ -1777,7 +2065,7 @@ public enum GrammarGuard {
             case "am": return previous == "i" && context.wordBack(i, 2) != "and"
             case "is": return subject == .one && previous != "i" && previous != "you"
             case "was": return subject == .one || previous == "i"
-            case "are", "were": return subject == .many && (previous != "i" || context.wordBack(i, 2) == "and")
+            case "are", "were": return subject == .many && (previous != "i" || context.wordBack(i, 2) == "and") && !saysThatTheseAreOneThing(i, context)
             default: return false
             }
         }
@@ -1791,7 +2079,20 @@ public enum GrammarGuard {
             if helpers.contains(previous) { return true }
             if helpers.contains(second), data.pluralSubjects.contains(previous) || data.singularSubjects.contains(previous) { return true }
             if previous == "to", data.plainVerbs.contains(proposed) || Inflection.irregularBases.contains(proposed) { return true }
+            if isAskedByAHelper(i, proposed, context) { return true }
+        } else if isAWishOrAQuestion(i, typed: typed, context) {
+            return false
         }
+        // "she has a good idea": the thing, and no verb of "a good" that would take an -s. A measured model may
+        // also take one off that has a word between ("a new phones")
+        if isTheOneThing(i, context) {
+            if takesS { return false }
+            if !context.kinds.isEmpty, endsItsPhrase(i, context) { return true }
+        }
+        // "these is my last bottle": one thing as well. Not "the trouble is my brother need help"
+        if takesS, (1...2).contains(where: {
+            data.determiners.contains(context.wordBack(i, $0)) && ["is", "was"].contains(context.wordBack(i, $0 + 1)) && ["these", "those", "this", "that", "it"].contains(context.wordBack(i, $0 + 2))
+        }) { return false }
         // As a verb: what its subject is
         if let subject = subject(of: i, context) {
             return (subject == .one) == takesS
@@ -1817,12 +2118,92 @@ public enum GrammarGuard {
             guard at >= 0, !counter.isEmpty else { break }
             let isNumberAboveOne = context.a[at].core.allSatisfy(\.isNumber) && (Int(context.a[at].core) ?? 0) > 1
             if data.pluralQuantifiers.contains(counter) || isNumberAboveOne { return takesS }
+            // "Check this numbers", "I like that shoes": the plural is what was meant, and "this" is wrong
+            if counter == "this" || counter == "that" { return false }
             if data.singularDeterminers.contains(counter) { return !takesS }
             // Only an adjective may stand between: not a verb, not a noun of its own ("every
             // children needs": what is wrong there is the noun)
             if k == 1, data.notANoun.contains(counter) || isPluralLooking(counter) { break }
         }
         return false
+    }
+
+    /// "Anyone want coffee", "hey anybody know a good dentist": a question with its "does" left out. "Everyone
+    /// have a great day", "everybody have fun": a wish. "Everyone have their own key" is neither.
+    private static func isAWishOrAQuestion(_ i: Int, typed: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let k = context.indexBack(i, data.adverbsBetween.contains(context.wordBack(i)) || context.wordBack(i) == "please" ? 2 : 1)
+        guard k >= 0, context.a[k].trail.isEmpty, !typed.hasSuffix("n't"), opensTheLine(k, context) else { return false }
+        switch context.word(k) {
+        case "anyone", "anybody": return true
+        case "everyone", "everybody": return typed == "have" && context.a[i].trail.isEmpty && ["a", "an", "fun"].contains(context.word(i + 1))
+        default: return false
+        }
+    }
+
+    /// "These is a nice place", "these is the wrong branch": what stands behind the verb is one thing, so "these"
+    /// is what is wrong. Not "these is my friends", "these is a few of the photos".
+    private static func saysThatTheseAreOneThing(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard ["these", "those"].contains(context.wordBack(i)), context.a[i].trail.isEmpty, data.determiners.contains(context.word(i + 1)) else { return false }
+        for k in (i + 2)..<(i + 6) {
+            let word = context.word(k)
+            if ["few", "lot", "couple", "bunch", "and", "or"].contains(word) || isPluralLooking(word) { return false }
+            // "my clothes", "the jeans"
+            if word.hasSuffix("s"), !word.hasSuffix("ss"), word.count > 3 { return false }
+            if word.isEmpty || !context.a[k].trail.isEmpty || data.notANoun.contains(word) || data.placeWords.contains(word) { break }
+        }
+        return true
+    }
+
+    /// "This is a good idea", "I need to buy a new phone": with "a" in front of it, or in front of its adjective,
+    /// and the verb in front of that, the word is a thing. In "a dog bark at night" and "I think a dog bark" it
+    /// is the verb.
+    private static func isTheOneThing(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard let back = [1, 2].first(where: { ["a", "an"].contains(context.wordBack(i, $0)) }), back == 1 || !data.notANoun.contains(context.wordBack(i)) else { return false }
+        let article = context.indexBack(i, back), clause = context.clause(around: article)
+        guard article > clause.lowerBound,
+              !Inflection.analyses(context.word(article - 1)).contains(where: { data.leadIns.contains($0.lemma) })
+        else { return false }
+        return (clause.lowerBound..<article).contains { k in
+            let word = context.word(k), before = k > clause.lowerBound ? context.word(k - 1) : ""
+            if data.beForms.contains(word) || data.modals.contains(word) || ["has", "have", "had", "do", "does", "did"].contains(word) || isPastForm(word) { return true }
+            // "during the show", "at work"
+            guard !data.determiners.contains(before), !data.placeWords.contains(before) else { return false }
+            return isAVerbForSure(word) || data.beforeAVerb.contains(before) && couldBeABaseVerb(word)
+                || Inflection.analyses(word).contains { $0.form == .s && (isAVerbForSure($0.lemma) || k == article - 1 && couldBeABaseVerb($0.lemma)) }
+        }
+    }
+
+    /// Behind token `i` its phrase is over: "a new phones for my son", and not "a new sales office".
+    private static func endsItsPhrase(_ i: Int, _ context: Context) -> Bool {
+        let next = context.word(i + 1), data = GrammarGuardData.self
+        return context.endsAClause(i) || data.notANoun.contains(next) || data.placeWords.contains(next) || data.timeAdverbs.contains(next)
+    }
+
+    /// The letter i of a program and not the word I: "the loop ends when i is zero", "for i in", "npm i". Written
+    /// small, with a verb behind it that goes with a thing. "I is tired" and "i wants to go" are slips.
+    private static func isAVariable(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let token = context.a[i]
+        guard token.core == "i", token.lead.isEmpty else { return false }
+        let previous = context.wordBack(i), next = token.trail.isEmpty ? context.word(i + 1) : ""
+        if data.programsWithTheCommandI.contains(previous), !data.determiners.contains(context.wordBack(i, 2)) {
+            return !(data.modals.contains(next) || ["have", "had", "am", "was", "do", "did", "get", "got", "see"].contains(next) || next.hasSuffix("n't"))
+        }
+        if previous == "for", next == "in" { return true }
+        let k = data.adverbsBetween.contains(next) ? i + 2 : i + 1
+        let verb = context.word(k), second = context.a[min(k, context.a.count - 1)].trail.isEmpty ? context.word(k + 1) : ""
+        if verb == "is" || verb == "isn't" {
+            // "i is not zero", and "i is not coming"
+            let what = data.adverbsBetween.contains(second) ? context.word(k + 2) : second
+            return !what.isEmpty && !isIngForm(what) && !data.howAPersonIs.contains(what)
+        }
+        guard verb.hasSuffix("s"), !["has", "was", "does", "is", "as", "this", "always"].contains(verb),
+              Inflection.analyses(verb).contains(where: { $0.form == .s && couldBeABaseVerb($0.lemma) && !data.verbsOfTheMind.contains($0.lemma) })
+        else { return false }
+        return (context.sentenceStart(of: i)...context.sentenceEnd(of: i)).contains { data.wordsAboutACounter.contains(context.a[$0].lower) }
     }
 
     /// The number of the subject of the verb at token `i`, read from the words next to it. Nil

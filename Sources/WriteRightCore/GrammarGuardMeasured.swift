@@ -7,7 +7,10 @@ import Foundation
 /// prove. For a model whose repairs were counted, kind by kind, against thousands of right answers,
 /// a kind of change in which it was right nearly every time (the bar is 98 of 100) is let through.
 /// A kind it often gets wrong stays refused, however good the model is otherwise: another form of a
-/// word, a word that lies two slips away, a small word added.
+/// word, a word that lies two slips away, a small word added. Three forms are let through all the same,
+/// in GrammarGuard.swift beside the common rules for them, where the sentence leaves no other reading: the
+/// verb of a question ("did the package arrived", `isAskedByAHelper`), what was done to a thing ("was
+/// build in 1920", `isWhatIsDoneToIt`), and one thing with a plural ending ("a new phones", `isTheOneThing`).
 ///
 /// Nothing here can bring back what `GrammarGuard` protects: a code, a number, an address, a word of
 /// the personal dictionary, a name inside a sentence never get this far. A word that turns the
@@ -81,12 +84,15 @@ extension GrammarGuard {
                 guard context.kinds.contains(.apostrophe), contractionMayStand(typed: typed, proposed: proposed, at: i, context) else { return nil }
                 return (true, proposed, proposed.contains("'") ? .apostrophe : .confusable)
             }
-            return context.kinds.contains(.soundAlike) ? (true, proposed, .confusable) : nil
+            // "I'm write to you" is not "right"
+            return context.kinds.contains(.soundAlike) && !lacksItsEnding(i, proposed, context) ? (true, proposed, .confusable) : nil
 
         case .differentWord:
             guard known || context.kinds.contains(.whoseItIs) else { return nil }
             if context.kinds.contains(.whoseItIs), saysWhoseItIs(i, proposed, context) { return (true, proposed, .apostrophe) }
             guard known else { return nil }
+            // "Does the app works": a word of its own ("the works") and no form of "work" to the common rules
+            if ["works", "means", "looks"].contains(typed), typed == proposed + "s", isAskedByAHelper(i, proposed, context) { return (true, proposed, .wordForm) }
             if context.kinds.contains(.seriousOrSeries), seriousOrSeriesFits(typed: typed, proposed: proposed, at: i, context) {
                 return (true, proposed, .confusable)
             }

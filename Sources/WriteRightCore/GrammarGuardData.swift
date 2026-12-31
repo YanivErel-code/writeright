@@ -625,6 +625,73 @@ enum GrammarGuardData {
         "then", "than", "if", "or", "and", "but",
     ]
 
+    // MARK: Who does it, and what is asked or done
+
+    static let subjectPronouns: Set<String> = ["i", "you", "he", "she", "we", "they"]
+    /// What somebody wants, thinks or feels: verbs for sure, and nothing a number or a machine does.
+    static let verbsOfTheMind: Set<String> = [
+        "want", "need", "like", "love", "hate", "know", "think", "believe", "hope", "wish", "feel", "agree", "prefer", "remember", "understand",
+    ]
+    /// Behind these somebody is made or seen to do something: "let them go", "we saw her leave".
+    static let verbsThatHaveItDone: Set<String> = [
+        "let", "lets", "letting", "make", "makes", "made", "making", "help", "helps", "helped", "helping", "see", "saw", "seen", "seeing",
+        "hear", "heard", "watch", "watched", "watching",
+    ]
+    /// ...and behind these somebody is left or wanted in some way: "we found him locked out".
+    static let verbsThatLeaveSomebodySo: Set<String> = [
+        "find", "found", "keep", "kept", "get", "got", "getting", "leave", "left", "want", "wanted", "have", "had",
+    ]
+    /// Behind these somebody gets something: "give them water".
+    static let verbsThatGive: Set<String> = [
+        "give", "gives", "gave", "giving", "bring", "brings", "brought", "send", "sends", "sent", "show", "shows", "showed", "buy", "bought",
+        "offer", "offered", "sell", "sold", "make", "made", "get", "got",
+    ]
+    /// Words that open the clause that comes first: "when I ask he says no".
+    static let opensTheClauseInFront: Set<String> = [
+        "if", "when", "whenever", "until", "till", "once", "before", "after", "while", "because", "since", "unless", "as", "though", "although",
+    ]
+
+    /// Said beside the sentence, at its end: "it was cheaper then lol".
+    static let saidAside: Set<String> = ["thanks", "thx", "lol", "haha", "huh", "tho", "tbh", "ok", "okay", "yeah", "please", "sorry"]
+    /// Words in front of a line that is meant for somebody: "thanks everyone have a nice evening".
+    static let greetings: Set<String> = ["thanks", "bye", "goodbye", "goodnight", "morning", "night", "evening", "cheers", "welcome", "yo", "and"]
+    /// People who are called by these words: "mom you seen my keys".
+    static let wordsSpokenTo: Set<String> = ["mom", "mum", "dad", "grandma", "grandpa", "bro", "dude", "man", "babe", "guys", "buddy", "boss", "sir", "honey"]
+
+    /// What is said of a person and never of a number: "I is tired" is a slip, "i is negative" speaks of a variable.
+    static let howAPersonIs: Set<String> = [
+        "tired", "hungry", "thirsty", "happy", "sad", "sick", "sorry", "glad", "angry", "afraid", "scared", "sure", "ready", "busy", "late",
+        "bored", "excited", "worried", "married", "alone", "home", "here", "able", "from", "very", "so", "really",
+    ]
+    /// Words of somebody who writes about a program: "i starts at zero", "the loop ends when i reaches n".
+    static let wordsAboutACounter: Set<String> = [
+        "loop", "loops", "index", "array", "counter", "zero", "null", "nil", "value", "variable", "iteration", "reaches", "equals", "exceeds", "0",
+        "j", "k", "n", "x", "y",
+    ]
+    /// Programs that take "i" as a command: "npm i".
+    static let programsWithTheCommandI: Set<String> = ["npm", "pnpm", "yarn", "bun"]
+
+    /// Behind "is" these say what is to be done, when one of them is what the sentence is about: "the
+    /// plan is move in June".
+    static let whatIsToBeDone: Set<String> = [
+        "what", "whatever", "thing", "step", "plan", "goal", "job", "idea", "aim", "trick", "point", "option", "way", "task", "rule", "advice",
+        "solution", "choice", "best",
+    ]
+    /// Verbs that say how a thing is as they stand: "the shop is open on Sunday".
+    static let verbsThatSayHowItIs: Set<String> = [
+        "open", "clean", "clear", "dry", "free", "complete", "separate", "empty", "present", "live", "warm", "cool", "slow", "calm", "correct",
+        "secure", "welcome", "direct", "double", "equal", "fit", "lower", "narrow", "blind", "secret", "content", "quiet", "wet", "alert",
+    ]
+    /// Verbs of what nobody does to anything: a train is not "arrived".
+    static let verbsWithoutAnObject: Set<String> = [
+        "arrive", "happen", "go", "come", "stay", "live", "sleep", "sit", "stand", "work", "rain", "snow", "wait", "seem", "die", "fall", "walk",
+        "talk", "laugh", "smile", "cry", "rest", "fun",
+    ]
+    /// Words with an -ing form in the dictionary that are hardly ever a verb ("evening", "outing").
+    static let hardlyEverAVerb: Set<String> = [
+        "last", "home", "back", "please", "well", "like", "right", "long", "even", "down", "out", "off", "over", "time", "past", "round",
+    ]
+
     // MARK: Names and capitals
 
     /// Words written with a capital that are not the name of a person: days, months, languages
