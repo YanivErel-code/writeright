@@ -117,8 +117,8 @@ final class SentenceCheckCallsTests: XCTestCase {
             ("inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)", "no check after an accent"),
         ])
         try hold(from: "if Self.delimiterSet.contains(typed) {", to: "private func acceptSuggestion()", [
-            ("inspectFocusedField(CheckPace.after(typed: typed).later(by: typingTime), preferAXField: !inTerminal)", "looked at while the app still types"),
-            ("inspectFocusedField(.after(typed: typed), preferAXField: !buffer.isTerminalApp)", "slow at the end of a sentence"),
+            ("inspectFocusedField(pace(afterTyping: typed).later(by: typingTime), preferAXField: !inTerminal)", "looked at while the app still types"),
+            ("inspectFocusedField(pace(afterTyping: typed), preferAXField: !buffer.isTerminalApp)", "slow at the end of a sentence"),
             ("inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)", "no check inside a word"),
         ])
         try hold(from: "sentenceCheck.begin(", to: "showNothing:", [
@@ -130,6 +130,34 @@ final class SentenceCheckCallsTests: XCTestCase {
         ])
         try hold("Sources/WriteRight/PlaygroundTab.swift", from: "private func handleTextChanged(", to: "if settings.liveTypoAutoCorrect", [
             ("session.debounceTask?.cancel()\n        controller.giveUpCheck()", "the typo fixer finds the model busy in the Playground"),
+        ])
+    }
+
+    /// The signs wait as long as this writer needs from one word to the next. `WritingRhythm` holds the times.
+    ///
+    /// Fails without: each of the lines below.
+    func testTheRhythmIsThatOfThePerson() throws {
+        // Behind the ways out for secure input, paused apps and WriteRight itself: no time is taken there.
+        try hold(from: "learner.noteKeyDown(event, buffer: buffer", to: "if mayAct && keyCode == 49", [
+            ("""
+                        giveUpCheck()
+                        rhythm.keyPressed(isSpace: keyCode == 49, at: ProcessInfo.processInfo.systemUptime)
+                    } else {
+                        rhythm.interrupted()
+                    }
+            """, "the signs come at the same time for everybody, or a shortcut counts as writing"),
+        ])
+        try hold(from: "func mouseWentDown() {", to: "floatingPill.containsScreenPoint", [
+            ("rhythm.interrupted()", "a click counts as writing"),
+        ])
+        try hold(from: "recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo", to: "return .pass", [
+            ("rhythm.interrupted()\n", "the time WriteRight takes to type a correction counts as the writer's"),
+        ])
+        try hold(from: "func pace(afterTyping typed: String) -> CheckPace {", to: "}", [
+            (".after(typed: typed, quietTime: rhythm.quietTime)", "the signs come at the same time for everybody"),
+        ])
+        try hold("Sources/WriteRight/PlaygroundTab.swift", from: "private func runGrammarCheck(", to: "session.debounceTask = Task", [
+            ("controller.pace(afterTyping: session.text.suffix(1).description)", "the Playground has another time"),
         ])
     }
 

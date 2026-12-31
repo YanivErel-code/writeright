@@ -47,6 +47,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The check of the sentence that is typed or clicked into: when it asks, and when it shows.
     private let sentenceCheck = SentenceCheck()
     private let answers = SentenceAnswers()
+    /// How fast the person goes on after a word.
+    private var rhythm = WritingRhythm()
     private var appObserver: NSObjectProtocol?
     private var pauseObserver: AnyCancellable?
     private var answersObserver: AnyCancellable?
@@ -381,6 +383,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// Mouse clicks: keep clicks inside our hover card / compact badge intact;
     /// clicking into any external field re-inspects that field so underlines + badge appear right away!
     func mouseWentDown() {
+        rhythm.interrupted()
         if floatingPill.containsScreenPoint(NSEvent.mouseLocation) {
             return
         }
@@ -443,6 +446,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             // The sentence the model may be working on is an older one now. Before anything else: the
             // word this key finishes may need the model too, and never waits behind a sentence.
             giveUpCheck()
+            rhythm.keyPressed(isSpace: keyCode == 49, at: ProcessInfo.processInfo.systemUptime)
+        } else {
+            rhythm.interrupted()
         }
 
         // 1. Global hotkey: Option+Shift+Space (Fix Now / Apply active suggestion)
@@ -618,14 +624,16 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                         buffer.append(span.replacement + typed)
                     }
                     recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo, appName: frontmostAppName)
+                    // The person's next key waits for these.
+                    rhythm.interrupted()
                     let typingTime = keys.reduce(0) { $0 + $1.pauseAfter }
-                    inspectFocusedField(CheckPace.after(typed: typed).later(by: typingTime), preferAXField: !inTerminal)
+                    inspectFocusedField(pace(afterTyping: typed).later(by: typingTime), preferAXField: !inTerminal)
                 }
             }
 
             lastAutoCorrection = nil
             buffer.append(typed)
-            inspectFocusedField(.after(typed: typed), preferAXField: !buffer.isTerminalApp)
+            inspectFocusedField(pace(afterTyping: typed), preferAXField: !buffer.isTerminalApp)
             return .pass
         }
 
@@ -883,6 +891,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let context: FocusedContext
         /// Where the sentence stands in the field; nil when it comes from the keystroke log.
         let sentenceRange: NSRange?
+    }
+
+    /// How soon a check asks and shows after this character. The Playground asks here too.
+    func pace(afterTyping typed: String) -> CheckPace {
+        .after(typed: typed, quietTime: rhythm.quietTime)
     }
 
     /// Checks the sentence at the cursor in place of the check under way, at this pace: it is read

@@ -252,7 +252,7 @@ struct PlaygroundTab: View {
 
         // Asked ahead and shown in a pause, as in any other app (see `SentenceCheck`).
         let clock = SentenceCheck.Clock.system, start = clock.now()
-        let pace = immediately ? CheckPace(ask: 0, show: 0) : .after(typed: session.text.suffix(1).description)
+        let pace = immediately ? CheckPace(ask: 0, show: 0) : controller.pace(afterTyping: session.text.suffix(1).description)
 
         session.debounceTask = Task { @MainActor in
             await clock.sleep(start + pace.ask)

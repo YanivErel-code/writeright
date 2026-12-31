@@ -127,6 +127,10 @@ final class CheckTimingLiveTests: XCTestCase {
         for sentence in Self.sentences {
             line("\(sentence.split(separator: " ").count) words, then a space", await checks(sentence, .afterWord))
         }
+        // Somebody who types so fast that the signs come as soon as they ever do
+        for sentence in Self.sentences {
+            line("\(sentence.split(separator: " ").count) words, typed fast", await checks(sentence, .after(typed: " ", quietTime: WritingRhythm.shortest)))
+        }
         let long = Self.sentences.dropFirst(5).joined(separator: " ")
         line("\(long.split(separator: " ").count) words, then a space", await checks(long, .afterWord, times: 3))
         for sentence in [Self.sentences[4], Self.sentences[9], Self.sentences.dropFirst(7).joined(separator: " ")] {

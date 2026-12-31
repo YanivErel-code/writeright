@@ -50,6 +50,13 @@ final class HandClock {
     }
 }
 
+extension CheckPace {
+    /// The paces of somebody who types about 70 words a minute.
+    static let quietTime = 0.38
+    static let afterWord = CheckPace.after(typed: " ", quietTime: quietTime)
+    static let afterClosingMark = CheckPace.after(typed: ".", quietTime: quietTime)
+}
+
 /// `SentenceCheck` asks ahead and shows in a pause. A text field, a model that takes its time and a
 /// screen stand in for the app; the pace is the app's own.
 @MainActor
@@ -93,7 +100,7 @@ final class SentenceCheckTests: XCTestCase {
                 check.giveUp()
                 access.giveUpTypingCheck()
                 field.append(character)
-                begin(.after(typed: String(character)))
+                begin(.after(typed: String(character), quietTime: CheckPace.quietTime))
                 await time.pass(gap)
             }
         }
@@ -505,7 +512,6 @@ final class SentenceCheckTests: XCTestCase {
         XCTAssertTrue(key.contains("""
                     if effect == .changesText {
                         giveUpCheck()
-                    }
             """), "the fixer would find the model busy with the sentence before")
         let givenUp = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func giveUpCheck()", to: "}"))
         XCTAssertTrue(givenUp.contains("sentenceCheck.giveUp()"))

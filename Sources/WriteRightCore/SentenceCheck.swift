@@ -9,37 +9,35 @@ import Foundation
 /// So a check no longer costs its waiting time and the time of the model one after the other, but
 /// the longer of the two.
 ///
-/// The times after a key come from a made-up writer who never stops to think, at 40, 70 and 100 words a
-/// minute (`CheckPaceTests`, which prints what they cost). At 70, signs come up between two words in
-/// 2.9 of 100 words of a text full of mistakes, and in the middle of a word in 1.5. That is what keeps
-/// them from coming sooner after a space: the next word begins 163 ms after it as a rule, and now and
-/// then more than twice as late.
+/// How long the next word takes to follow differs from writer to writer, so after a word the signs wait
+/// for this one's own quiet time (`WritingRhythm`). What that costs is counted in `CheckPaceTests`, with
+/// a made-up writer who never stops to think, and with recordings of people who copied sentences:
 ///
-/// Real people do stop. In recordings of 754 people who copied sentences at 63 to 77 words a minute, 7.9
-/// of 100 words began more than 380 ms after the space before them, and there were 13.9 gaps of more than
-/// 400 ms inside 100 words. With the 410 ms it took before, those were 6.5 and 13.2. In how many of these
-/// pauses a sign is welcome and in how many it disturbs, the recordings do not say. So after a space
-/// the signs come hardly sooner than they did (about 30 ms for a short sentence). They come clearly
-/// sooner after a full stop, in long lines and on a slow Mac.
+///     words a minute           40        70       100
+///     made-up: shown after    420 ms    329 ms    214 ms    signs in 100 words that go with the next key: 40, 7, 7
+///     recorded: shown after   398 ms    376 ms    301 ms    the same: 46, 11, 7
 ///
-/// A question is sent 170 ms before its answer is needed. That leaves room for a Mac three times as slow
-/// as an M4 Max, and somebody who types on has pressed the next key before two of three questions go out.
+/// Before, it was 380 ms for everybody, and whoever typed fast waited for nothing. Real people stop more
+/// often than the made-up writer, so theirs is the longer time. In how many of these pauses a sign is
+/// welcome and in how many it disturbs, the recordings do not say.
 public struct CheckPace: Equatable, Sendable {
     /// When the field is read and its sentence is sent to the model, if that is not known already.
     public let ask: TimeInterval
     /// When the answer may be shown. The field is read again for it.
     public let show: TimeInterval
+    /// The same where the field takes long to read, if that is later.
+    private let showWhereReadingIsSlow: TimeInterval
 
     public init(ask: TimeInterval, show: TimeInterval) {
-        self.ask = min(ask, show)
-        self.show = show
+        self.init(ask: ask, show: show, showWhereReadingIsSlow: show)
     }
 
-    /// Space, or a comma: another word usually follows.
-    public static let afterWord = CheckPace(ask: 0.21, show: 0.38)
-    /// A full stop, a question mark, an exclamation mark. The sentence is finished, and somebody
-    /// who goes on presses Space at once.
-    public static let afterClosingMark = CheckPace(ask: 0.10, show: 0.27)
+    private init(ask: TimeInterval, show: TimeInterval, showWhereReadingIsSlow: TimeInterval) {
+        self.ask = min(ask, show)
+        self.show = show
+        self.showWhereReadingIsSlow = max(show, showWhereReadingIsSlow)
+    }
+
     /// A letter, or Backspace. The word is not finished as a rule, so the question waits longer: it
     /// would be asked in vain about every third word.
     public static let insideWord = CheckPace(ask: 0.30, show: 0.40)
@@ -54,25 +52,41 @@ public struct CheckPace: Equatable, Sendable {
     public static let afterMove = CheckPace(ask: 0.35, show: 0.35)
 
     /// The pace after a character was typed.
-    public static func after(typed: String) -> CheckPace {
+    /// - Parameter quietTime: how long nothing has to follow a word until it counts as a pause
+    ///   (`WritingRhythm`).
+    public static func after(typed: String, quietTime: TimeInterval) -> CheckPace {
         switch typed {
-        case ".", "?", "!": return .afterClosingMark
-        case " ", ",", ";", ":": return .afterWord
+        // The sentence is finished, and somebody who goes on presses Space at once.
+        case ".", "?", "!": return inAPause(after: max(WritingRhythm.shortest, 0.7 * quietTime), whereReadingIsSlow: 0.27)
+        // Another word usually follows.
+        case " ", ",", ";", ":": return inAPause(after: quietTime, whereReadingIsSlow: 0.38)
         default: return .insideWord
         }
+    }
+
+    /// The question goes out when a little more than half of the time has passed: 76 to 189 ms before the
+    /// answer is needed. On an M4 Max the shortest of these is enough for about ten words, and from 300 ms
+    /// on every sentence is answered in time (`CheckTimingLiveTests`). What takes longer is shown when it
+    /// is there. Whoever types on has pressed the next key before most questions go out.
+    private static func inAPause(after show: TimeInterval, whereReadingIsSlow slow: TimeInterval) -> CheckPace {
+        CheckPace(ask: 0.55 * show, show: show, showWhereReadingIsSlow: slow)
     }
 
     /// The same for a field that takes long to read: that is put off until it is nearly time to show
     /// something. Few people who type on are still between two keys then. With 80 ms, keys wait less in
     /// all than with the one look after 350 ms there was before (`CheckPaceTests`), and signs come about
     /// as soon as they did, or sooner. With 100 ms the keys of quick writers would wait longer.
+    ///
+    /// And they would wait much longer if the signs came as soon as their rhythm allows: in 6 of 100 words
+    /// the next key would come just when the field is being read. So the time here is never shorter than
+    /// the one that was the same for everybody.
     var lookingLate: CheckPace {
-        CheckPace(ask: max(ask, show - 0.08), show: show)
+        CheckPace(ask: max(ask, showWhereReadingIsSlow - 0.08), show: showWhereReadingIsSlow)
     }
 
     /// The same, for keys of WriteRight's own that are still being typed for this long.
     public func later(by seconds: TimeInterval) -> CheckPace {
-        CheckPace(ask: ask + seconds, show: show + seconds)
+        CheckPace(ask: ask + seconds, show: show + seconds, showWhereReadingIsSlow: showWhereReadingIsSlow + seconds)
     }
 }
 
