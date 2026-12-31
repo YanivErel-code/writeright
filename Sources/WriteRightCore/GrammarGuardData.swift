@@ -85,6 +85,15 @@ enum GrammarGuardData {
     /// Misspellings that can mean one word only, although another one looks as close.
     static let settledSpellings: [String: String] = ["serius": "serious", "seriuos": "serious", "serios": "serious"]
 
+    /// What stands between a question word and the subject: "how do I", "where is the".
+    static let verbsAQuestionStartsWith: Set<String> = [
+        "do", "does", "did", "is", "are", "am", "was", "were", "can", "could", "should", "would", "will", "have", "has", "had",
+    ]
+    static let wordsASubjectStartsWith: Set<String> = [
+        "i", "you", "he", "she", "it", "we", "they", "the", "this", "that", "these", "those",
+        "my", "your", "his", "her", "its", "our", "their",
+    ]
+
     /// Three letters people type on purpose, each one letter away from a word.
     static let shortForms: Set<String> = [
         "pls", "plz", "thx", "tbh", "idk", "ppl", "abt", "rly", "srs", "nvm", "omw", "irl", "smh", "tho", "cuz",

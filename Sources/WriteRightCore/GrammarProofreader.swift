@@ -1,5 +1,15 @@
 import Foundation
 
+/// The two texts behind the sample buttons of the Playground. A sample has to end in the suggestion
+/// written here: a test holds the check to it, and a live test the model.
+public enum PlaygroundSamples {
+    public static let grammar = "The keys is on the kitchen table, but she dont see them."
+    public static let grammarCorrected = "The keys are on the kitchen table, but she doesn't see them."
+
+    public static let typos = "i want an app omn my mac that will check my grammer and coreect my mistakes can oyu build it for me and install it on my mac to tetst it out?"
+    public static let typosCorrected = "I want an app on my mac that will check my grammar and correct my mistakes can you build it for me and install it on my mac to test it out?"
+}
+
 /// The way from a text to the suggestion the app shows, for every engine. The app's three ways of
 /// asking a model go through this one function, and so do the tests and the measurements: what is
 /// tested here is what runs in the app.

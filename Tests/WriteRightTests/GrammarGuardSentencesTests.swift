@@ -272,4 +272,53 @@ final class GrammarGuardSentencesTests: XCTestCase {
         let learned = await answer("The xkvb is on the table.", ["xkvb"])
         XCTAssertTrue(learned.isClean, "a word of the personal dictionary is known")
     }
+
+    // MARK: A question word with the hand beside the keys
+
+    func testAQuestionWordTypedWithTheHandBesideTheKeys() {
+        for (typed, reply) in [
+            ("hi, jgio do I turn this off?", "Hi, how do I turn this off?"),
+            ("jiow would you say it?", "How would you say it?"),
+            ("Thanks, whrsn is the meeting?", "Thanks, when is the meeting?"),
+            ("ewhu did she leave?", "Why did she leave?"),
+        ] {
+            XCTAssertEqual(offered(typed, reply), reply, typed)
+        }
+        // The same letters where no question word belongs, and words the hand did not lie beside
+        for (typed, reply) in [
+            ("I met jgio at noon.", "I met how at noon."),
+            ("Ask jgio do I need it.", "Ask how do I need it."),
+            ("jgio works well.", "How works well."),
+            ("vnext is the new name.", "What is the new name."),
+            ("xkvb do I need?", "What do I need?"),
+            ("marta did the review.", "What did the review."),
+            // Everyday words
+            ("Show is the best part.", "How is the best part."),
+            ("Aghast is the crowd.", "What is the crowd."),
+        ] {
+            XCTAssertNil(offered(typed, reply), typed)
+        }
+        XCTAssertTrue(Slip.handLayBeside(typed: "jgio", meant: "how"))
+        XCTAssertFalse(Slip.handLayBeside(typed: "jgio", meant: "when"))
+        XCTAssertFalse(Slip.handLayBeside(typed: "vnext", meant: "when"))
+        XCTAssertTrue(Lexicon.shared.inBothDictionaries("show"))
+        XCTAssertFalse(Lexicon.shared.inBothDictionaries("xkvb"))
+        // Two letters are missing
+        XCTAssertFalse(Slip.handLayBeside(typed: "wwhh", meant: "what"))
+        // Too few letters to tell
+        XCTAssertFalse(Slip.handLayBeside(typed: "jio", meant: "how"))
+    }
+
+    func testTheSamplesOfThePlaygroundPassTheCheck() {
+        XCTAssertEqual(offered(PlaygroundSamples.grammar, PlaygroundSamples.grammarCorrected), PlaygroundSamples.grammarCorrected)
+        let words = AppSettings.defaultPersonalDictionary
+        let fixed = GrammarProofreader.typoFixed(PlaygroundSamples.typos, by: FastTypoCorrector(), personalDictionary: words)
+        XCTAssertEqual(
+            GrammarGuard.offer(
+                original: PlaygroundSamples.typos, proposed: PlaygroundSamples.typosCorrected, personalDictionary: words,
+                typoFixes: GrammarProofreader.typoFixes(from: PlaygroundSamples.typos, to: fixed)
+            ),
+            PlaygroundSamples.typosCorrected
+        )
+    }
 }

@@ -1322,6 +1322,22 @@ public enum GrammarGuard {
                 ? (true, proposed, .confusable) : (false, "", .wrongWordOfTheGroup)
         }
 
+        // "jgio do I ...": the place can only hold a question word, and the hand lay beside its keys.
+        // One dictionary is not enough to call the typed word a word here: macOS comes to accept
+        // odd words by itself, on one Mac and not on the next ("jgio" was one of them).
+        if data.questionWords.contains(proposed), !data.questionWords.contains(from.lower), opensAQuestion(at: i, context),
+           Slip.handLayBeside(typed: from.lower, meant: proposed), !Lexicon.shared.inBothDictionaries(from.lower),
+           context.suggestionListsLeft > 0
+        {
+            // Only a word that is a likely slip by itself speaks against it ("jig" does not)
+            context.suggestionListsLeft -= 1
+            let beaten = Lexicon.shared.suggestions(for: from.lower).contains {
+                $0 != proposed && !data.questionWords.contains($0)
+                    && Slip.cost(typed: from.lower, meant: $0) <= Slip.limit(for: from.lower) && Lexicon.shared.inBothDictionaries($0)
+            }
+            if !beaten { return (true, proposed, .spelling) }
+        }
+
         // ("dont" is "don't": known, and so allowed to become "doesn't" and nothing else)
         let typedIsKnown = typedIsInTheDictionary || typed != from.lower
 
@@ -1382,7 +1398,9 @@ public enum GrammarGuard {
         // was sorted out above.) The price stays what it is: a lower one would also make "lamb" the
         // likelier word for "plamb", where "plumb" was meant.
         let isTwoKeysAtOnce = from.lower.count == 4 && from.lower.dropFirst() == proposed[...]
-        if cost > Slip.limit(for: from.lower), !isShortWithALetterLeftOut, !isTwoKeysAtOnce { return (false, "", .notClose) }
+        if cost > Slip.limit(for: from.lower), !isShortWithALetterLeftOut, !isTwoKeysAtOnce {
+            return (false, "", .notClose)
+        }
         guard context.suggestionListsLeft > 0 else { return (false, "", .tooManyLookups) }
         context.suggestionListsLeft -= 1
         let rivals = Lexicon.shared.suggestions(for: from.lower)
@@ -1403,6 +1421,15 @@ public enum GrammarGuard {
             return Lexicon.shared.inDictionary(rival)
         }
         return beaten ? (false, "", .closerWordExists) : (true, proposed, .spelling)
+    }
+
+    /// The word at token `i` stands where a question word belongs: "___ do I", "___ is the".
+    private static func opensAQuestion(at i: Int, _ context: Context) -> Bool {
+        guard i + 2 < context.a.count, context.a[i].trail.isEmpty, context.a[i + 1].trail.isEmpty,
+              i == 0 || context.isSentenceStart(i) || !context.a[i - 1].trail.isEmpty
+        else { return false }
+        return GrammarGuardData.verbsAQuestionStartsWith.contains(context.word(i + 1))
+            && GrammarGuardData.wordsASubjectStartsWith.contains(context.word(i + 2))
     }
 
     // MARK: Contractions
@@ -2107,6 +2134,27 @@ enum Slip {
         return extra != second && !keysAreNeighbours(extra, second)
     }
 
+    /// The hand lay beside the right keys: every key that was pressed is a key of `meant` or lies
+    /// next to one, in the order of the word, and at most one letter is missing ("jgio" for "how":
+    /// j and g lie beside h, i beside o). Letter by letter such a word looks like nothing at all.
+    /// Not enough by itself: "saay" lies beside the keys of "stay" and was meant as "say".
+    static func handLayBeside(typed: String, meant: String) -> Bool {
+        let x = Array(typed), y = Array(meant)
+        guard x.count >= 4, y.count >= 3, abs(x.count - y.count) <= 2, !Set(x).isDisjoint(with: y)
+        else { return false }
+        // missed[j]: the fewest letters left out so far when the last key was meant for y[j]
+        var missed = [Int?](repeating: nil, count: y.count)
+        for (i, key) in x.enumerated() {
+            var next = [Int?](repeating: nil, count: y.count)
+            for j in y.indices where key == y[j] || keysAreNeighbours(key, y[j]) {
+                if i == 0 { next[j] = j; continue }
+                next[j] = missed[...j].enumerated().compactMap { k, m in m.map { $0 + max(0, j - k - 1) } }.min()
+            }
+            missed = next
+        }
+        return missed.enumerated().contains { j, m in m.map { $0 + y.count - 1 - j <= 1 } ?? false }
+    }
+
     private static let vowels = Set("aeiouy")
     private static let soundAlikePairs: Set<String> = ["sc", "cs", "ck", "kc", "sz", "zs", "gj", "jg", "kq", "qk"]
 
@@ -2340,6 +2388,7 @@ final class Lexicon: @unchecked Sendable {
     private var known: [String: Bool] = [:]
     private var suggested: [String: [String]] = [:]
     private var corrected: [String: Bool] = [:]
+    private var inBoth: [String: Bool] = [:]
     private let documentTag = NSSpellChecker.uniqueSpellDocumentTag()
     /// How often the spell checker itself was asked, and how long it took: for measuring.
     private(set) var questions = 0
@@ -2392,6 +2441,23 @@ final class Lexicon: @unchecked Sendable {
         nanoseconds += DispatchTime.now().uptimeNanoseconds - start
         if known.count > 4000 { known.removeAll() }
         known[word] = result
+        return result
+    }
+
+    /// In the American and in the British dictionary: an everyday word is in both, whatever else
+    /// one of them has picked up. (Not for "color" or "grey", which only one of them has.)
+    func inBothDictionaries(_ word: String) -> Bool {
+        guard inDictionary(word) else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = inBoth[word] { return cached }
+        if let budget = LookupBudget.current, !budget.take(1) { return true }
+        enterSpellChecker()
+        let result = check(word, language: "en_US") && check(word, language: "en_GB")
+        leaveSpellChecker()
+        questions += 2
+        if inBoth.count > 1000 { inBoth.removeAll() }
+        inBoth[word] = result
         return result
     }
 

@@ -11,9 +11,6 @@ final class PlaygroundSession: ObservableObject {
     @Published var status: String = ""
     @Published var isChecking = false
     var debounceTask: Task<Void, Never>?
-
-    static let grammarSample = "hi, jgio do I change my setting?"
-    static let typoSample = "i want an app omn my mac that will check my grammer and coreect my mistakes can oyu build it for me and install it on my mac to tetst it out?"
 }
 
 /// A place to try WriteRight without leaving its window: typos are fixed as in any app, and a
@@ -44,8 +41,8 @@ struct PlaygroundTab: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Caption("Type a sentence with a mistake or two, or start from a sample.")
             Spacer(minLength: 12)
-            Button("Grammar Sample") { load(PlaygroundSession.grammarSample) }
-            Button("Typo Sample") { load(PlaygroundSession.typoSample) }
+            Button("Grammar Sample") { load(PlaygroundSamples.grammar) }
+            Button("Typo Sample") { load(PlaygroundSamples.typos) }
         }
     }
 
