@@ -113,6 +113,26 @@ final class ModelStartTests: XCTestCase {
         XCTAssertEqual(main, ["HOME": "/h", "PATH": "/bin", "LLAMA_API_KEY": "k", "GGML_METAL_DEVICES": "0"])
     }
 
+    /// The window opens before the start gets its turn; it must not say "not running" meanwhile.
+    @MainActor
+    func testLaunchAnnouncesTheStartOnlyWhenThereIsSomethingToStart() throws {
+        let withModel = try makeStand(graphics: .serves, main: .serves)
+        withModel.manager.announceStart(engineMode: .localGGUF)
+        XCTAssertEqual(withModel.manager.state, .starting)
+        XCTAssertEqual(withModel.starts, [], "announcing starts nothing")
+
+        let noModel = LlamaServerManager(
+            modelPath: "/nonexistent/model.gguf",
+            binaryPath: "/nonexistent/llama-server",
+            stateDirectory: NSTemporaryDirectory(),
+            otherInstalledModels: { [] }
+        )
+        noModel.announceStart(engineMode: .localGGUF)
+        XCTAssertEqual(noModel.state, .stopped, "the question about the download comes first")
+        noModel.announceStart(engineMode: .appleIntelligence)
+        XCTAssertEqual(noModel.state, .starting)
+    }
+
     // MARK: - Starts with a stand-in server
 
     @MainActor

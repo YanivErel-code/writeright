@@ -55,6 +55,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         }
 
         controller.start()
+        llamaManager.announceStart(engineMode: settings.engineMode)
         Task {
             await llamaManager.ensureReady(
                 engineMode: settings.engineMode,

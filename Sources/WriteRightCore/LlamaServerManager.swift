@@ -165,6 +165,15 @@ public final class LlamaServerManager: ObservableObject {
         }
     }
 
+    /// For the launch of the app: its window opens before `ensureReady` gets its turn, and would
+    /// say for a moment that the model is not running. Does nothing when there is no model to start.
+    public func announceStart(engineMode: GrammarEngineMode) {
+        guard state == .stopped else { return }
+        if engineMode == .appleIntelligence || installedLocalModelPath() != nil {
+            state = .starting
+        }
+    }
+
     /// Unified startup:
     /// - `localGGUF` (default): uses the bundled/installed local GGUF (~44 ms Metal GPU, 100% offline);
     ///   when no local GGUF is installed yet (Lite DMG), downloads Gemma 3 1B via `ModelDownloader`.

@@ -163,7 +163,9 @@ struct ModelStatusRow: View {
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 26)
-                Text("Starting the language model on 127.0.0.1:\(String(llamaManager.port))…")
+                Text(settings.engineMode == .appleIntelligence
+                    ? "Starting the language model…"
+                    : "Starting the language model on 127.0.0.1:\(String(llamaManager.port))…")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
