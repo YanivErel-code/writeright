@@ -45,8 +45,8 @@ From version 1.2.0 on, WriteRight updates itself. There is no file to download a
 
     | | WriteRight 1.3.5 | 270M (included) | 1B (download) |
     |---|---|---|---|
-    | Wrong texts put exactly right | 775 | 1,174 | 1,385 |
-    | Wrong texts made worse | 60 | 10 | 11 |
+    | Wrong texts put exactly right | 775 | 1,156 | 1,387 |
+    | Wrong texts made worse | 60 | 13 | 11 |
     | Right texts changed | 7 | 0 | 0 |
 
     A check of a line of about ten words takes 41 ms with the 270M and 90 ms with the 1B on an M4 Max; the model process then uses 432 MB and 974 MB of memory.

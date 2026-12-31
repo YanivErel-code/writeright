@@ -2,12 +2,12 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
-## Unreleased
+## 1.3.6
 
 **New language models: more mistakes found, fewer false alarms.**
 
-- **The model inside the app was trained anew,** on whole sentences instead of single slips, and the check behind it now knows what this model is good at. Of 1,835 wrong texts it had never seen, the app now puts 1,174 exactly right (1.3.5: 775), makes 10 worse (1.3.5: 60), and changes none of 1,170 right ones (1.3.5: 7).
-- **A larger model for those who want more:** **Settings → Language Model → Larger model → Download** (769 MB). It puts 1,385 of the same texts right, and takes about 90 ms for a line instead of 40. It takes the place of Google's own Gemma 3 1B, which was offered there before; if you use that one, it stays until you choose another.
+- **The model inside the app was trained anew,** on whole sentences instead of single slips, and the check behind it now knows what this model is good at. Of 1,835 wrong texts it had never seen, the app now puts 1,156 exactly right (1.3.5: 775), makes 13 worse (1.3.5: 60), and changes none of 1,170 right ones (1.3.5: 7).
+- **A larger model for those who want more:** **Settings → Language Model → Larger model → Download** (769 MB). It puts 1,387 of the same texts right, and takes about 90 ms for a line instead of 40. It takes the place of Google's own Gemma 3 1B, which was offered there before; if you use that one, it stays until you choose another.
 - **What is found now and was not before:** a missing space ("waitfor" → "wait for"), a small word typed twice ("at at"), "serious" and "series", words that sound alike ("stair" → "stare"), "went smooth" → "went smoothly", "my brothers jacket" → "my brother's jacket", "in august" → "in August". The larger model also turns two letters round in a short word ("ot" → "to"), exchanges an everyday word for another that is one letter away ("the kids fee tired" → "feel"), swaps small words of place ("in Tuesday" → "on Tuesday") and suggests the capital of a sentence by itself, when the sentence has its closing mark.
 - **Each of these needs a reason in the sentence.** "Series" becomes "serious" before "mistake" and not in "I prefer series to films"; a word that stands twice by right ("log in in the morning", "the money he has has to last") keeps both; an uncommon word ("stye", "planing") is not exchanged for the everyday word beside it.
 - **Protected as before:** numbers, codes, addresses, paths, flags, the words of your dictionary and a word you put back. Names are guarded more closely with these models: an unknown first word such as "Solveig" is not turned into "Solving", and a name typed small is left alone where a name stands ("ask daan or me", "teun has the car"). That is a guess from the sentence, not a list of all names: an unusual name in small letters, or a company written as one word ("mytax"), can still be taken for a slip.

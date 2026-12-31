@@ -8,9 +8,9 @@ APP_NAME="WriteRight"
 # A test copy is packaged under a sub-identifier (com.yaniverel.writeright.<name>): it then keeps its
 # settings, models and server record apart from the installed app.
 BUNDLE_ID="${WRITERIGHT_BUNDLE_ID:-com.yaniverel.writeright}"
-APP_VERSION="${WRITERIGHT_VERSION:-1.3.5}"
+APP_VERSION="${WRITERIGHT_VERSION:-1.3.6}"
 # The build number is what the updater compares. It must go up with every release.
-APP_BUILD="${WRITERIGHT_BUILD:-11}"
+APP_BUILD="${WRITERIGHT_BUILD:-12}"
 # The oldest macOS the app runs on. The model runtime is built for it from source
 # (scripts/build_llama_runtime.sh), the app's Info.plist states it, and packaging stops if anything
 # inside the app was built for a newer macOS (scripts/check_min_macos.sh).

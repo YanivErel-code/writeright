@@ -125,7 +125,9 @@ fi
 rm -rf "$FEED_DIR" "$PREVIOUS_DIR"
 mkdir -p "$FEED_DIR" "$PREVIOUS_DIR"
 # Both lookups stop the script when GitHub cannot be asked: carrying on would skip the check below.
-PREVIOUS_TAG="$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName // ""')"
+# The one marked "latest" counts, which is where installed copies look, and not the newest: a language
+# model has a release of its own (model-1b-1), without an app in it.
+PREVIOUS_TAG="$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest -q '[.[] | select(.isLatest)][0].tagName // ""')"
 PREVIOUS_ASSETS=""
 if [[ -n "$PREVIOUS_TAG" ]]; then
   PREVIOUS_ASSETS="$(gh release view "$PREVIOUS_TAG" --repo "$REPO" --json assets -q '.assets[].name')"
@@ -215,6 +217,7 @@ done
 gh release create "$TAG" "${ASSETS[@]}" \
   --repo "$REPO" \
   --target "$BUILT_FROM" \
+  --latest \
   --title "WriteRight ${TAG}" \
   --notes "$NOTES"
 
