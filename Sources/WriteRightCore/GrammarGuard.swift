@@ -1430,6 +1430,10 @@ public enum GrammarGuard {
         // which has its own rules for names and short forms, and the model.
         if from.lower.count <= 3, context.typoFixes[from.lower] == proposed { return (true, proposed, .spelling) }
 
+        // A word of the fixer's own list is a misspelling, also when the dictionary knows it with a capital: macOS
+        // takes "Occassion"
+        if FastTypoCorrector.isSettled(from.lower, as: proposed) { return (true, proposed, .spelling) }
+
         // A word typed small that the dictionary knows with a capital is a name typed small
         // ("marta", "kristin", "venmo"): it gets its capital or stays, and is not made another word.
         if from.core == from.lower, Lexicon.shared.inDictionary(capitalisingFirstLetter(from.lower)) {
@@ -1440,8 +1444,6 @@ public enum GrammarGuard {
         if let meant = data.settledSpellings[from.lower] {
             return meant == proposed ? (true, proposed, .spelling) : (false, "", .closerWordExists)
         }
-        if FastTypoCorrector.isSettled(from.lower, as: proposed) { return (true, proposed, .spelling) }
-
         if Slip.isALetterInFront(of: proposed, typed: from.lower) { return (false, "", .protected) }
 
         // A close spelling: within reach of the typed word, and no suggestion of the spell checker

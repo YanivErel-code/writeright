@@ -63,6 +63,19 @@ final class GrammarGuardFreshTextsTests: XCTestCase {
         XCTAssertEqual(GrammarGuard.withSettledWords(in: "I read the form", for: "I read the form"), "I read the form")
     }
 
+    /// The same through the way the app goes, whatever the model answers.
+    @MainActor func testTheAppPutsRightWhatTheModelReadsOtherwise() async throws {
+        for engine in [GrammarProofreader.Engine.measuredModel(.larger), .measuredModel(.small)] {
+            for reply in ["does the map work online too", "does the map work ofline too"] {
+                let result = try await GrammarProofreader.suggestion(
+                    for: "does the map work ofline too", engine: engine, personalDictionary: [], typoFixer: { $0 },
+                    ask: { _, _ in GrammarProofreader.Answer(content: reply, finishReason: "stop", latencyMs: 1) }
+                )
+                XCTAssertEqual(result?.corrected, "does the map work offline too", "\(engine): \(reply)")
+            }
+        }
+    }
+
     /// A word of the fixer's own list is a misspelling, wherever a name could stand.
     func testAClearMisspellingIsNoName() {
         assertRepaired([
@@ -71,6 +84,13 @@ final class GrammarGuardFreshTextsTests: XCTestCase {
             ("is the relase out", "is the release out"),
             ("the shop is allready closed", "the shop is already closed"),
         ], by: measured)
+        // Far from the word that was meant, or known to macOS with a capital ("Occassion")
+        assertRepaired([
+            ("i think it was definatly him", "i think it was definitely him"),
+            ("do you rember the name", "do you remember the name"),
+            ("we usaly eat at six", "we usually eat at six"),
+            ("it was a special occassion for us", "it was a special occasion for us"),
+        ], by: everyModel)
         // Too short to be sure of
         XCTAssertFalse(FastTypoCorrector.isSettled("ont", as: "not"))
         XCTAssertFalse(FastTypoCorrector.isSettled("artical", as: "vertical"))
