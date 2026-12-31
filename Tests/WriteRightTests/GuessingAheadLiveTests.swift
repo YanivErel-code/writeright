@@ -67,13 +67,27 @@ final class GuessingAheadLiveTests: XCTestCase {
         .measuredModel(try XCTUnwrap(LiveModelServer.measuredModel(), "which model is this? WRITERIGHT_LIVE_AS says so"))
     }
 
+    /// Whether only the last digits lie between two replies: the pieces are the same and about as likely, up to
+    /// the end or up to a place where the model had no preference (each took a piece that was about as likely as
+    /// the other's, and neither had more than half).
+    private static func differOnlyInTheLastDigits(_ one: [ReplyConfidence.Piece], _ other: [ReplyConfidence.Piece]) -> Bool {
+        for (piece, instead) in zip(one, other) {
+            let (likely, asLikely) = (exp(piece.logprob), exp(instead.logprob))
+            guard abs(likely - asLikely) < 0.03 else { return false }
+            if piece.text != instead.text { return max(likely, asLikely) < 0.52 }
+        }
+        return one.count == other.count
+    }
+
     /// Numbers that were computed several at a time differ in the last digits. So where two words are equally
-    /// likely the model may take the other one, now and then: what counts is what is offered.
+    /// likely the model may take the other one, and where it is just as sure as the check demands, a suggestion may
+    /// come or not. (The first happens without guessing ahead too: what is left of the question before is not
+    /// read again, and that is enough.) Both are rare, and anywhere else the same is offered.
     func testGuessingAheadChangesNoSuggestion() async throws {
         let known = try await LiveModelServer.start(for: self, asksAboutWords: false)
         let unknown = try await LiveModelServer.start(for: self, port: LiveModelServer.port + 1, asksAboutWords: false, isKnown: false)
         let ahead = Asker(try engine(), known.endpoint), plain = Asker(try engine(), unknown.endpoint)
-        var asked = 0, sameReply = 0, offered = 0, furthest = 0.0
+        var asked = 0, sameReply = 0, offered = 0, onTheEdge = 0, furthest = 0.0
         var times: [(words: Int, plain: Double, ahead: Double)] = []
         for (number, text) in try Self.texts().enumerated() {
             // Taking turns, so that neither is always the first
@@ -81,7 +95,12 @@ final class GuessingAheadLiveTests: XCTestCase {
             if number.isMultiple(of: 2) { one = try await plain.ask(text) }
             other = try await ahead.ask(text)
             if !number.isMultiple(of: 2) { one = try await plain.ask(text) }
-            XCTAssertEqual(one.offered, other.offered, text)
+            if one.offered != other.offered, let pieces = one.answer?.pieces, let others = other.answer?.pieces, Self.differOnlyInTheLastDigits(pieces, others) {
+                onTheEdge += 1
+                print("[ahead] another suggestion: \(text)\n    \(one.offered ?? "none")\n    \(other.offered ?? "none")")
+            } else {
+                XCTAssertEqual(one.offered, other.offered, text)
+            }
             guard let before = one.answer, let now = other.answer else { continue }
             asked += 1
             if one.offered != nil { offered += 1 }
@@ -98,10 +117,11 @@ final class GuessingAheadLiveTests: XCTestCase {
             return String(format: "  %d to %d words (%d): %.0f -> %.0f ms", words.lowerBound, words.upperBound, some.count,
                           some.map(\.plain).sorted()[some.count / 2], some.map(\.ahead).sorted()[some.count / 2])
         }
-        print("[ahead] \(try engine()), \(asked) texts asked, \(sameReply) replies the same, \(offered) suggestions; "
+        print("[ahead] \(try engine()), \(asked) texts asked, \(sameReply) replies the same, \(offered) suggestions, \(onTheEdge) of them different; "
             + String(format: "largest difference of a probability %.3f", furthest))
         print("[ahead] the model's time without and with guessing ahead:" + middle(1...12) + middle(13...25) + middle(26...400))
         XCTAssertGreaterThanOrEqual(asked, 150)
+        XCTAssertLessThanOrEqual(onTheEdge, 1 + asked / 200)
     }
 
     /// Fails without: every piece of the reply, the empty one at the end among them.
