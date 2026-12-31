@@ -774,9 +774,12 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let judgeAccess = self.judgeAccess
         // Every step from here to the suggestion (the typo fixer first for the bundled model,
         // what is sent and how, the check of the reply) is GrammarProofreader.suggestion.
+        let engine = GrammarProofreader.Engine.localModel(
+            served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel
+        )
         return try await GrammarProofreader.suggestion(
             for: text,
-            engine: .localModel(served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel),
+            engine: engine,
             personalDictionary: personalDictionary,
             // This sentence is on its way to the model in any case, so the fixer may ask it about a
             // word of it, whatever the switch for suggestions says.
@@ -787,7 +790,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             },
             ask: { sent, withExamples in
                 try await judgeAccess.whileProofreading {
-                    try await localLLM.reply(to: sent, port: serverPort, apiKey: serverKey, includeFewShot: withExamples)
+                    try await localLLM.reply(
+                        to: sent, port: serverPort, apiKey: serverKey, includeFewShot: withExamples, plainly: engine.asksPlainly
+                    )
                 }
             }
         )

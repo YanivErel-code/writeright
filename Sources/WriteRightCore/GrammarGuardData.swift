@@ -625,6 +625,24 @@ enum GrammarGuardData {
         "then", "than", "if", "or", "and", "but",
     ]
 
+    /// More of them, for the check that goes by the model's confidence: numbers, words that say no, and the
+    /// rest of the pronouns. (Every word with "n't" counts as well, see `GrammarGuard.turnsTheMeaning`.)
+    static let meaningTurnersToo: Set<String> = [
+        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+        "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion", "dozen", "half", "double",
+        "zero", "once", "twice", "both", "first", "second", "third", "last", "next",
+        "nor", "neither", "nobody", "nothing", "nowhere", "hardly", "barely",
+        "its", "mine", "who", "whom", "whose", "myself", "yourself", "himself", "herself", "itself", "ourselves", "yourselves", "themselves",
+    ]
+
+    /// The small words of the grammar that a model may add or leave out when it is sure of it. No word that
+    /// says no, may, must, if or but, none that says where a thing goes ("up", "off"), and of the pronouns only
+    /// those that do not bring in somebody new.
+    static let smallGrammarWords: Set<String> = [
+        "a", "an", "the", "am", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "do", "does", "did", "will", "would",
+        "to", "of", "in", "on", "at", "for", "with", "from", "by", "about", "as", "into", "than", "that", "and", "so", "there", "it", "i", "you",
+    ]
+
     // MARK: Who does it, and what is asked or done
 
     static let subjectPronouns: Set<String> = ["i", "you", "he", "she", "we", "they"]

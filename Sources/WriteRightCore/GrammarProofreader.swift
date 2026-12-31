@@ -27,6 +27,10 @@ public enum PlaygroundSamples {
 ///      there is no reply; for the larger measured model with the apostrophes it left out) goes
 ///      through the check: the personal dictionary is put back and GrammarGuard goes through every change. Nothing is offered that did not pass it.
 ///
+/// The model that says how sure it was of every word (`MeasuredModel.reader`) has a shorter way: the
+/// text goes out as it was typed, the reply is judged as it came, and nobody else has a say. A word
+/// that was changed afterwards would be one the model said nothing about.
+///
 /// Steps 3 and 5 ask the macOS spell checker and can take a moment for a long selection: they run
 /// off the caller's actor. Step 2 runs on the caller's actor (the typo fixer belongs to it).
 public enum GrammarProofreader {
@@ -61,7 +65,7 @@ public enum GrammarProofreader {
             switch self {
             case .appleIntelligence, .bundledModel, .measuredModel(.small): return true
             // The larger one repairs more by itself, and the typo fixer's rare mistakes stay out
-            case .otherModel, .measuredModel(.larger): return false
+            case .otherModel, .measuredModel(.larger), .measuredModel(.reader): return false
             }
         }
 
@@ -71,6 +75,10 @@ public enum GrammarProofreader {
             if case .otherModel = self { return true }
             return false
         }
+
+        /// The model is sent the text and nothing around it: no instructions, no tags, no examples. The
+        /// chat template in its file does the rest. It is also asked how sure it was of every word.
+        public var asksPlainly: Bool { self == .measuredModel(.reader) }
 
         /// A word the typo fixer changed that may be two words without their space ("oftea") goes to
         /// the model as it was typed: the fixer only knows words, and makes "often" of it.
@@ -91,6 +99,7 @@ public enum GrammarProofreader {
             case .otherModel(let latitude): return latitude
             case .measuredModel(.larger): return .measuredLarger
             case .measuredModel(.small): return .measuredSmall
+            case .measuredModel(.reader): return .byConfidence
             }
         }
     }
@@ -101,15 +110,19 @@ public enum GrammarProofreader {
         /// The server's finish reason; "length" means the reply stopped at the token limit.
         public let finishReason: String?
         public let latencyMs: Int
+        /// The pieces the model wrote the reply in, each with how likely it was; nil when it was not
+        /// asked for them.
+        public let pieces: [ReplyConfidence.Piece]?
 
-        public init(content: String, finishReason: String?, latencyMs: Int) {
+        public init(content: String, finishReason: String?, latencyMs: Int, pieces: [ReplyConfidence.Piece]? = nil) {
             self.content = content
             self.finishReason = finishReason
             self.latencyMs = latencyMs
+            self.pieces = pieces
         }
     }
 
-    /// The two questions the pipeline asks the check. The app uses `Gate.grammarGuard`; a test
+    /// The questions the pipeline asks the check. The app uses `Gate.grammarGuard`; a test
     /// can put its own in to see where and with what it is called.
     public struct Gate: Sendable {
         /// False for a text that is not sent to a model at all.
@@ -120,6 +133,14 @@ public enum GrammarProofreader {
             _ original: String, _ proposal: String, _ personalDictionary: Set<String>, _ latitude: GrammarGuard.Latitude,
             _ typoFixes: [String: String]
         ) -> String
+        /// The same for a model that said how sure it was of every word of `proposal`.
+        public var offerByConfidence: @Sendable (
+            _ original: String, _ proposal: String, _ personalDictionary: Set<String>, _ confidence: ReplyConfidence
+        ) -> String = { original, proposal, personalDictionary, confidence in
+            GrammarGuard.review(
+                original: original, proposed: proposal, personalDictionary: personalDictionary, latitude: .byConfidence, confidence: confidence
+            ).text
+        }
 
         public init(
             worthSending: @escaping @Sendable (String, Set<String>) -> Bool,
@@ -161,6 +182,9 @@ public enum GrammarProofreader {
     ) async throws -> GrammarCheckResult? {
         let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard original.count >= 4 else { return nil }
+        if engine.latitude == .byConfidence {
+            return try await suggestionByConfidence(for: original, engine: engine, personalDictionary: personalDictionary, gate: gate, ask: ask)
+        }
 
         // "Its his bike" needs no model: see `withCertainApostrophes`. Nor does "jgio do I ..."; a
         // measured model takes that word for a name.
@@ -232,6 +256,26 @@ public enum GrammarProofreader {
         let offered = await offTheCallersActor { gate.offer(original, proposal, personalDictionary, latitude, secondOpinion) }
         guard offered != original else { return nil }
         return GrammarCheckResult(original: original, corrected: offered, latencyMs: latencyMs)
+    }
+
+    /// The way of a model that says how sure it was of every word. `original` is trimmed. Without the
+    /// pieces of the reply, or when they do not add up to it, nothing is offered.
+    private static func suggestionByConfidence(
+        for original: String,
+        engine: Engine,
+        personalDictionary: Set<String>,
+        gate: Gate,
+        isolation: isolated (any Actor)? = #isolation,
+        ask: (_ text: String, _ withExamples: Bool) async throws -> Answer?
+    ) async throws -> GrammarCheckResult? {
+        let worthSending = await offTheCallersActor { gate.worthSending(original, personalDictionary) }
+        guard worthSending, let answer = try await ask(original, engine.asksWithExamples),
+              let proposal = usableText(of: answer, sent: original),
+              let pieces = answer.pieces, let confidence = ReplyConfidence(pieces: pieces, text: proposal)
+        else { return nil }
+        let offered = await offTheCallersActor { gate.offerByConfidence(original, proposal, personalDictionary, confidence) }
+        guard offered != original else { return nil }
+        return GrammarCheckResult(original: original, corrected: offered, latencyMs: answer.latencyMs)
     }
 
     /// What to tell somebody who asked for a check when there is nothing to offer. "No mistakes" is

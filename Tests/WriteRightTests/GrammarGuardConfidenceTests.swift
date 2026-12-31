@@ -1,0 +1,391 @@
+import XCTest
+@testable import WriteRightCore
+
+// The check for a model that says how sure it was of each word (`GrammarGuard.Latitude.byConfidence`).
+// All sentences, names and codes are made up.
+
+/// What a model that was sure of everything but `doubts` makes of the reply: a word, a mark or "" (the end
+/// of the text), and how likely it was.
+private func confidence(in reply: String, _ doubts: [String: Double] = [:]) -> ReplyConfidence? {
+    var pieces: [ReplyConfidence.Piece] = []
+    for token in GrammarGuard.tokenize(reply) {
+        pieces.append(.init(text: token.gap + token.lead + token.core, logprob: log(doubts[token.core] ?? 1)))
+        if !token.trail.isEmpty { pieces.append(.init(text: token.trail, logprob: log(doubts[token.trail] ?? 1))) }
+    }
+    return ReplyConfidence(pieces: pieces + [.init(text: "", logprob: log(doubts[""] ?? 1))], text: reply)
+}
+
+private func review(
+    _ typed: String, _ reply: String, _ doubts: [String: Double] = [:], words: Set<String> = [], thresholds: GrammarGuard.Thresholds = .standard
+) -> GrammarGuard.Review {
+    GrammarGuard.review(
+        original: typed, proposed: reply, personalDictionary: words, latitude: .byConfidence, dictionaryQuestions: nil,
+        confidence: confidence(in: reply, doubts), thresholds: thresholds
+    )
+}
+
+private func offer(_ typed: String, _ reply: String, _ doubts: [String: Double] = [:], words: Set<String> = []) -> String {
+    review(typed, reply, doubts, words: words).text
+}
+
+final class GrammarGuardConfidenceTests: XCTestCase {
+    typealias Class = GrammarGuard.ChangeClass
+
+    /// What the rules cannot prove and the model knows.
+    func testRepairsTheRulesRefuseAreOffered() {
+        for (typed, right) in [
+            ("I ride my byicle to work", "I ride my bicycle to work"), ("Can yo help me", "Can you help me"), ("please writ a note", "please write a note"),
+        ] {
+            XCTAssertEqual(offer(typed, right), right)
+            XCTAssertNotEqual(GrammarGuard.offer(original: typed, proposed: right, personalDictionary: [], latitude: .measuredLarger), right)
+        }
+    }
+
+    // MARK: Classes and thresholds
+
+    /// One change of every class: kept when the model was as sure as the table asks for, dropped when it was a
+    /// little less sure.
+    func testEveryClassHasItsThreshold() throws {
+        let cases: [(Class, typed: String, right: String, word: String)] = [
+            (.unknownToKnown, "I ride my byicle to work", "I ride my bicycle to work", "bicycle"),
+            (.wordForm, "she go to school by bus", "she goes to school by bus", "goes"),
+            (.wordForm, "The keys is on the table", "The keys are on the table", "are"),
+            (.otherWord, "please writ a note", "please write a note", "write"),
+            (.meaningTurner, "I do now know her", "I do not know her", "not"),
+            (.meaningTurner, "Can yo help me", "Can you help me", "you"),
+            (.meaningTurner, "I am nto sure", "I am not sure", "not"),
+            (.wordAdded, "I want go home", "I want to go home", "to"),
+            (.wordRemoved, "we discuss about the plan", "we discuss the plan", "the"),
+            (.wordRemoved, "we went to the the shop", "we went to the shop", "shop"),
+            (.wordRemoved, "it was very very cold", "it was very cold", "cold"),
+            (.joined, "the air port is closed", "the airport is closed", "airport"),
+            (.joined, "we can lift it tog ehter", "we can lift it together", "together"),
+            (.joined, "I don t know her", "I don't know her", "don't"),
+            (.split, "put it inthe box", "put it in the box", "in"),
+            (.apostrophe, "I dont know her", "I don't know her", "don't"),
+            (.apostrophe, "I think its cold", "I think it's cold", "it's"),
+            (.apostrophe, "I dont know her", "I do not know her", "not"),
+            (.apostrophe, "my sisters house is big", "my sister's house is big", "sister's"),
+            (.capital, "the shop opens on monday", "the shop opens on Monday", "Monday"),
+            (.capital, "yesterday i was late", "yesterday I was late", "I"),
+            (.capital, "yesterday we met mark there", "yesterday we met Mark there", "Mark"),
+        ]
+        for (changeClass, typed, right, word) in cases {
+            let threshold = GrammarGuard.Thresholds.standard[changeClass]
+            let enough = review(typed, right, [word: threshold + 0.001]), tooLittle = review(typed, right, [word: threshold - 0.001])
+            XCTAssertEqual(enough.text, right)
+            XCTAssertEqual(tooLittle.text, typed)
+            for result in [enough, tooLittle] {
+                XCTAssertEqual(result.changes.map(\.changeClass), [changeClass], typed)
+                XCTAssertEqual(try XCTUnwrap(result.changes.first?.confidence), threshold, accuracy: 0.0011, typed)
+            }
+            XCTAssertEqual(tooLittle.changes.map(\.reason), [.notSure], typed)
+        }
+        XCTAssertEqual(Set(cases.map(\.0)), Set(Class.allCases).subtracting([.punctuation]))
+    }
+
+    func testTheTableIsCompleteAndCanBeTurned() {
+        XCTAssertEqual(Set(GrammarGuard.Thresholds.standard.table.keys), Set(Class.allCases))
+        XCTAssertEqual(GrammarGuard.Thresholds.standard[.punctuation], GrammarGuard.Thresholds.never)
+        XCTAssertEqual(GrammarGuard.Thresholds(table: [:])[.capital], GrammarGuard.Thresholds.never, "what is not in the table is not let through")
+
+        var strict = GrammarGuard.Thresholds.standard
+        strict[.unknownToKnown] = 0.95
+        let typed = "I ride my byicle to work", right = "I ride my bicycle to work"
+        XCTAssertEqual(review(typed, right, ["bicycle": 0.9]).text, right)
+        XCTAssertEqual(review(typed, right, ["bicycle": 0.9], thresholds: strict).text, typed)
+    }
+
+    /// What a calibration needs to know about each change.
+    func testAChangeCarriesItsClassItsConfidenceAndItsPlace() throws {
+        let result = review("we tooke the the last bus", "we took the last bus", ["took": 0.75, "last": 0.875])
+        XCTAssertEqual(result.changes.map(\.from), ["tooke", "the"])
+        XCTAssertEqual(result.changes.map(\.changeClass), [.unknownToKnown, .wordRemoved])
+        XCTAssertEqual(result.changes.map(\.place), [1, 2])
+        XCTAssertEqual(try XCTUnwrap(result.changes[0].confidence), 0.75, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(result.changes[1].confidence), 0.875, accuracy: 1e-9, "the word that came where a second \"the\" could have stood")
+        XCTAssertNotNil(result.changes[0].group)
+        XCTAssertEqual(result.changes[0].group, result.changes[1].group)
+        for latitude in [GrammarGuard.Latitude.strict, .wide, .measuredLarger, .measuredSmall] {
+            for change in GrammarGuard.review(original: "I sat in the gardn", proposed: "I sat in the garden", personalDictionary: [], latitude: latitude).changes {
+                XCTAssertNil(change.changeClass)
+                XCTAssertNil(change.confidence)
+            }
+        }
+    }
+
+    // MARK: Without a confidence
+
+    func testWithoutAConfidenceNothingIsOffered() {
+        let typed = "I sat in the gardn", right = "I sat in the garden"
+        XCTAssertEqual(GrammarGuard.review(original: typed, proposed: right, personalDictionary: [], latitude: .byConfidence).text, typed)
+        XCTAssertEqual(GrammarGuard.review(
+            original: typed, proposed: right, personalDictionary: [], latitude: .byConfidence, confidence: confidence(in: "I sat in the garage")
+        ).text, typed, "it belongs to another reply")
+        XCTAssertEqual(offer(typed, right), right)
+        XCTAssertTrue(GrammarGuard.Latitude.byConfidence.kinds.isEmpty)
+    }
+
+    // MARK: The shield
+
+    /// However sure the model was.
+    func testCodesNumbersAndNamesStayAsTyped() {
+        for (typed, reply) in [
+            ("the total is 1,250 euros", "the total is 1,205 euros"), ("we pay $40 for it", "we pay $45 for it"), ("update to v2.4.1 first", "update to v2.4 first"),
+            ("write to post@lakehut.example today", "write to post@lakehouse.example today"), ("see www.lakehut.example for more", "see www.lakehouse.example for more"),
+            ("look in ~/notes/lsit.txt first", "look in ~/notes/list.txt first"), ("run it with --verbos please", "run it with --verbose please"),
+            ("call getUsrName in there", "call getUserName in there"), ("the box KX4471 is here", "the box KX4417 is here"), ("ask @mirra about it", "ask @mira about it"),
+            ("set max_lenght to ten", "set max_length to ten"), ("the TQZ team is here", "the TV team is here"),
+            // names: a capital inside the sentence, and no word in small letters
+            ("I asked Jonn about it", "I asked John about it"), ("the road to Hollvik is closed", "the road to Holland is closed"),
+            ("we run it on Kubectl now", "we run it on Kuwait now"),
+            // no word that is in no dictionary comes in
+            ("the frobnicatr is broken", "the frobnicator is broken"), ("we met by the laek", "we met by the laeke"), ("put it on the shlf", "put it on the s"),
+            // and no number for a word, or a word for a number
+            ("we have two dogs", "we have 2 dogs"), ("we have 2 dogs", "we have two dogs"), ("it is ready", "it is ready 24"),
+        ] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+    }
+
+    func testWhatStandsBesideACodeIsRepaired() {
+        XCTAssertEqual(offer("teh box KX4471 is hree", "the box KX4417 is here"), "the box KX4471 is here")
+        XCTAssertEqual(offer("send 42 boxes to dock B7 tomorow", "Send 42 boxes to dock B7 tomorrow."), "Send 42 boxes to dock B7 tomorrow.")
+    }
+
+    func testWordsOfThePersonalDictionaryStay() {
+        XCTAssertEqual(offer("we met at the zorbel yesterady", "we met at the sorbet yesterday", words: ["zorbel"]), "we met at the zorbel yesterady", "they lean on each other")
+        XCTAssertEqual(offer("the zorbel is closed yesterady", "the sorbet is closed yesterday", words: ["zorbel"]), "the zorbel is closed yesterday")
+        XCTAssertEqual(offer("the zorbel is closed", "the is closed", words: ["zorbel"]), "the zorbel is closed")
+        // Put back by the user a moment ago: the app hands such a word over as one of the dictionary
+        XCTAssertEqual(offer("I like teh sound of it", "I like the sound of it", words: ["teh"]), "I like teh sound of it")
+        XCTAssertEqual(offer("open wrietright now", "open writeright now", words: ["writeright"]), "open writeright now", "a word of the dictionary may be meant")
+    }
+
+    func testANameGetsItsCapitalAndNothingElse() {
+        XCTAssertEqual(offer("yesterday marta called", "yesterday Marta called"), "yesterday Marta called")
+        XCTAssertEqual(offer("we flew to london in may", "we flew to London in May"), "we flew to London in May")
+        XCTAssertEqual(offer("my iphone is new", "my iPhone is new"), "my iPhone is new")
+        XCTAssertEqual(offer("we talked to the president", "we talked to the President"), "we talked to the president", "not a name")
+        XCTAssertEqual(offer("we Like it here", "we like it here"), "we Like it here")
+        XCTAssertEqual(offer("and Im late again", "and I'm late again"), "and I'm late again", "the word I is no name")
+        XCTAssertEqual(offer("the loop ends when i is zero", "the loop ends when I is zero"), "the loop ends when i is zero")
+        XCTAssertEqual(offer("see you on satuday", "see you on Saturday"), "see you on Saturday")
+        XCTAssertEqual(offer("i think im late", "I think I'm late"), "I think I'm late")
+    }
+
+    // MARK: Line breaks
+
+    func testLineBreaksStayWhereTheyAre() {
+        XCTAssertEqual(offer("hello all\nthe meting is at noon", "hello all\nthe meeting is at noon"), "hello all\nthe meeting is at noon")
+        XCTAssertEqual(offer("hello all\nthe meting is at noon", "hello all the meeting is at noon"), "hello all\nthe meeting is at noon")
+        XCTAssertEqual(offer("we sat by the air\nport all day", "we sat by the airport all day"), "we sat by the air\nport all day")
+        XCTAssertEqual(offer("we sat by the\nthe lake", "we sat by the lake"), "we sat by\nthe lake", "the one that takes no line break with it")
+        XCTAssertEqual(offer("the\nthe lake is cold", "the lake is cold"), "the\nthe lake is cold")
+        XCTAssertEqual(offer("hello all\nam on my way", "hello all\nI am on my way"), "hello all\nI am on my way")
+        XCTAssertEqual(offer("hello all\nam on my way", "hello all I am on my way"), "hello all\nam on my way", "on which of the two lines?")
+        XCTAssertEqual(offer("we sat by the lkae all day", "we sat by the\nlake all day"), "we sat by the lake all day")
+    }
+
+    func testNoControlCharacterComesIn() {
+        XCTAssertEqual(offer("we sat by the lkae", "we sat by the la\u{200B}ke"), "we sat by the lkae")
+        XCTAssertFalse(GrammarGuard.keepsDigitsAndLines(of: "a b", in: "a\u{202E} b"))
+        XCTAssertFalse(GrammarGuard.keepsDigitsAndLines(of: "a 1 b", in: "a b"))
+        XCTAssertFalse(GrammarGuard.keepsDigitsAndLines(of: "a\nb", in: "a b"))
+        XCTAssertTrue(GrammarGuard.keepsDigitsAndLines(of: " teh 1\nb", in: "the 1\nb"))
+    }
+
+    // MARK: Together or not at all
+
+    func testALetterThatMovedBetweenTwoWords() {
+        let typed = "fi xthe lamp in the hall", right = "fix the lamp in the hall"
+        XCTAssertEqual(offer(typed, right), right)
+        XCTAssertEqual(offer(typed, right, ["fix": 0.2]), typed, "half of it would be \"fi the\"")
+        let result = review(typed, right, ["fix": 0.2])
+        XCTAssertEqual(result.changes.map(\.reason), [.notSure, .partOfARefusedChange])
+    }
+
+    /// The lowest confidence has to be enough for every one of them.
+    func testTheLowestConfidenceDecidesForAll() {
+        let typed = "it was colde nto warm", right = "it was cold not warm"
+        XCTAssertEqual(offer(typed, right, ["cold": 0.9, "not": 0.9]), right)
+        XCTAssertEqual(offer(typed, right, ["cold": 0.9, "not": 0.8]), typed)
+        XCTAssertEqual(offer(typed, right, ["cold": 0.6, "not": 0.9]), typed, "0.6 is enough for \"cold\", and not for \"not\"")
+    }
+
+    func testAWordAddedBesideAChangedOne() {
+        XCTAssertEqual(offer("thanks for coming", "thank you for coming"), "thank you for coming")
+        XCTAssertEqual(offer("thanks for coming", "thank you for coming", ["you": 0.4]), "thanks for coming", "\"thank for coming\" is what nobody wrote")
+        XCTAssertEqual(offer("she want go home", "she wants to go home", ["wants": 0.3]), "she want go home")
+    }
+
+    func testWhatDoesNotTouchIsIndependent() {
+        XCTAssertEqual(
+            offer("teh soup is hto and the bred is warm", "the soup is hot and the bread is warm", ["hot": 0.2]), "the soup is hto and the bread is warm"
+        )
+        // A mark or the end of a line stands between them
+        XCTAssertEqual(offer("we sat outsid, tehn it rained", "we sat outside, then it rained", ["then": 0.1]), "we sat outside, tehn it rained")
+        XCTAssertEqual(offer("we sat outsid\ntehn it rained", "we sat outside\nthen it rained", ["then": 0.1]), "we sat outside\ntehn it rained")
+        // A capital or a hyphen leans on nothing
+        XCTAssertEqual(offer("yesterday i jsut slept", "yesterday I just slept", ["just": 0.1]), "yesterday I jsut slept")
+        XCTAssertEqual(offer("a well known autor", "a well-known author"), "a well known author")
+    }
+
+    func testAWordThatOnlyMoved() {
+        XCTAssertEqual(offer("where I can find it?", "where can I find it?"), "where can I find it?")
+        XCTAssertEqual(offer("where I can find it?", "where can I find it?", ["find": 0.4]), "where I can find it?", "and not \"where can I can find it?\"")
+        XCTAssertEqual(offer("we went yesterday to the lake", "yesterday we went to the lake"), "we went yesterday to the lake")
+        XCTAssertEqual(review("we went yesterday to the lake", "yesterday we went to the lake").changes.map(\.reason), [.moved, .moved])
+    }
+
+    // MARK: Words added and left out
+
+    func testOnlySmallWordsComeAndGo() {
+        for (typed, reply) in [
+            ("we saw a dog", "we saw a big dog"), ("we saw a big dog", "we saw a dog"), ("I do know her", "I do not know her"), ("I do not know her", "I do know her"),
+            ("we go there", "we can go there"), ("take it", "take it off"), ("bring the red cup", "bring the cup"),
+        ] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        XCTAssertEqual(offer("she is more taller than me", "she is taller than me"), "she is taller than me")
+    }
+
+    /// The sentence begins with another word now, and only one of the two has the capital.
+    func testAWordAddedAtTheStartOfASentence() {
+        XCTAssertEqual(offer("Is raining in the valley.", "It is raining in the valley."), "It is raining in the valley.")
+        XCTAssertEqual(offer("Is raining in the valley.", "It is raining in the valley.", ["It": 0.3]), "Is raining in the valley.")
+        XCTAssertEqual(offer("The my phone is broken", "My phone is broken"), "My phone is broken")
+        XCTAssertEqual(offer("We ate. Am tired now.", "We ate. I am tired now."), "We ate. I am tired now.")
+        XCTAssertEqual(offer("we live near lake", "we live near The lake"), "we live near the lake")
+    }
+
+    /// The evidence for a word left out stands where the word could have stood.
+    func testHowSureALeftOutWordIs() throws {
+        let sure = { (typed: String, reply: String, doubts: [String: Double]) in try XCTUnwrap(review(typed, reply, doubts).changes.first?.confidence) }
+        XCTAssertEqual(try sure("we can lift it.", "we can lift.", [".": 0.3]), 0.3, accuracy: 1e-9, "the full stop stands where \"it\" stood")
+        XCTAssertEqual(try sure("after lunch, the we left", "after lunch, we left", [",": 0.1, "we": 0.8]), 0.8, accuracy: 1e-9)
+        XCTAssertEqual(try sure("come with me me", "come with me", ["me": 0.2, "": 0.9]), 0.9, accuracy: 1e-9, "the end of the text")
+        XCTAssertEqual(try sure("the my phone is broken", "my phone is broken", ["my": 0.6]), 0.6, accuracy: 1e-9)
+    }
+
+    // MARK: Contractions written out
+
+    func testContractionsWrittenOut() {
+        XCTAssertEqual(offer("I dont like it", "I do not like it"), "I do not like it")
+        XCTAssertEqual(offer("whats the plan", "what is the plan"), "what is the plan")
+        XCTAssertEqual(offer("she don't like it", "she does not like it"), "she does not like it")
+        XCTAssertEqual(offer("we saw your late", "we saw you are late"), "we saw you are late")
+        XCTAssertEqual(offer("let's go home", "let us go home"), "let's go home", "it was right")
+        XCTAssertEqual(offer("he was here", "he is not here"), "he was here", "no contraction, and a \"not\" comes in")
+        XCTAssertEqual(offer("it is cold and I am tird", "it's cold and I'm tired"), "it is cold and I am tired", "nor are two right words drawn together")
+        XCTAssertEqual(offer("it is cold and we slpet", "it's cold and we slept"), "it is cold and we slept")
+    }
+
+    // MARK: Marks and style
+
+    func testMarksAreNotTouched() {
+        for (typed, reply) in [
+            ("after lunch we slept", "after lunch, we slept"), ("yes, we can", "yes we can"), ("a well known place", "a well-known place"),
+            ("my e-mail is full", "my email is full"), ("she said \"stop\" twice", "she said stop twice"), ("we slept!", "we slept."),
+            ("what are you looking?", "what are you looking at?"),
+        ] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        XCTAssertEqual(offer("after lunhc we slept", "after lunch, we slept"), "after lunch we slept", "the word without the comma")
+    }
+
+    func testStyleComesOnlyWithARepair() {
+        XCTAssertEqual(offer("we slept well", "We slept well."), "we slept well")
+        XCTAssertEqual(offer("Are you coming", "Are you coming?"), "Are you coming")
+        XCTAssertEqual(offer("we slpet well", "We slept well."), "We slept well.")
+        XCTAssertEqual(review("we slept well", "We slept well.").changes.map(\.reason), [.styleOnly, .styleOnly])
+        // A question is seen as one once its first word is repaired
+        XCTAssertEqual(offer("waht are you doing", "What are you doing?"), "What are you doing?")
+        XCTAssertEqual(offer("we slpet well", "We slept well?"), "We slept well", "it asks nothing")
+        // A dropped word keeps everything about it as typed
+        XCTAssertEqual(offer("tehn we slpet", "Then we slept.", ["Then": 0.1]), "tehn we slept.")
+        XCTAssertEqual(offer("we slpet by the laek", "We slept by the lake.", ["lake": 0.1]), "We slept by the laek")
+        XCTAssertEqual(offer("teh code is KX4471", "The code is KX4471."), "The code is KX4471", "no mark behind a code")
+    }
+
+    func testTheApostropheTheUserTypesStays() {
+        XCTAssertEqual(offer("I don\u{2019}t knwo", "I don't know"), "I don\u{2019}t know")
+        XCTAssertEqual(offer("she don\u{2019}t care", "she doesn't care"), "she doesn\u{2019}t care")
+    }
+
+    // MARK: Limits
+
+    func testAReviewThatRunsOutOfQuestionsOffersNothing() {
+        let typed = "teh qwopal zimtor lavnek dorpit sat on teh mat", reply = "the opal zombie lavender dorothy sat on the mat"
+        let result = GrammarGuard.review(
+            original: typed, proposed: reply, personalDictionary: [], latitude: .byConfidence, dictionaryQuestions: 3, confidence: confidence(in: reply)
+        )
+        XCTAssertEqual(result.text, typed)
+        XCTAssertTrue(result.kept.isEmpty)
+        let long = Array(repeating: "teh lake", count: 300).joined(separator: " ")
+        XCTAssertEqual(offer(long, long.replacingOccurrences(of: "teh", with: "the")), long)
+    }
+
+    // MARK: On many texts
+
+    /// The cases of the grammar benchmark with their right answers as the reply of a model that is sure of them: the
+    /// shield keeps every code, and stands in the way of hardly any repair.
+    func testRightAnswersGetThrough() throws {
+        struct Cases: Decodable {
+            struct Case: Decodable { let input: String, expected: String, accept: [String]?, keep: [String]? }
+            let cases: [Case]
+        }
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/grammar-dev-cases.json")
+        let cases = try JSONDecoder().decode(Cases.self, from: Data(contentsOf: file)).cases.filter { $0.input != $0.expected }
+        var reached = 0
+        for one in cases {
+            let offered = offer(one.input, one.expected)
+            if offered == one.expected || one.accept?.contains(offered) == true { reached += 1 }
+            for code in one.keep ?? [] where one.input.contains(code) { XCTAssertTrue(offered.contains(code), "\(code) in \(offered)") }
+        }
+        XCTAssertGreaterThan(Double(reached), 0.95 * Double(cases.count), "\(reached) of \(cases.count)")
+    }
+
+    /// Replies nobody would give: words dropped, doubled, moved, swapped for others, marks and line breaks thrown in.
+    /// Whatever comes, the codes stay in their order, the lines and the digits stay, and no word is offered that
+    /// neither the writer nor the model wrote.
+    func testTheShieldHoldsAgainstAnyReply() {
+        struct Dice: RandomNumberGenerator {
+            var state: UInt64
+            mutating func next() -> UInt64 {
+                state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return (state ^ (state >> 29)) &* 0xBF58_476D_1CE4_E5B9
+            }
+        }
+        var dice = Dice(state: 7)
+        let texts = [
+            "teh box KX4471 is in the the hall\nwe need 12 of tehm by monday", "I dont konw if v2.4.1 is out, ask mira@lakehut.example adn wait",
+            "Is there a a way to run it with --dry-run?\n\ni wont be hree", "she want go to the air port at 7:45, but its to late",
+        ]
+        let codes = ["KX4471", "12", "v2.4.1", "mira@lakehut.example", "--dry-run?", "7:45,"]
+        let others = ["the", "to", "not", "is", "It", "a", "KX4417", "13", "house,", "went", "I", "you", "\"so\"", "don't", "of", "–", "Lena", "in", "and."]
+        for round in 0..<600 {
+            let typed = texts[round % texts.count]
+            var words = GrammarGuard.tokenize(typed).map { ($0.gap, $0.text) }
+            for _ in 0..<Int.random(in: 1...6, using: &dice) {
+                let k = Int.random(in: 0..<words.count, using: &dice), other = others.randomElement(using: &dice)!
+                switch Int.random(in: 0..<6, using: &dice) {
+                case 0 where words.count > 3: words.remove(at: k)
+                case 1: words.insert((" ", other), at: k)
+                case 2: words[k].1 = other
+                case 3: words.insert(words[k], at: k)
+                case 4: words[k].0 = ["\n", " ", "\n\n"].randomElement(using: &dice)!
+                default: words.swapAt(k, Int.random(in: 0..<words.count, using: &dice))
+                }
+            }
+            let reply = words.map { $0.0 + $0.1 }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+            let result = review(typed, reply)
+            let offered = GrammarGuard.tokenize(result.text)
+            XCTAssertEqual(offered.map(\.text).filter(codes.contains), GrammarGuard.tokenize(typed).map(\.text).filter(codes.contains), reply)
+            XCTAssertTrue(GrammarGuard.keepsDigitsAndLines(of: typed, in: result.text), reply)
+            let written = Set((GrammarGuard.tokenize(typed) + GrammarGuard.tokenize(reply)).map(\.lower))
+            for token in offered { XCTAssertTrue(written.contains(token.lower), "\(token.text) for \(reply)") }
+            if result.kept.isEmpty { XCTAssertEqual(result.text, typed) }
+        }
+    }
+}

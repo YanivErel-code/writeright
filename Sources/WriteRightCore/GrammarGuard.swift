@@ -82,6 +82,10 @@ public enum GrammarGuard {
         case measuredLarger = "measured-larger"
         /// The same for the small one that comes with the app (`MeasuredModel.small`): fewer kinds.
         case measuredSmall = "measured-small"
+        /// For the model that says how sure it was of each word (`MeasuredModel.reader`): its own
+        /// confidence decides, behind a shield, see GrammarGuardConfidence.swift. Without a confidence
+        /// nothing is offered.
+        case byConfidence = "by-confidence"
 
         /// A model file of this size or more is a model of some billion parameters.
         public static let bytesOfALargerModel: UInt64 = 1_000_000_000
@@ -114,6 +118,7 @@ public enum GrammarGuard {
         case smallWord = "a small grammar word the grammar calls for"
         case sentenceCapital = "a capital at the start of a sentence"
         case endMark = "a mark at the end of the text"
+        case sure = "another word, and the model was sure of it"
         // Dropped
         case protected = "a code, number or name that must stay as typed"
         case notAWord = "not a dictionary word"
@@ -133,6 +138,8 @@ public enum GrammarGuard {
         case halfOfAWord = "half of a word with a space in it"
         case foreignWords = "next to a word the dictionary does not know: another language"
         case tooManyLookups = "too many unknown words to check"
+        case notSure = "the model was not sure enough"
+        case lineBreak = "a line break would be lost"
     }
 
     /// One change the proposal makes to the text, and what was decided about it.
@@ -143,6 +150,37 @@ public enum GrammarGuard {
         public let to: String
         public let kept: Bool
         public let reason: Reason
+
+        // Only for `Latitude.byConfidence`; nil for every other model.
+
+        /// What kind of change it is: each kind has a threshold of its own (`Thresholds`).
+        public let changeClass: ChangeClass?
+        /// How sure the model was of it, from 0 to 1.
+        public let confidence: Double?
+        /// The word of the original it is about, counted from 0; for an added word the one it was put in
+        /// front of.
+        public let place: Int?
+        /// Changes with the same number are kept or dropped together. Nil for one that stands by itself.
+        public let group: Int?
+
+        init(
+            from: String, to: String, kept: Bool, reason: Reason,
+            changeClass: ChangeClass? = nil, confidence: Double? = nil, place: Int? = nil, group: Int? = nil
+        ) {
+            self.from = from
+            self.to = to
+            self.kept = kept
+            self.reason = reason
+            self.changeClass = changeClass
+            self.confidence = confidence
+            self.place = place
+            self.group = group
+        }
+
+        /// The same change, dropped for `reason`.
+        func dropped(_ reason: Reason) -> Change {
+            Change(from: from, to: to, kept: false, reason: reason, changeClass: changeClass, confidence: confidence, place: place, group: group)
+        }
     }
 
     public struct Review: Sendable {
@@ -241,10 +279,11 @@ public enum GrammarGuard {
         proposed: String,
         personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary,
         latitude: Latitude = .strict,
-        typoFixes: [String: String] = [:]
+        typoFixes: [String: String] = [:],
+        confidence: ReplyConfidence? = nil
     ) -> Review {
         review(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude,
-               typoFixes: typoFixes, dictionaryQuestions: nil)
+               typoFixes: typoFixes, dictionaryQuestions: nil, confidence: confidence)
     }
 
     /// The same with the number of dictionary questions given: for testing the limit.
@@ -255,21 +294,23 @@ public enum GrammarGuard {
         latitude: Latitude,
         typoFixes: [String: String] = [:],
         dictionaryQuestions: Int?,
-        kinds: Set<Kind>? = nil
+        kinds: Set<Kind>? = nil,
+        confidence: ReplyConfidence? = nil,
+        thresholds: Thresholds = .standard
     ) -> Review {
         guard original != proposed else { return Review(text: original, changes: []) }
         let questions = dictionaryQuestions ?? dictionaryQuestionsForOneReview(words: original.split(whereSeparator: \.isWhitespace).count)
         let budget = LookupBudget(questions: questions)
         let review = LookupBudget.$current.withValue(budget) {
-            reviewWithinBudget(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude, typoFixes: typoFixes,
-                               kinds: kinds ?? latitude.kinds)
+            latitude == .byConfidence
+                ? reviewByConfidence(original: original, proposed: proposed, personalDictionary: personalDictionary, confidence: confidence, thresholds: thresholds)
+                : reviewWithinBudget(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude, typoFixes: typoFixes,
+                                     kinds: kinds ?? latitude.kinds)
         }
         guard budget.ranOut else { return review }
         // Words the spell checker was not asked about were taken for unknown: no decision made
         // after that point can be relied on, so nothing is offered.
-        let changes = review.changes.map {
-            Change(from: $0.from, to: $0.to, kept: false, reason: $0.kept ? .tooManyLookups : $0.reason)
-        }
+        let changes = review.changes.map { $0.dropped($0.kept ? .tooManyLookups : $0.reason) }
         return Review(text: original, changes: changes)
     }
 
@@ -332,7 +373,11 @@ public enum GrammarGuard {
         withdrawWhatLeansOnARefusedChange(&pieces)
         withdrawRepairsNextToAnotherLanguage(&pieces, steps: steps, context)
         withdrawRepairsAmongUnknownWords(&pieces, context)
+        return putTogether(pieces, original: original)
+    }
 
+    /// The text the pieces make, and every change with what was decided about it.
+    static func putTogether(_ pieces: [Piece], original: String) -> Review {
         // Capitals at the start of a sentence and a mark at the end are style. They come along with
         // a repair, and are not offered by themselves.
         let hasRepair = pieces.contains { $0.isRepair }
@@ -351,7 +396,7 @@ public enum GrammarGuard {
             }
             for change in piece.changes {
                 if change.kept && !hasRepair && (change.reason == .sentenceCapital || change.reason == .endMark) {
-                    changes.append(Change(from: change.from, to: change.to, kept: false, reason: .styleOnly))
+                    changes.append(change.dropped(.styleOnly))
                 } else {
                     changes.append(change)
                 }
@@ -816,7 +861,7 @@ public enum GrammarGuard {
             repairedWord = nil
             leansOnItsNeighbours = false
             joinedWith = nil
-            changes = changes.map { $0.kept ? Change(from: $0.from, to: $0.to, kept: false, reason: reason) : $0 }
+            changes = changes.map { $0.kept ? $0.dropped(reason) : $0 }
         }
     }
 
@@ -1144,9 +1189,9 @@ public enum GrammarGuard {
         return piece
     }
 
-    private enum CapitalVerdict { case capital, sentenceCapital, refused }
+    enum CapitalVerdict { case capital, sentenceCapital, refused }
 
-    private static func judgeCapitals(from: String, to: String, atSentenceStart: Bool) -> CapitalVerdict {
+    static func judgeCapitals(from: String, to: String, atSentenceStart: Bool) -> CapitalVerdict {
         let lower = from.lowercased()
         // The pronoun I, alone or in a contraction
         if lower == "i" || lower.hasPrefix("i'") {
@@ -1168,7 +1213,7 @@ public enum GrammarGuard {
 
     /// The closing mark the proposal puts after the very last word of a text that had none, when
     /// that word is token `i` of the original and token `j` of the proposal. Nil for anything else.
-    private static func addedEndMark(
+    static func addedEndMark(
         after i: Int, typed: Token, proposalLast j: Int, _ context: Context
     ) -> (mark: String, isARepair: Bool)? {
         guard i == context.a.count - 1, j == context.b.count - 1 else { return nil }
@@ -2355,7 +2400,7 @@ public enum GrammarGuard {
 
     /// The letter i of a program and not the word I: "the loop ends when i is zero", "for i in", "npm i". Written
     /// small, with a verb behind it that goes with a thing. "I is tired" and "i wants to go" are slips.
-    private static func isAVariable(_ i: Int, _ context: Context) -> Bool {
+    static func isAVariable(_ i: Int, _ context: Context) -> Bool {
         let data = GrammarGuardData.self
         let token = context.a[i]
         guard token.core == "i", token.lead.isEmpty else { return false }
@@ -2594,7 +2639,7 @@ public enum GrammarGuard {
     }
 
     /// The reason a word may be removed, or nil when it may not.
-    private static func removalIsCalledFor(_ i: Int, _ context: Context) -> Reason? {
+    static func removalIsCalledFor(_ i: Int, _ context: Context) -> Reason? {
         let data = GrammarGuardData.self
         let token = context.a[i]
         guard !context.isProtected(token), isPlainWord(token.core) else { return nil }

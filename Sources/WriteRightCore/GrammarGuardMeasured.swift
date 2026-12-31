@@ -1068,7 +1068,7 @@ extension GrammarGuard.Latitude {
     /// how often it will be wrong on a text nobody has seen.
     var kinds: Set<GrammarGuard.Kind> {
         switch self {
-        case .strict, .wide: return []
+        case .strict, .wide, .byConfidence: return []
         case .measuredLarger: return Set(GrammarGuard.Kind.allCases)
         case .measuredSmall: return [.missingSpace, .doubledWord, .seriousOrSeries, .whoseItIs, .soundAlike, .howItIsDone, .properCapital]
         }

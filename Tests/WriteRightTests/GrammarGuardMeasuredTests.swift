@@ -402,7 +402,8 @@ final class GrammarGuardMeasuredTests: XCTestCase {
         }
         XCTAssertEqual(meant("jgio do I start it?", ["jgio"]), "jgio do I start it?")
 
-        for model in MeasuredModel.allCases {
+        // (`reader` is given the word as it was typed)
+        for model in [MeasuredModel.larger, .small] {
             let result = try await GrammarProofreader.suggestion(
                 for: "hi, jgio do I turn this off?", engine: .measuredModel(model), personalDictionary: [], typoFixer: { $0 },
                 // as the models answer: they leave what they are given

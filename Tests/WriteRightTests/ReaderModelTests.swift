@@ -1,0 +1,116 @@
+import XCTest
+@testable import WriteRightCore
+
+// The measured model that says how sure it was (`MeasuredModel.reader`): how it is recognised, how it is asked,
+// and the way from its answer to the suggestion. A stub stands in for it. The sentences are made up.
+
+final class ReaderModelTests: XCTestCase {
+    private typealias Engine = GrammarProofreader.Engine
+
+    func testNoFileIsTakenForItYet() throws {
+        XCTAssertEqual(MeasuredModel.marks[.reader], [])
+        XCTAssertNil(MeasuredModel.wholeFile[.reader])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("reader-\(UUID().uuidString).gguf")
+        try Data((0..<400_000).map { UInt8(truncatingIfNeeded: $0 &* 13) }).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertNil(MeasuredModel.recognise(atPath: file.path))
+        let mark = MeasuredModel.Mark(bytes: 400_000, samples: try XCTUnwrap(MeasuredModel.sampleChecksum(ofFileAtPath: file.path, bytes: 400_000)))
+        XCTAssertEqual(MeasuredModel.recognise(atPath: file.path, among: [.reader: [mark]]), .reader)
+        XCTAssertEqual(Engine.localModel(served: file.path, chosen: "", measured: .reader), .measuredModel(.reader))
+        XCTAssertFalse(LlamaServerManager.isMeasuredJudgeModel(path: file.path, measured: .reader))
+    }
+
+    // MARK: How it is asked
+
+    func testItIsAskedPlainly() {
+        let reader = Engine.measuredModel(.reader)
+        XCTAssertTrue(reader.asksPlainly)
+        XCTAssertFalse(reader.asksWithExamples)
+        XCTAssertFalse(reader.typoFixerGoesFirst)
+        XCTAssertFalse(reader.leavesRunTogetherWordsToTheModel)
+        XCTAssertFalse(reader.asksTheTypoFixerAboutShortWords)
+        XCTAssertFalse(reader.takesApostrophesFromTheTypoFixer)
+        XCTAssertEqual(reader.latitude, .byConfidence)
+        for other in [Engine.appleIntelligence, .bundledModel, .measuredModel(.larger), .measuredModel(.small), .otherModel(.strict), .otherModel(.wide)] {
+            XCTAssertFalse(other.asksPlainly)
+            XCTAssertNotEqual(other.latitude, .byConfidence)
+        }
+    }
+
+    func testTheTextIsAllThatIsSent() {
+        let question = LocalGrammarLLM.plainQuestion("teh lake is cold")
+        XCTAssertEqual(question["messages"] as? [[String: String]], [["role": "user", "content": "teh lake is cold"]])
+        XCTAssertEqual(question["logprobs"] as? Bool, true)
+        XCTAssertEqual(question["temperature"] as? Double, 0)
+        XCTAssertEqual(question["max_tokens"] as? Int, LocalGrammarLLM.tokenLimit(for: "teh lake is cold"))
+    }
+
+    func testEveryOtherModelIsAskedAsBefore() throws {
+        for (examples, count) in [(true, 8), (false, 2)] {
+            let question = LocalGrammarLLM.question("teh lake is cold", includeFewShot: examples)
+            XCTAssertEqual(Set(question.keys), ["model", "temperature", "max_tokens", "stream", "messages"])
+            let messages = try XCTUnwrap(question["messages"] as? [[String: String]])
+            XCTAssertEqual(messages.count, count)
+            XCTAssertEqual(messages.first?["role"], "system")
+            XCTAssertEqual(messages.last, ["role": "user", "content": "<text_to_proofread>teh lake is cold</text_to_proofread>"])
+        }
+    }
+
+    // MARK: From the answer to the suggestion
+
+    private func pieces(_ list: [(String, Double)]) -> [ReplyConfidence.Piece] { (list + [("", 1)]).map { .init(text: $0.0, logprob: log($0.1)) } }
+
+    private func run(
+        _ text: String, _ pieces: [ReplyConfidence.Piece]?, content: String? = nil, finish: String = "stop", words: Set<String> = []
+    ) async throws -> (sent: String?, offered: String?) {
+        var sent: String?
+        let result = try await GrammarProofreader.suggestion(
+            for: text, engine: .measuredModel(.reader), personalDictionary: words,
+            typoFixer: { XCTFail("the typo fixer has no say"); return $0 },
+            ask: { asked, withExamples in
+                sent = asked
+                XCTAssertFalse(withExamples)
+                return GrammarProofreader.Answer(
+                    content: content ?? (pieces ?? []).map(\.text).joined(), finishReason: finish, latencyMs: 3, pieces: pieces
+                )
+            }
+        )
+        return (sent, result?.corrected)
+    }
+
+    func testTheTextGoesOutAsTypedAndTheConfidenceDecides() async throws {
+        let sure = try await run("  I ride my byicle to work ", pieces([("I ride my", 1), (" bi", 0.9), ("cycle", 0.7), (" to work", 1), ("\n", 1)]))
+        XCTAssertEqual(sure.sent, "I ride my byicle to work")
+        XCTAssertEqual(sure.offered, "I ride my bicycle to work")
+        let unsure = try await run("I ride my byicle to work", pieces([("I ride my", 1), (" bi", 0.5), ("cycle", 0.5), (" to work", 1)]))
+        XCTAssertNil(unsure.offered)
+        // The other measured models are given "how" here before they are asked
+        let asTyped = try await run("jgio do I turn this off?", pieces([("How do I turn this off?", 1)]))
+        XCTAssertEqual(asTyped.sent, "jgio do I turn this off?")
+        XCTAssertEqual(asTyped.offered, "How do I turn this off?")
+    }
+
+    func testWithoutPiecesThatFitNothingIsOffered() async throws {
+        let typed = "I sat in the gardn", right = "I sat in the garden"
+        let whole = try await run(typed, pieces([(right, 1)]))
+        XCTAssertEqual(whole.offered, right)
+        let none = try await run(typed, nil, content: right)
+        XCTAssertNil(none.offered)
+        let ofAnother = try await run(typed, pieces([("I sat in the garage", 1)]), content: right)
+        XCTAssertNil(ofAnother.offered)
+        let cutOff = try await run(typed, pieces([(right, 1)]), finish: "length")
+        XCTAssertNil(cutOff.offered)
+        let anAnswer = try await run("where is teh key", pieces([("Sure, the key is on the hook by the door.", 1)]))
+        XCTAssertNil(anAnswer.offered)
+    }
+
+    func testAWordThatWasPutBackStays() async throws {
+        let reply = pieces([("I like the sound of the lake", 1)])
+        let first = try await run("I like teh sound of teh laek", reply)
+        XCTAssertEqual(first.offered, "I like the sound of the lake")
+        let putBack = try await run("I like teh sound of the laek", reply, words: ["teh"])
+        XCTAssertEqual(putBack.offered, "I like teh sound of the lake")
+        let nothingToSay = try await run("KX4471 --dry-run", reply)
+        XCTAssertNil(nothingToSay.sent, "a text without a word is not sent")
+    }
+}
