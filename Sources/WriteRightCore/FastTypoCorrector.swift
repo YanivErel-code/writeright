@@ -21,6 +21,35 @@ public final class FastTypoCorrector {
     /// the question under way, cleaning a sentence never waits longer than 150 ms.
     static let judgeSecondsPerSentence: TimeInterval = 0.07
 
+    /// How far into the last sentence its words were decided without a doubt, and what had become of
+    /// it at the end of each. A sentence is checked again after nearly every word, and all but the
+    /// last of them are the same: they need not go to the spell checker again, which is asked on the
+    /// thread that also handles the keys and takes long whenever another app keeps it busy.
+    ///
+    /// Not private, so that a test can see what is kept of a text.
+    struct GoneThrough {
+        var typed = ""
+        var personalDictionary: Set<String> = []
+        var ignoredWords: Set<String> = []
+        /// After each word: how many characters of `typed`, the text it became, the Caps-Lock streak.
+        var stops: [(length: Int, result: String, streak: Bool)] = []
+    }
+    private(set) var goneThrough = GoneThrough()
+    /// A longer text is not typed word by word: it was selected or pasted.
+    private static let longestSentenceKept = 400
+    /// Set when a word was decided between several. What comes of it depends on the judge, which may
+    /// be busy now and answer the next time, so nothing from there on is kept.
+    private var decidedBetweenWords = false
+    /// Goes up with every word that was in doubt and the judge could not be heard about: it was late,
+    /// it was busy, or the time for one sentence was used up. The next time the word may be decided
+    /// otherwise, so what was made of its text is not the last word on it.
+    public private(set) var wordsWithoutAnswer = 0
+
+    /// The last sentence is somebody's text: it goes when checking is switched off.
+    public func forgetLastSentence() {
+        goneThrough = GoneThrough()
+    }
+
     /// What to do with a word that has several equally close corrections.
     enum CloseWordsHandling {
         /// Decide: ask the judge when there is one, else follow the rule for having none.
@@ -741,16 +770,25 @@ public final class FastTypoCorrector {
                 case .probe:
                     chosen = close.near.first ?? candidates.first ?? chosen
                 case .decide:
+                    decidedBetweenWords = true
                     var verdict = WordChoiceVerdict.unavailable
                     let mayAsk = sentenceAllowance.map { $0.questions > 0 && $0.seconds > 0 } ?? true
-                    if candidates.count >= 2, mayAsk, let judge = wordJudge,
+                    if candidates.count >= 2, let judge = wordJudge,
                        let sentence = WordChoiceContext.sentenceInFront(ofTrailingWord: word, in: contextString)
                     {
-                        let asked = DispatchTime.now().uptimeNanoseconds
-                        verdict = judge.choose(among: candidates, after: sentence)
-                        if let allowance = sentenceAllowance {
-                            let waited = Double(DispatchTime.now().uptimeNanoseconds - asked) / 1_000_000_000
-                            sentenceAllowance = (allowance.questions - 1, allowance.seconds - waited)
+                        if mayAsk {
+                            let asked = DispatchTime.now().uptimeNanoseconds
+                            verdict = judge.choose(among: candidates, after: sentence)
+                            if let allowance = sentenceAllowance {
+                                let waited = Double(DispatchTime.now().uptimeNanoseconds - asked) / 1_000_000_000
+                                sentenceAllowance = (allowance.questions - 1, allowance.seconds - waited)
+                            }
+                        }
+                        // With too few words in front there is never an answer.
+                        if verdict == .gaveUp || verdict == .unavailable,
+                           ModelWordJudge.wordCount(sentence) >= ModelWordJudge.minimumWordsInFront
+                        {
+                            wordsWithoutAnswer += 1
                         }
                     }
                     switch verdict {
@@ -1257,7 +1295,22 @@ public final class FastTypoCorrector {
         sentenceAllowance = (Self.judgeQuestionsPerSentence, Self.judgeSecondsPerSentence)
         defer { sentenceAllowance = nil }
 
-        for ch in sentence {
+        // From where it differs from the last sentence, or from where that one was in doubt
+        var before = goneThrough
+        goneThrough = GoneThrough()
+        if before.personalDictionary != personalDictionary || before.ignoredWords != sessionIgnoredWords { before.stops = [] }
+        let same = zip(before.typed, sentence).prefix { $0 == $1 }.count
+        before.stops.removeAll { $0.length > same }
+        var length = before.stops.last?.length ?? 0
+        if let stop = before.stops.last {
+            result = stop.result
+            localStreak = stop.streak
+        }
+        var keeps = sentence.count <= Self.longestSentenceKept
+        decidedBetweenWords = false
+
+        for ch in sentence.dropFirst(length) {
+            length += 1
             let isDelim = ch.unicodeScalars.allSatisfy { delimiters.contains($0) }
             if isDelim {
                 if let span = correctTrailingSpanInternal(
@@ -1271,9 +1324,16 @@ public final class FastTypoCorrector {
                     result.append(span.replacement)
                 }
                 result.append(ch)
+                keeps = keeps && !decidedBetweenWords
+                if keeps { before.stops.append((length, result, localStreak)) }
             } else {
                 result.append(ch)
             }
+        }
+        if !before.stops.isEmpty, sentence.count <= Self.longestSentenceKept {
+            goneThrough = GoneThrough(
+                typed: sentence, personalDictionary: personalDictionary, ignoredWords: sessionIgnoredWords, stops: before.stops
+            )
         }
         return result
     }

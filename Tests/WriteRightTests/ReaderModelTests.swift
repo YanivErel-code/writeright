@@ -38,7 +38,7 @@ final class ReaderModelTests: XCTestCase {
     }
 
     func testTheTextIsAllThatIsSent() {
-        let question = LocalGrammarLLM.plainQuestion("teh lake is cold")
+        let question = LocalGrammarLLM.question(" teh lake is cold\n", includeFewShot: false, plainly: true)
         XCTAssertEqual(question["messages"] as? [[String: String]], [["role": "user", "content": "teh lake is cold"]])
         XCTAssertEqual(question["logprobs"] as? Bool, true)
         XCTAssertEqual(question["temperature"] as? Double, 0)
@@ -47,7 +47,7 @@ final class ReaderModelTests: XCTestCase {
 
     func testEveryOtherModelIsAskedAsBefore() throws {
         for (examples, count) in [(true, 8), (false, 2)] {
-            let question = LocalGrammarLLM.question("teh lake is cold", includeFewShot: examples)
+            let question = LocalGrammarLLM.question("teh lake is cold", includeFewShot: examples, plainly: false)
             XCTAssertEqual(Set(question.keys), ["model", "temperature", "max_tokens", "stream", "messages"])
             let messages = try XCTUnwrap(question["messages"] as? [[String: String]])
             XCTAssertEqual(messages.count, count)

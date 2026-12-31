@@ -12,7 +12,7 @@ Every case is asked in both of the app's ways:
 Start a llama-server of your own first, with the flags LlamaServerManager uses, for example
 
   LLAMA_API_KEY=... llama-server -m MODEL.gguf --host 127.0.0.1 --port PORT -c 2048 -np 1 \
-      --no-webui --no-slots --reasoning-budget 0 -ngl 99
+      --no-webui --no-slots --reasoning-budget 0 --swa-full -ngl 99
 
 Never point this at the port of a running WriteRight: that server belongs to the app.
 

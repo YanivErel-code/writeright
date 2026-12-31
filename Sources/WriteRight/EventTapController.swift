@@ -29,7 +29,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     public let llamaManager: LlamaServerManager
     public let downloader: ModelDownloader
     public let corrector = FastTypoCorrector()
-    public let localLLM = LocalGrammarLLM()
+    private let localModel = GivableReply()
     public let appleEngine = AppleFoundationGrammarEngine()
     public let replacer = TextReplacer()
     public let floatingPill = FloatingPillPanelController()
@@ -44,14 +44,18 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The app the last correction was sent to.
     private var correctedBundleId: String?
     private var permissionTimer: Timer?
-    private var grammarDebounceTask: Task<Void, Never>?
+    /// The check of the sentence that is typed or clicked into: when it asks, and when it shows.
+    private let sentenceCheck = SentenceCheck()
+    private let answers = SentenceAnswers()
     private var appObserver: NSObjectProtocol?
     private var pauseObserver: AnyCancellable?
+    private var answersObserver: AnyCancellable?
     private var globalScrollMonitor: Any?
     private var localScrollMonitor: Any?
     private var lastStandingSkipNote: [SkipReason: Date] = [:]
     /// Whether the instant fixer may put its question to the grammar model right now (see `init`).
     private let judgeAccess = WordJudgeAccess()
+    private var rememberingJudge: RememberingWordJudge?
 
     nonisolated static let delimiterSet: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
     private static let maxOnDemandCharacters = 1500
@@ -68,7 +72,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         // model); not while grammar suggestions are switched off, and not while the server is
         // busy proofreading. `WordJudgeAccess` holds those rules. The fixer is called on the main
         // thread, where the event tap and all proofreading run.
-        corrector.wordJudge = ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: { [weak self] in
+        let whomToAsk: () -> LlamaNextWordScorer.Endpoint? = { [weak self] in
             WordJudgeAccess.onMainThread {
                 guard let self else { return nil }
                 return self.judgeAccess.endpoint(
@@ -76,7 +80,10 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     server: self.llamaManager.wordJudgeEndpoint
                 )
             }
-        }))
+        }
+        let judge = RememberingWordJudge(ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: whomToAsk)), server: whomToAsk)
+        rememberingJudge = judge
+        corrector.wordJudge = judge
 
         bindExternalPillCallbacks()
         replacer.send = { [weak self] keys, pace in
@@ -100,9 +107,14 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             }
         }
 
-        pauseObserver = settings.$isEnabled.combineLatest(settings.$ignoredApps)
+        pauseObserver = settings.$isEnabled.combineLatest(settings.$ignoredApps, settings.$floatingGrammarPill)
             .receive(on: DispatchQueue.main) // they are published before they are set
-            .sink { [weak self] _, _ in self?.tellListenerWhetherPaused() }
+            .sink { [weak self] _, _, _ in self?.tellListenerWhetherPaused() }
+        // Another dictionary, another model or another start of it: the answers so far hold no more.
+        answersObserver = settings.$personalDictionary.map { _ in () }
+            .merge(with: llamaManager.$state.removeDuplicates().map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.forgetAnswers() }
 
         globalScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -134,7 +146,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         AccessibilityContext.configureMessagingTimeout()
         refreshAccessibilityAndTap()
         if isAccessibilityGranted {
-            inspectFocusedField(delayMs: 400, preferAXField: true)
+            inspectFocusedField(.afterMove, preferAXField: true)
         }
         permissionTimer?.invalidate()
         permissionTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
@@ -147,8 +159,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     public func stop() {
         permissionTimer?.invalidate()
         permissionTimer = nil
-        grammarDebounceTask?.cancel()
-        grammarDebounceTask = nil
+        giveUpCheck()
+        forgetAnswers()
         floatingPill.hideAll()
         teardownTap()
     }
@@ -204,7 +216,6 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             keyTap = KeyTap(client: self)
             isTapActive = keyTap != nil
         } else if !trusted && keyTap != nil {
-            grammarDebounceTask?.cancel()
             floatingPill.hideAll()
             teardownTap()
         } else if trusted, let keyTap, !keyTap.isEnabled {
@@ -224,6 +235,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     private func tellListenerWhetherPaused() {
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         keyTap?.setPaused(!settings.isEnabled || settings.isAppIgnored(front))
+        if !mayKeepAnswers {
+            // First the check: its answer would come after the others are gone.
+            giveUpCheck()
+            forgetAnswers()
+        }
     }
 
     private var hiddenTypingWatch = HiddenTypingWatch()
@@ -270,7 +286,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         }
         // The window was moved or resized under a suggestion: look at the field again.
         floatingPill.onSurroundingsChanged = { [weak self] in
-            self?.inspectFocusedField(delayMs: 350, preferAXField: true)
+            self?.inspectFocusedField(.afterMove, preferAXField: true)
         }
     }
 
@@ -326,11 +342,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         frontmostAppName = app.localizedName ?? "App"
         buffer.startSomewhere(appBundleId: frontmostBundleId)
         lastAutoCorrection = nil
-        grammarDebounceTask?.cancel()
+        giveUpCheck()
         floatingPill.hideAll()
         wakeAccessibilityIfChecking(app)
         // Inspect whatever editable text box is focused in the newly activated app
-        inspectFocusedField(delayMs: 320, preferAXField: true)
+        inspectFocusedField(.afterAppSwitch, preferAXField: true)
     }
 
     private func handleScrollEvent() {
@@ -374,10 +390,10 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         }
         buffer.startSomewhere(appBundleId: activeBundleId)
         lastAutoCorrection = nil
-        grammarDebounceTask?.cancel()
+        giveUpCheck()
         floatingPill.hideAll()
         if settings.isEnabled && settings.floatingGrammarPill && !settings.isAppIgnored(activeBundleId) {
-            inspectFocusedField(delayMs: 240, preferAXField: true)
+            inspectFocusedField(.afterClick, preferAXField: true)
         }
     }
 
@@ -421,9 +437,13 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
         // Nothing of WriteRight lies over the text while it changes, and the card stays shut for
         // a moment after any key.
-        floatingPill.keyPressed(
-            TypedKey.effect(keyCode: keyCode, command: hasCmd, control: hasCtrl, option: hasAlt, shift: hasShift)
-        )
+        let effect = TypedKey.effect(keyCode: keyCode, command: hasCmd, control: hasCtrl, option: hasAlt, shift: hasShift)
+        floatingPill.keyPressed(effect)
+        if effect == .changesText {
+            // The sentence the model may be working on is an older one now. Before anything else: the
+            // word this key finishes may need the model too, and never waits behind a sentence.
+            giveUpCheck()
+        }
 
         // 1. Global hotkey: Option+Shift+Space (Fix Now / Apply active suggestion)
         if mayAct && keyCode == 49 && hasAlt && hasShift && !hasCmd && !hasCtrl {
@@ -462,11 +482,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 buffer.reset(appBundleId: activeBundleId)
             }
             lastAutoCorrection = nil
-            grammarDebounceTask?.cancel()
+            giveUpCheck()
             floatingPill.hideAll()
             // After Cmd+V paste or Cmd+Z undo in a regular app, re-check the field cleanly
             if hasCmd && (keyCode == 9 || keyCode == 6) {
-                inspectFocusedField(delayMs: 350, preferAXField: true)
+                inspectFocusedField(.afterPaste, preferAXField: true)
             }
             return .pass
         }
@@ -476,7 +496,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             invalidateTypedText(in: activeBundleId)
             lastAutoCorrection = nil
             if !buffer.isTerminalApp {
-                inspectFocusedField(delayMs: 350, preferAXField: true)
+                inspectFocusedField(.afterMove, preferAXField: true)
             }
             return .pass
         }
@@ -494,7 +514,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             }
             corrector.resetCapsLockStreak()
             lastAutoCorrection = nil
-            grammarDebounceTask?.cancel()
+            giveUpCheck()
             if keyCode == 48 {
                 floatingPill.hideAll()
             } else {
@@ -525,7 +545,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     // alone that is being put back (`wordsJustPutBack`): what it is, the next key says.
                     // The signs of the sentence's other mistakes went with this key, and Option-Tab is
                     // held until a check has answered.
-                    inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
+                    inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)
                 }
             }
             lastAutoCorrection = nil
@@ -535,7 +555,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 buffer.handleBackspace()
             }
             floatingPill.hideOverlaysOnly()
-            inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
+            inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)
             return .pass
         }
 
@@ -547,18 +567,21 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             floatingPill.hideOverlaysOnly()
             noteStandingSkip(.inputMethod)
             if !buffer.isTerminalApp {
-                inspectFocusedField(delayMs: 350, preferAXField: true)
+                inspectFocusedField(.insideWord, preferAXField: true)
             }
             return .pass
         }
 
         guard let typed = KeyTap.typedText(of: event) else {
+            // The first half of an accented letter. The signs went with it and the check was given up.
+            inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)
             return .pass
         }
 
         // Control characters and function keys (F-keys, Help, Clear... arrive as private-use code
         // points) are not text.
         if typed.unicodeScalars.allSatisfy({ $0.value < 32 || $0.value == 127 || (0xF700...0xF8FF).contains($0.value) }) {
+            inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)
             return .pass
         }
 
@@ -595,14 +618,14 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                         buffer.append(span.replacement + typed)
                     }
                     recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo, appName: frontmostAppName)
-                    let typingMs = Int(keys.reduce(0) { $0 + $1.pauseAfter } * 1000)
-                    inspectFocusedField(delayMs: 350 + typingMs, preferAXField: !inTerminal)
+                    let typingTime = keys.reduce(0) { $0 + $1.pauseAfter }
+                    inspectFocusedField(CheckPace.after(typed: typed).later(by: typingTime), preferAXField: !inTerminal)
                 }
             }
 
             lastAutoCorrection = nil
             buffer.append(typed)
-            inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
+            inspectFocusedField(.after(typed: typed), preferAXField: !buffer.isTerminalApp)
             return .pass
         }
 
@@ -610,7 +633,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         lastAutoCorrection = nil
         floatingPill.hideOverlaysOnly()
         buffer.append(typed)
-        inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
+        inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)
         return .pass
     }
 
@@ -755,195 +778,233 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         return !buffer.mayPromptForSecret
     }
 
-    /// Inspects the currently focused text field (via Accessibility AXValue/AXStringForRange,
-    /// falling back to KeystrokeBuffer in Terminal), runs local Gemma 4 proofreading,
-    /// and shows inline red underlines + bottom-right `[✦ 1]` badge that pop the card on hover!
-    /// - Parameter leavingAlone: words this one check treats as words of the personal dictionary.
-    public func proofreadText(_ text: String, leavingAlone: Set<String> = []) async throws -> GrammarCheckResult? {
-        let personalDictionary = settings.personalDictionary.union(leavingAlone)
-        if llamaManager.isUsingAppleIntelligence {
-            appleEngine.prewarmStandby()
-            return try await appleEngine.proofread(text, personalDictionary: personalDictionary)
-        }
+    /// The suggestion for a text from the engine that is in use, or nil when there is none.
+    /// - Parameters:
+    ///   - leavingAlone: words this one check treats as words of the personal dictionary.
+    ///   - isTypingCheck: nobody asked for it, and the next key gives it up.
+    public func proofreadText(
+        _ text: String,
+        leavingAlone: Set<String> = [],
+        isTypingCheck: Bool = false
+    ) async throws -> GrammarCheckResult? {
+        if isTypingCheck { try await judgeAccess.untilFreeForATypingCheck() }
+        // Checking may be switched off while the model works, and a Fix Now works without suggestions.
+        defer { if !mayKeepAnswers { forgetAnswers() } }
+        let conditions = try answerConditions(leavingAlone: leavingAlone)
+        return try await answers.answer(
+            to: text,
+            under: conditions,
+            mayKeep: { mayKeepAnswers && conditions == (try? answerConditions(leavingAlone: leavingAlone)) },
+            find: { try await newAnswer(to: text, under: conditions, isTypingCheck: isTypingCheck) }
+        )
+    }
+
+    /// The engine that is in use, and what else an answer depends on.
+    private func answerConditions(leavingAlone: Set<String>) throws -> SentenceAnswers.Conditions {
+        let withApple = llamaManager.isUsingAppleIntelligence
         // Only ever send text to the server process this app started and is still running
-        guard llamaManager.isServing else { throw ModelNotRunning() }
-        let serverPort = llamaManager.port
-        let serverKey = llamaManager.apiKey
+        guard withApple || llamaManager.isServing else { throw ModelNotRunning() }
+        return SentenceAnswers.Conditions(
+            engine: withApple
+                ? .appleIntelligence
+                : .localModel(served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel),
+            serverKey: withApple ? "" : llamaManager.apiKey,
+            personalDictionary: settings.personalDictionary.union(leavingAlone),
+            ignoredWords: corrector.sessionIgnoredWords
+        )
+    }
+
+    /// - Returns: the suggestion, and whether the next one for this text may be better.
+    private func newAnswer(
+        to text: String,
+        under conditions: SentenceAnswers.Conditions,
+        isTypingCheck: Bool
+    ) async throws -> (answer: GrammarCheckResult?, mayGetBetter: Bool) {
+        let personalDictionary = conditions.personalDictionary
+        if conditions.engine == .appleIntelligence {
+            appleEngine.prewarmStandby()
+            return (try await appleEngine.proofread(text, personalDictionary: personalDictionary), false)
+        }
         let corrector = self.corrector
-        let localLLM = self.localLLM
+        let localModel = self.localModel
         let judgeAccess = self.judgeAccess
+        let serverPort = llamaManager.port
+        // Without one the fixer never asks about a word, and then no answer is better than this one.
+        let hasWordJudge = llamaManager.wordJudgeEndpoint != nil
+        var mayGetBetter = false
         // Every step from here to the suggestion (the typo fixer first for the bundled model,
         // what is sent and how, the check of the reply) is GrammarProofreader.suggestion.
-        let engine = GrammarProofreader.Engine.localModel(
-            served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel
-        )
-        return try await GrammarProofreader.suggestion(
+        let result = try await GrammarProofreader.suggestion(
             for: text,
-            engine: engine,
+            engine: conditions.engine,
             personalDictionary: personalDictionary,
             // This sentence is on its way to the model in any case, so the fixer may ask it about a
             // word of it, whatever the switch for suggestions says.
             typoFixer: { typed in
-                judgeAccess.whileCleaningForProofread {
+                let before = corrector.wordsWithoutAnswer
+                defer { if hasWordJudge, corrector.wordsWithoutAnswer != before { mayGetBetter = true } }
+                return judgeAccess.whileCleaningForProofread {
                     GrammarProofreader.typoFixed(typed, by: corrector, personalDictionary: personalDictionary)
                 }
             },
             ask: { sent, withExamples in
-                try await judgeAccess.whileProofreading {
-                    try await localLLM.reply(
-                        to: sent, port: serverPort, apiKey: serverKey, includeFewShot: withExamples, plainly: engine.asksPlainly
+                try await judgeAccess.whileProofreading(isTypingCheck: isTypingCheck) {
+                    try await localModel.reply(
+                        to: sent, port: serverPort, apiKey: conditions.serverKey, includeFewShot: withExamples,
+                        plainly: conditions.engine.asksPlainly
                     )
                 }
             }
         )
+        return (result, mayGetBetter)
     }
 
-    public func inspectFocusedField(delayMs: Int, preferAXField: Bool) {
-        grammarDebounceTask?.cancel()
+    /// Nothing of the check under way is shown any more, its request is cancelled, and the model is
+    /// free for the next question.
+    func giveUpCheck() {
+        sentenceCheck.giveUp()
+        judgeAccess.giveUpTypingCheck()
+    }
+
+    /// Only while the text somebody types is checked in any case.
+    private var mayKeepAnswers: Bool {
+        isAccessibilityGranted && settings.isEnabled && settings.floatingGrammarPill
+    }
+
+    /// The last answers hold sentences somebody wrote. Nothing of them stays once checking is off.
+    private func forgetAnswers() {
+        answers.forget()
+        rememberingJudge?.forget()
+        corrector.forgetLastSentence()
+    }
+
+    /// What was read in the field, for the suggestion that is shown for it.
+    private struct FieldReading {
+        let context: FocusedContext
+        /// Where the sentence stands in the field; nil when it comes from the keystroke log.
+        let sentenceRange: NSRange?
+    }
+
+    /// Checks the sentence at the cursor in place of the check under way, at this pace: it is read
+    /// from the text field (in a terminal from the keys that were typed), the model is asked, and
+    /// underlines and badge come up when the person pauses (`SentenceCheck`).
+    public func inspectFocusedField(_ pace: CheckPace, preferAXField: Bool) {
+        giveUpCheck()
         // Without the permission nothing is read, even where macOS would still answer until WriteRight
         // is quit.
         guard isAccessibilityGranted, settings.isEnabled, settings.floatingGrammarPill, llamaManager.state.isReady else { return }
 
-        let snapshotBufText = buffer.text
-        let snapshotBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? buffer.appBundleId
+        let typed = buffer.text
         // Read now, not when the check runs: Option-Tab may be pressed in between, and what it
         // applies must not change the word that was put back a moment before.
         let justPutBack = learner.wordsJustPutBack(in: buffer)
 
-        grammarDebounceTask = Task { @MainActor [weak self] in
-            if delayMs > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
-            }
-            guard !Task.isCancelled, let self else { return }
+        sentenceCheck.begin(
+            pace,
+            read: { [weak self] toShow in
+                self?.lookAtField(preferAXField: preferAXField, typed: typed, toShow: toShow) ?? .leaveAlone
+            },
+            ask: { [weak self] sentence in
+                do {
+                    return try await self?.proofreadText(sentence, leavingAlone: justPutBack, isTypingCheck: true)
+                } catch is ModelNotRunning {
+                    return nil
+                }
+            },
+            show: { [weak self] result, field in self?.show(result, for: field) },
+            showNothing: { [weak self] in self?.floatingPill.hideSuggestion() }
+        )
+    }
 
-            let currentFrontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-            guard !currentFrontBundle.isEmpty,
-                  currentFrontBundle != Bundle.main.bundleIdentifier,
-                  !self.settings.isAppIgnored(currentFrontBundle)
-            else { return }
-            guard !AccessibilityContext.isSecureInputActive() else { return }
+    /// - Parameters:
+    ///   - typed: what the keystroke log held when the check was started.
+    ///   - toShow: something is about to be shown, so it is asked where things are, too.
+    private func lookAtField(preferAXField: Bool, typed: String, toShow: Bool) -> SentenceCheck.Look<FieldReading> {
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        guard !front.isEmpty, front != Bundle.main.bundleIdentifier, !settings.isAppIgnored(front) else { return .leaveAlone }
+        // The checks may have been switched off, or the permission taken away, since the last key.
+        guard isAccessibilityGranted, settings.isEnabled, settings.floatingGrammarPill else { return .leaveAlone }
 
-            let context = AccessibilityContext.captureFocusedContext()
-            guard !context.isSecureField else { return }
+        // It says so for a password field and while Secure Input is on, and has read no text then.
+        let context = AccessibilityContext.captureFocusedContext(readsPlaces: toShow)
+        guard !context.isSecureField else { return .leaveAlone }
 
-            var draft: String = ""
-            var sentenceRangeInField: NSRange? = nil
-            var usedAXValue = false
-
-            if preferAXField,
-               !context.isTerminalApp,
-               let fullVal = context.fullValue,
-               let extracted = WordDiff.extractActiveSentence(
-                   from: fullVal,
-                   caretUTF16Location: context.caretUTF16Location
-               )
-            {
-                draft = extracted.sentence
-                sentenceRangeInField = extracted.range
-                usedAXValue = true
+        var draft = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        var range: NSRange?
+        if preferAXField,
+           !context.isTerminalApp,
+           let fullVal = context.fullValue,
+           let extracted = WordDiff.extractActiveSentence(from: fullVal, caretUTF16Location: context.caretUTF16Location)
+        {
+            draft = extracted.sentence
+            range = extracted.range
+        } else {
+            guard !buffer.isShellCommandLine(guardEnabled: settings.smartTerminalCommandGuard) else { return .leaveAlone }
+            guard buffer.text == typed, buffer.appBundleId == front else { return .leaveAlone }
+            // The keystroke log is used as the draft only where it is known to be text on screen:
+            // an echoing terminal, or a real text element whose value just cannot be read. Never
+            // for a remote screen, VM window or canvas, where it could be a password.
+            if context.isTerminalApp {
+                guard terminalDisplaysTypedLine(typed) else { return .leaveAlone }
             } else {
-                guard !self.buffer.isShellCommandLine(guardEnabled: self.settings.smartTerminalCommandGuard) else {
-                    return
+                guard AccessibilityContext.isEditableTextElement(role: context.elementRole, element: context.element) else {
+                    return .leaveAlone
                 }
-                guard self.buffer.text == snapshotBufText else { return }
-                // The keystroke log is used as the draft only where it is known to be text on screen:
-                // an echoing terminal, or a real text element whose value just cannot be read. Never
-                // for a remote screen, VM window or canvas, where it could be a password.
-                if context.isTerminalApp {
-                    guard self.terminalDisplaysTypedLine(snapshotBufText) else { return }
-                } else {
-                    guard AccessibilityContext.isEditableTextElement(
-                        role: context.elementRole,
-                        element: context.element
-                    ) else { return }
-                }
-                draft = snapshotBufText.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-
-            guard draft.count >= 4 else {
-                self.floatingPill.hideSuggestion()
-                return
-            }
-
-            if self.dismissedOriginals.contains(draft) {
-                return
-            }
-
-            do {
-                guard let result = try await self.proofreadText(draft, leavingAlone: justPutBack) else {
-                    if !Task.isCancelled {
-                        self.floatingPill.hideSuggestion()
-                    }
-                    return
-                }
-                guard !Task.isCancelled else { return }
-
-                // Verify the user hasn't typed further or switched apps while Gemma 4 ran
-                let postFrontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
-                guard postFrontBundle == context.appBundleId else { return }
-                if !usedAXValue && (self.buffer.text != snapshotBufText || snapshotBundle != postFrontBundle) {
-                    return
-                }
-
-                self.lastLatencyMs = result.latencyMs
-                let diffs = WordDiff.diff(original: result.original, corrected: result.corrected)
-                let spans = WordDiff.issueSpans(original: result.original, corrected: result.corrected)
-
-                var spanRects: [CGRect] = []
-                var sentenceHighlightRects: [CGRect] = []
-                if usedAXValue,
-                   let el = context.element,
-                   let baseRange = sentenceRangeInField
-                {
-                    let absRanges = spans.map {
-                        NSRange(
-                            location: baseRange.location + $0.rangeInSentence.location,
-                            length: $0.rangeInSentence.length
-                        )
-                    }
-                    spanRects = AccessibilityContext.screenRectsForUTF16Ranges(
-                        absRanges,
-                        in: el,
-                        fullText: context.fullValue,
-                        clippedTo: context.elementScreenFrame
-                    )
-
-                    let wholeRects = AccessibilityContext.screenRectsForUTF16Ranges(
-                        [baseRange],
-                        in: el,
-                        fullText: context.fullValue,
-                        clippedTo: context.elementScreenFrame
-                    )
-                    // Use whole-sentence highlight when it sits cleanly on a single line
-                    if let first = wholeRects.first, first.height <= 38 {
-                        sentenceHighlightRects = [first]
-                    }
-                }
-
-                let suggestion = GrammarSuggestion(
-                    original: result.original,
-                    corrected: result.corrected,
-                    diffs: diffs,
-                    issueSpans: spans,
-                    sentenceRangeInField: sentenceRangeInField,
-                    sourceAppBundleId: context.appBundleId,
-                    isTerminalBuffer: context.isTerminalApp,
-                    latencyMs: result.latencyMs
-                )
-
-                self.bindExternalPillCallbacks()
-                self.floatingPill.presentSuggestion(
-                    suggestion,
-                    spanRects: spanRects,
-                    sentenceHighlightRects: sentenceHighlightRects,
-                    around: context
-                )
-            } catch is ModelNotRunning {
-                if !Task.isCancelled { self.floatingPill.hideSuggestion() }
-            } catch {
-                // Silent on background check errors
             }
         }
+
+        guard draft.count >= 4 else { return .tooShort }
+        guard !dismissedOriginals.contains(draft) else { return .leaveAlone }
+        return .sentence(draft, FieldReading(context: context, sentenceRange: range))
+    }
+
+    /// Shows the underlines and the badge for a suggestion in the field that was read just now.
+    private func show(_ result: GrammarCheckResult, for field: FieldReading) {
+        lastLatencyMs = result.latencyMs
+        let context = field.context
+        let spans = WordDiff.issueSpans(original: result.original, corrected: result.corrected)
+
+        var spanRects: [CGRect] = []
+        var sentenceHighlightRects: [CGRect] = []
+        if let el = context.element, let baseRange = field.sentenceRange {
+            let absRanges = spans.map {
+                NSRange(location: baseRange.location + $0.rangeInSentence.location, length: $0.rangeInSentence.length)
+            }
+            spanRects = AccessibilityContext.screenRectsForUTF16Ranges(
+                absRanges,
+                in: el,
+                fullText: context.fullValue,
+                clippedTo: context.elementScreenFrame
+            )
+            let wholeRects = AccessibilityContext.screenRectsForUTF16Ranges(
+                [baseRange],
+                in: el,
+                fullText: context.fullValue,
+                clippedTo: context.elementScreenFrame
+            )
+            // Use whole-sentence highlight when it sits cleanly on a single line
+            if let first = wholeRects.first, first.height <= 38 {
+                sentenceHighlightRects = [first]
+            }
+        }
+
+        let suggestion = GrammarSuggestion(
+            original: result.original,
+            corrected: result.corrected,
+            diffs: WordDiff.diff(original: result.original, corrected: result.corrected),
+            issueSpans: spans,
+            sentenceRangeInField: field.sentenceRange,
+            sourceAppBundleId: context.appBundleId,
+            isTerminalBuffer: context.isTerminalApp,
+            latencyMs: result.latencyMs
+        )
+        bindExternalPillCallbacks()
+        floatingPill.presentSuggestion(
+            suggestion,
+            spanRects: spanRects,
+            sentenceHighlightRects: sentenceHighlightRects,
+            around: context
+        )
     }
 
     public func dismissCurrentSuggestion() {
@@ -1111,6 +1172,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             )
             return
         }
+        giveUpCheck()
         floatingPill.showToast("Checking…", style: .working, near: context, duration: 8.0)
 
         Task { @MainActor [weak self] in

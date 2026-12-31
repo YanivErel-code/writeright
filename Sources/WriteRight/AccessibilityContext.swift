@@ -335,13 +335,15 @@ public enum AccessibilityContext {
 
     /// - Parameter readsText: false for something that is only to be placed beside the field: then
     ///   the text and the selection in it are not read.
-    public static func captureFocusedContext(readsText: Bool = true) -> FocusedContext {
+    /// - Parameter readsPlaces: false for a text that is only to be sent to the model. Then the app in
+    ///   front is asked a third of the questions: this happens between two words of somebody typing.
+    public static func captureFocusedContext(readsText: Bool = true, readsPlaces: Bool = true) -> FocusedContext {
         let frontApp = NSWorkspace.shared.frontmostApplication
         let bundleId = frontApp?.bundleIdentifier ?? ""
         let appName = frontApp?.localizedName ?? "App"
         let isTerminal = KeystrokeBuffer.terminalBundleIDs.contains(bundleId)
 
-        let windowFrame = frontApp.flatMap { AXGeometry.focusedWindow(pid: $0.processIdentifier)?.frame }
+        let windowFrame = readsPlaces ? frontApp.flatMap { AXGeometry.focusedWindow(pid: $0.processIdentifier)?.frame } : nil
 
         if IsSecureEventInputEnabled() {
             return FocusedContext(
@@ -407,7 +409,7 @@ public enum AccessibilityContext {
             }
 
             if !isSecure {
-                if readsText {
+                if readsText, readsPlaces {
                     selectedText = copyStringAttribute(element, kAXSelectedTextAttribute as CFString)
                 }
 
@@ -426,16 +428,16 @@ public enum AccessibilityContext {
                 }
 
                 var valSettable: DarwinBoolean = false
-                if AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &valSettable) == .success {
+                if readsPlaces, AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &valSettable) == .success {
                     isValueSettable = valSettable.boolValue
                 }
 
                 var selSettable: DarwinBoolean = false
-                if AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &selSettable) == .success {
+                if readsPlaces, AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &selSettable) == .success {
                     isSelectedTextSettable = selSettable.boolValue
                 }
 
-                if !isTerminal {
+                if readsPlaces, !isTerminal {
                     if let rawFrame = copyAXFrame(element), rawFrame.width > 10 && rawFrame.height > 10 {
                         // Underlines are clipped to this and nothing is placed over it, so it has
                         // to be what can be seen of the field, not the whole document.
