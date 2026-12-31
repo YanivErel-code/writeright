@@ -95,16 +95,32 @@ final class ModelStartTests: XCTestCase {
     }
 
     func testArgumentsDifferOnlyInTheDevice() {
-        let graphics = LlamaServerManager.serverArguments(modelPath: "/m.gguf", port: 1234, device: .graphicsProcessor)
-        let main = LlamaServerManager.serverArguments(modelPath: "/m.gguf", port: 1234, device: .mainProcessor)
-        XCTAssertEqual(Array(graphics.suffix(2)), ["-ngl", "99"])
-        XCTAssertFalse(graphics.contains("--device"))
-        XCTAssertEqual(Array(main.suffix(2)), ["--device", "none"])
-        XCTAssertFalse(main.contains("-ngl"))
-        XCTAssertEqual(graphics.dropLast(2), main.dropLast(2))
-        // Without it the instructions in front of every sentence are read anew each time
-        XCTAssertTrue(graphics.contains("--swa-full"))
-        XCTAssertTrue(graphics.joined(separator: " ").contains("--host 127.0.0.1 --port 1234"))
+        for measured in [nil] + MeasuredModel.allCases.map(Optional.some) {
+            let graphics = LlamaServerManager.serverArguments(modelPath: "/m.gguf", port: 1234, device: .graphicsProcessor, measured: measured)
+            let main = LlamaServerManager.serverArguments(modelPath: "/m.gguf", port: 1234, device: .mainProcessor, measured: measured)
+            XCTAssertEqual(Array(graphics.suffix(2)), ["-ngl", "99"])
+            XCTAssertFalse(graphics.contains("--device"))
+            XCTAssertEqual(Array(main.suffix(2)), ["--device", "none"])
+            XCTAssertFalse(main.contains("-ngl"))
+            XCTAssertEqual(graphics.dropLast(2), main.dropLast(2))
+            // Without it the instructions in front of every sentence are read anew each time
+            XCTAssertTrue(graphics.contains("--swa-full"))
+            XCTAssertTrue(graphics.joined(separator: " ").contains("--host 127.0.0.1 --port 1234"))
+        }
+    }
+
+    /// Fails without: guessing ahead for the models it was measured with, and for no other one.
+    func testOnlyAMeasuredModelGuessesAhead() {
+        func arguments(_ measured: MeasuredModel?) -> String {
+            LlamaServerManager.serverArguments(modelPath: "/m.gguf", port: 1234, device: .graphicsProcessor, measured: measured)
+                .joined(separator: " ")
+        }
+        let guessing = "--spec-type ngram-simple --spec-ngram-simple-size-n 2 --spec-ngram-simple-size-m 8 --spec-ngram-simple-min-hits 1"
+        for measured in MeasuredModel.allCases { XCTAssertTrue(arguments(measured).contains(guessing), "\(measured)") }
+        XCTAssertFalse(arguments(nil).contains("--spec"))
+        // The reader's server would keep every sentence, up to 8 GB
+        XCTAssertTrue(arguments(.reader).contains("--cache-ram 0"))
+        for other in [nil, .small, .larger] as [MeasuredModel?] { XCTAssertFalse(arguments(other).contains("--cache-ram")) }
     }
 
     func testEnvironmentIsMinimalAndLeavesTheGraphicsProcessorAloneOnTheMainOne() {
@@ -159,6 +175,7 @@ final class ModelStartTests: XCTestCase {
         await stand.manager.ensureRunning()
         XCTAssertEqual(stand.manager.measuredModel, .small)
         XCTAssertNotNil(stand.manager.wordJudgeEndpoint, "the small one, though its file has another name")
+        XCTAssertTrue(stand.starts[0].contains("--spec-type"), "started as the model it is: \(stand.starts)")
         stand.manager.recognise = { _ in .larger }
         await stand.manager.ensureRunning()
         XCTAssertEqual(stand.manager.measuredModel, .small, "it is still the model that was loaded")
@@ -177,6 +194,7 @@ final class ModelStartTests: XCTestCase {
         XCTAssertNil(stand.manager.failureDetails)
         let starts = stand.starts
         XCTAssertEqual(starts.count, 2)
+        XCTAssertFalse(starts.contains { $0.contains("--spec-type") }, "nobody knows this model")
         XCTAssertTrue(starts.first?.hasSuffix("-ngl 99") ?? false, "\(starts)")
         XCTAssertTrue(starts.first?.hasPrefix("metal=unset ") ?? false, "\(starts)")
         XCTAssertTrue(starts.last?.hasSuffix("--device none") ?? false, "\(starts)")

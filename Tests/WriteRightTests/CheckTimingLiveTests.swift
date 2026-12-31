@@ -7,6 +7,7 @@ import XCTest
 ///     WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_PORT=18520 \
 ///       swift test --disable-keychain --filter CheckTimingLiveTests
 ///
+/// `WRITERIGHT_LIVE_MODEL` names the model file, and `WRITERIGHT_LIVE_AS=reader` one that is still in training.
 /// It prints the times and holds the model to almost nothing: how fast a check is depends on the Mac.
 /// Reading the field is not in it, because that asks another app.
 final class CheckTimingLiveTests: XCTestCase {
@@ -38,11 +39,13 @@ final class CheckTimingLiveTests: XCTestCase {
     /// the text of the field at hand.
     @MainActor
     func testWhereTheTimeOfACheckGoes() async throws {
-        let server = try await LiveModelServer.start(for: self)
+        let server = try await LiveModelServer.start(for: self, asksAboutWords: false)
+        let engine = GrammarProofreader.Engine.measuredModel(try XCTUnwrap(LiveModelServer.measuredModel(), "which model is this?"))
         let model = GivableReply(), whole = LocalGrammarLLM(), corrector = FastTypoCorrector(), access = WordJudgeAccess()
         let address = server.endpoint
-        let whomToAsk = {
-            WordJudgeAccess.onMainThread { access.endpoint(suggestionsOn: true, server: (address.port, address.apiKey)) }
+        let whomToAsk: () -> LlamaNextWordScorer.Endpoint? = {
+            guard engine == .measuredModel(.small) else { return nil }
+            return WordJudgeAccess.onMainThread { access.endpoint(suggestionsOn: true, server: (address.port, address.apiKey)) }
         }
         let judge = RememberingWordJudge(ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: whomToAsk)), server: whomToAsk)
         corrector.wordJudge = judge
@@ -63,7 +66,7 @@ final class CheckTimingLiveTests: XCTestCase {
                         let asked = DispatchTime.now().uptimeNanoseconds
                         defer { times.total = Self.milliseconds(since: asked) }
                         return try await GrammarProofreader.suggestion(
-                            for: sentence, engine: .measuredModel(.small), personalDictionary: dictionary,
+                            for: sentence, engine: engine, personalDictionary: dictionary,
                             typoFixer: { typed in
                                 let start = DispatchTime.now().uptimeNanoseconds
                                 defer { times.fixer += Self.milliseconds(since: start) }
@@ -76,9 +79,9 @@ final class CheckTimingLiveTests: XCTestCase {
                                 defer { times.model += Self.milliseconds(since: start) }
                                 return try await access.whileProofreading(isTypingCheck: true) {
                                     if asBefore {
-                                        return try await whole.reply(to: sent, port: address.port, apiKey: address.apiKey, includeFewShot: examples, plainly: false)
+                                        return try await whole.reply(to: sent, port: address.port, apiKey: address.apiKey, includeFewShot: examples, plainly: engine.asksPlainly)
                                     }
-                                    return try await model.reply(to: sent, port: address.port, apiKey: address.apiKey, includeFewShot: examples, plainly: false)
+                                    return try await model.reply(to: sent, port: address.port, apiKey: address.apiKey, includeFewShot: examples, plainly: engine.asksPlainly)
                                 }
                             }
                         )

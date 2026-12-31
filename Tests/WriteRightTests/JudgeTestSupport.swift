@@ -240,22 +240,41 @@ final class LiveModelServer {
     static let port = ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_PORT"].flatMap(Int.init)
         ?? AppSettings.defaultServerPort + 1
 
+    /// Which model of WriteRight the file is. `WRITERIGHT_LIVE_AS` (`larger`, `small`, `reader`) says so for
+    /// one that was not measured yet, and without it the file does.
+    static func measuredModel(environment: [String: String] = ProcessInfo.processInfo.environment) -> MeasuredModel? {
+        environment["WRITERIGHT_LIVE_AS"].flatMap(MeasuredModel.init(rawValue:)) ?? MeasuredModel.recognise(atPath: modelPath(environment))
+    }
+
+    private static func modelPath(_ environment: [String: String]) -> String {
+        environment["WRITERIGHT_LIVE_MODEL"].flatMap { $0.isEmpty ? nil : $0 } ?? AppSettings.defaultModelPath
+    }
+
+    /// What the server computes on.
+    @MainActor var device: ComputeDevice { manager.device }
+
     private init(manager: LlamaServerManager, endpoint: LlamaNextWordScorer.Endpoint, modelName: String) {
         self.manager = manager
         self.endpoint = endpoint
         self.modelName = modelName
     }
 
-    static func start(for testCase: XCTestCase) async throws -> LiveModelServer {
+    /// - Parameters:
+    ///   - asksAboutWords: the test asks the way the typo fixer does, which only one model was measured for.
+    ///   - isKnown: false starts the server as if nobody knew the model, so without guessing ahead.
+    ///   - binaryPath: another program in the place of llama-server.
+    static func start(
+        for testCase: XCTestCase, port: Int = port, asksAboutWords: Bool = true, isKnown: Bool = true, binaryPath: String? = nil
+    ) async throws -> LiveModelServer {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(
             environment["WRITERIGHT_LIVE_TESTS"] == "1",
             "Live model tests are opt-in: run WRITERIGHT_LIVE_TESTS=1 swift test"
         )
-        let modelPath = environment["WRITERIGHT_LIVE_MODEL"].flatMap { $0.isEmpty ? nil : $0 } ?? AppSettings.defaultModelPath
+        let modelPath = modelPath(environment), measured = measuredModel(environment: environment)
         try XCTSkipUnless(FileManager.default.fileExists(atPath: modelPath), "No GGUF model found at \(modelPath)")
         try XCTSkipUnless(
-            LlamaServerManager.isMeasuredJudgeModel(path: modelPath),
+            !asksAboutWords || LlamaServerManager.isMeasuredJudgeModel(path: modelPath, measured: measured),
             "The confidence rule was measured on the fine-tuned model only, not on \(modelPath)"
         )
         // Only ever this port: if it is taken, do not let the manager pick another one. A server
@@ -270,14 +289,16 @@ final class LiveModelServer {
             if attempt < 39 { try await Task.sleep(nanoseconds: 1_000_000_000) }
         }
         try XCTSkipUnless(portIsFree, "Port \(port) is in use")
-        let stateFolder = TestStateFolder(named: "writeright-live-test")
+        let stateFolder = TestStateFolder(named: "writeright-live-test-\(port)")
         let manager = await MainActor.run {
-            LlamaServerManager(
+            let manager = LlamaServerManager(
                 port: port,
                 modelPath: modelPath,
-                binaryPath: LiveTestRuntime.binaryPath(environment: environment),
+                binaryPath: binaryPath ?? LiveTestRuntime.binaryPath(environment: environment),
                 stateDirectory: stateFolder.path
             )
+            manager.recognise = { _ in isKnown ? measured : nil }
+            return manager
         }
         let binaryPath = await MainActor.run { manager.binaryPath }
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: binaryPath), "llama-server not found at \(binaryPath)")
@@ -290,7 +311,8 @@ final class LiveModelServer {
         await manager.ensureRunning()
         // The address the app itself would use for these questions
         let (status, runningPort, address) = await MainActor.run {
-            (manager.state.statusText, manager.port, manager.wordJudgeEndpoint)
+            let own = manager.isServing ? (port: manager.port, apiKey: manager.apiKey) : nil
+            return (manager.state.statusText, manager.port, asksAboutWords ? manager.wordJudgeEndpoint : own)
         }
         guard let address, runningPort == port, address.port == port else {
             await MainActor.run { manager.stop() }

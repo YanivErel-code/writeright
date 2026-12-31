@@ -322,8 +322,9 @@ public final class LlamaServerManager: ObservableObject {
         }
     }
 
-    nonisolated static func serverArguments(modelPath: String, port: Int, device: ComputeDevice) -> [String] {
-        let common = [
+    /// `measured`: what the model was recognised as; it has no value of its own, so that no start forgets it.
+    nonisolated static func serverArguments(modelPath: String, port: Int, device: ComputeDevice, measured: MeasuredModel?) -> [String] {
+        var arguments = [
             "-m", modelPath,
             "--host", "127.0.0.1",
             "--port", String(port),
@@ -338,12 +339,34 @@ public final class LlamaServerManager: ObservableObject {
             // to a third less (small model: 38 instead of 44 ms, larger one: 81 instead of 115).
             "--swa-full"
         ]
+        if measured != nil { arguments += guessingAhead }
+        if measured == .reader { arguments += keepingNoEarlierText }
         switch device {
-        case .graphicsProcessor: return common + ["-ngl", "99"]
+        case .graphicsProcessor: arguments += ["-ngl", "99"]
         // Not "-ngl 0", which leaves the graphics processor in use for parts of the work.
-        case .mainProcessor: return common + ["--device", "none"]
+        case .mainProcessor: arguments += ["--device", "none"]
         }
+        return arguments
     }
+
+    /// A corrected text is mostly the text that was typed. So the server guesses how the reply goes on:
+    /// where its last two pieces stood before, up to eight more follow as they did there. The model
+    /// reads them in one go, and what it would have written differently is thrown away.
+    ///
+    /// Only for the models this was measured with (`GuessingAheadLiveTests`): a reply takes a third less
+    /// time, and the suggestions are the same.
+    nonisolated static let guessingAhead = [
+        "--spec-type", "ngram-simple",
+        "--spec-ngram-simple-size-n", "2",
+        "--spec-ngram-simple-size-m", "8",
+        "--spec-ngram-simple-min-hits", "1"
+    ]
+
+    /// The server puts what it has read aside, up to 8 GB of it, when the next question begins in another
+    /// way. The reader's questions are nothing but the texts, and no two begin alike: 200 sentences took
+    /// 950 MB, and never helped. (With the other models every question begins with the same
+    /// instructions, and it helps when a question about a word came in between.)
+    nonisolated static let keepingNoEarlierText = ["--cache-ram", "0"]
 
     /// A minimal environment built from scratch: llama-server reads LLAMA_ARG_* and LLAMA_API_KEY
     /// from its environment, so values the user set for their own llama.cpp (or DYLD_* variables)
@@ -393,7 +416,9 @@ public final class LlamaServerManager: ObservableObject {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
-        proc.arguments = Self.serverArguments(modelPath: modelPath, port: chosenPort, device: device)
+        proc.arguments = Self.serverArguments(
+            modelPath: modelPath, port: chosenPort, device: device, measured: measuredModel
+        )
         if let runtimeDirectoryPath {
             proc.currentDirectoryURL = URL(fileURLWithPath: runtimeDirectoryPath, isDirectory: true)
         }
