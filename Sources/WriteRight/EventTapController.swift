@@ -943,7 +943,7 @@ public final class EventTapController: ObservableObject {
                     around: context
                 )
             } catch is ModelNotRunning {
-                if !Task.isCancelled { self.floatingPill.hideAll() }
+                if !Task.isCancelled { self.floatingPill.hideSuggestion() }
             } catch {
                 // Silent on background check errors
             }
