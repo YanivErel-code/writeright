@@ -8,7 +8,7 @@
 
 ## 1-Click Download & Install (Apple Silicon)
 
-**Requirements:** an Apple Silicon Mac with macOS 26 or later (from version 1.3.2 on; versions up to 1.3.1 need macOS 27). On an older system macOS says so when you open the app. Building from source works on macOS 15 or later with Xcode 26 or later; an app packaged that way is made for macOS 26 or later unless you choose another version (see [The bundled runtime](#the-bundled-runtime)).
+**Requirements:** an Apple Silicon Mac with macOS 26 or later (from version 1.3.4 on; versions up to 1.3.3 need macOS 27). On an older system macOS says so when you open the app. Building from source works on macOS 15 or later with Xcode 26 or later; an app packaged that way is made for macOS 26 or later unless you choose another version (see [The bundled runtime](#the-bundled-runtime)).
 
 1. **Download:**
    - **[WriteRight.dmg (about 240 MB — Recommended All-in-One Offline)](https://github.com/YanivErel-code/writeright/releases/latest/download/WriteRight.dmg)** — bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone `llama.cpp` runtime. No Homebrew and no internet connection needed.
