@@ -182,6 +182,13 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         XCTAssertEqual(offer("we sat by the air\nport all day", "we sat by the airport all day"), "we sat by the air\nport all day")
         XCTAssertEqual(offer("we sat by the\nthe lake", "we sat by the lake"), "we sat by\nthe lake", "the one that takes no line break with it")
         XCTAssertEqual(offer("the\nthe lake is cold", "the lake is cold"), "the\nthe lake is cold")
+        // Only that change is dropped, and not every other repair with it
+        XCTAssertEqual(offer("teh old air\nport is closed", "the old airport is closed"), "the old air\nport is closed")
+        XCTAssertEqual(offer("we sat by teh lake\nat at noon", "we sat by the lake at noon"), "we sat by the lake\nat noon")
+        XCTAssertEqual(offer("the\nthe lake is clod", "the lake is cold"), "the\nthe lake is cold")
+        XCTAssertEqual(offer("a cup\nof\ntea is hto", "a cup\ntea is hot"), "a cup\nof\ntea is hot")
+        // A word that goes at the start of a line leaves the line break where it is
+        XCTAssertEqual(offer("we left\nthe my phone is there", "we left\nmy phone is there"), "we left\nmy phone is there")
         XCTAssertEqual(offer("hello all\nam on my way", "hello all\nI am on my way"), "hello all\nI am on my way")
         XCTAssertEqual(offer("hello all\nam on my way", "hello all I am on my way"), "hello all\nam on my way", "on which of the two lines?")
         XCTAssertEqual(offer("we sat by the lkae all day", "we sat by the\nlake all day"), "we sat by the lake all day")

@@ -146,7 +146,7 @@ extension GrammarGuard {
         for k in items.indices {
             dress(&items[k], addedInFrontOf: addedInFrontOf, context, confidence, thresholds)
         }
-        moveLineBreaksInFrontOfAddedWords(&items, context)
+        keepLineBreaks(&items, context)
         closeTheText(&items, of: original, context, confidence)
 
         let review = putTogether(items.map(\.piece), original: original)
@@ -319,7 +319,8 @@ extension GrammarGuard {
         } else if !token.lead.isEmpty || !token.trail.isEmpty {
             // The marks would go with it
             wish.refused = .punctuation
-        } else if token.gap.contains(where: \.isNewline) || i == 0 && a.count > 1 && a[1].gap.contains(where: \.isNewline) {
+        } else if i == 0 || token.gap.contains(where: \.isNewline), i + 1 == a.count || a[i + 1].gap.contains(where: \.isNewline) {
+            // It stands alone on its line. (A word at the start of a line leaves the line break to the next one.)
             wish.refused = .lineBreak
         }
         return wish
@@ -620,14 +621,17 @@ extension GrammarGuard {
     }
 
     /// A word that was put in at the start of a line stands behind the line break, and not at the end of the
-    /// line before.
-    private static func moveLineBreaksInFrontOfAddedWords(_ items: inout [Item], _ context: Context) {
-        for k in items.indices where items[k].isKept && items[k].tokens.isEmpty {
-            guard context.b[items[k].words.lowerBound].gap.contains(where: \.isNewline),
-                  let next = items[(k + 1)...].firstIndex(where: { !$0.tokens.isEmpty }), items[next].piece.gap.contains(where: \.isNewline)
-            else { continue }
-            items[k].piece.gap = items[next].piece.gap
-            items[next].piece.gap = " "
+    /// line before. One that was taken out there leaves the line break to the word behind it.
+    private static func keepLineBreaks(_ items: inout [Item], _ context: Context) {
+        for k in items.indices where items[k].isKept {
+            guard let next = items[(k + 1)...].firstIndex(where: { !$0.tokens.isEmpty }) else { continue }
+            if items[k].tokens.isEmpty {
+                guard context.b[items[k].words.lowerBound].gap.contains(where: \.isNewline), items[next].piece.gap.contains(where: \.isNewline) else { continue }
+                items[k].piece.gap = items[next].piece.gap
+                items[next].piece.gap = " "
+            } else if items[k].words.isEmpty, items[k].piece.gap.contains(where: \.isNewline) {
+                items[next].piece.gap = items[k].piece.gap
+            }
         }
     }
 
