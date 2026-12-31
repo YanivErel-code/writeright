@@ -76,7 +76,7 @@ public final class LlamaServerManager: ObservableObject {
     /// confidence rule was measured on. Nil in every other case (starting, stopped, Apple
     /// Intelligence, another model), and the fixer then decides without the model.
     public var wordJudgeEndpoint: (port: Int, apiKey: String)? {
-        Self.wordJudgeEndpoint(isServing: isServing, port: port, apiKey: apiKey, modelPath: modelPath)
+        Self.wordJudgeEndpoint(isServing: isServing, port: port, apiKey: apiKey, modelPath: modelPath, measured: measuredModel)
     }
 
     /// The rule behind `wordJudgeEndpoint`, on its own. `isServing` is false with Apple
@@ -85,15 +85,24 @@ public final class LlamaServerManager: ObservableObject {
         isServing: Bool,
         port: Int,
         apiKey: String,
-        modelPath: String
+        modelPath: String,
+        measured: MeasuredModel? = nil
     ) -> (port: Int, apiKey: String)? {
-        guard isServing, !apiKey.isEmpty, isMeasuredJudgeModel(path: modelPath) else { return nil }
+        guard isServing, !apiKey.isEmpty, isMeasuredJudgeModel(path: modelPath, measured: measured) else { return nil }
         return (port, apiKey)
     }
 
-    nonisolated public static func isMeasuredJudgeModel(path: String) -> Bool {
-        (path as NSString).lastPathComponent.lowercased().contains("writeright-gemma3-270m-gec")
+    /// The small model of WriteRight, whatever its file is called; and a version of it that was not
+    /// recognised, by its name.
+    nonisolated public static func isMeasuredJudgeModel(path: String, measured: MeasuredModel? = nil) -> Bool {
+        if let measured { return measured == .small }
+        return (path as NSString).lastPathComponent.lowercased().contains("writeright-gemma3-270m-gec")
     }
+
+    /// Which measured model the server was started with. Asked once per start and not of the file at
+    /// `modelPath`: that one may be replaced while the server goes on with what it has loaded.
+    public private(set) var measuredModel: MeasuredModel?
+    var recognise: @Sendable (_ path: String) -> MeasuredModel? = { MeasuredModel.recognise(atPath: $0) }
 
     private var preferredPort: Int
     private let stateDirectory: String
@@ -142,7 +151,7 @@ public final class LlamaServerManager: ObservableObject {
         modelPath: String = AppSettings.defaultModelPath,
         binaryPath: String? = nil,
         stateDirectory: String = AppSettings.appSupportRunDirectory,
-        liteModel: DownloadableModelSpec = ModelDownloader.defaultLiteModel,
+        liteModel: DownloadableModelSpec = ModelDownloader.largerModel,
         startTimeLimit: TimeInterval = 150,
         slowStartAfter: TimeInterval = 3,
         otherInstalledModels: @escaping @MainActor () -> [String] = LlamaServerManager.bundledAndDownloadedModels
@@ -176,7 +185,7 @@ public final class LlamaServerManager: ObservableObject {
 
     /// Unified startup:
     /// - `localGGUF` (default): uses the bundled/installed local GGUF (~44 ms Metal GPU, 100% offline);
-    ///   when no local GGUF is installed yet (Lite DMG), downloads Gemma 3 1B via `ModelDownloader`.
+    ///   when no local GGUF is installed yet (Lite DMG), downloads the larger fine-tuned model via `ModelDownloader`.
     /// - `appleIntelligence` (optional): uses Apple's built-in 0 MB FoundationModels engine.
     public func ensureReady(
         engineMode: GrammarEngineMode,
@@ -280,6 +289,14 @@ public final class LlamaServerManager: ObservableObject {
             state = .failed("Model not found at \(modelPath)")
             return
         }
+
+        // Reads 4 MB of the file, which takes some milliseconds: not on the main thread
+        state = .starting
+        let path = modelPath, recognise = recognise
+        let recognised = await Task.detached(priority: .userInitiated) { recognise(path) }.value
+        // A newer start, or somebody pressed Stop
+        guard generation == startGeneration, state == .starting else { return }
+        measuredModel = recognised
 
         var nextDevice: ComputeDevice? = .graphicsProcessor
         var problems: [String] = []

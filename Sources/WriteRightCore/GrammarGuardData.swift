@@ -94,6 +94,12 @@ enum GrammarGuardData {
         "my", "your", "his", "her", "its", "our", "their",
     ]
 
+    /// Verbs that are written for their noun, and words behind which only the noun can stand.
+    static let nounOfTheVerb: [String: String] = ["advise": "advice", "breathe": "breath", "devise": "device", "believe": "belief"]
+    static let standsBeforeANoun: Set<String> = [
+        "a", "an", "the", "my", "your", "his", "our", "their", "this", "of", "good", "bad", "better", "great", "deep", "last", "legal", "medical", "free",
+    ]
+
     /// Three letters people type on purpose, each one letter away from a word.
     static let shortForms: Set<String> = [
         "pls", "plz", "thx", "tbh", "idk", "ppl", "abt", "rly", "srs", "nvm", "omw", "irl", "smh", "tho", "cuz",
@@ -613,7 +619,7 @@ enum GrammarGuardData {
         "out", "up", "down", "with", "without", "yes", "all", "any", "none", "one", "two",
         "three", "four", "five", "six", "seven", "eight", "nine", "ten", "i", "you", "he", "she",
         "it", "we", "they", "me", "him", "her", "us", "them", "my", "your", "his", "our",
-        "their", "is", "isn't", "was", "wasn't", "do", "don't", "did", "didn't", "will", "won't",
+        "their", "hers", "ours", "yours", "theirs", "is", "isn't", "was", "wasn't", "do", "don't", "did", "didn't", "will", "won't",
         "should", "shouldn't", "more", "less", "most", "least", "before", "after", "to", "from",
         "buy", "sell", "add", "remove", "start", "stop", "open", "close", "accept", "reject",
         "then", "than", "if", "or", "and", "but",
@@ -666,5 +672,380 @@ enum GrammarGuardData {
         "infront": ["in", "front"], "abit": ["a", "bit"], "alittle": ["a", "little"],
         "aslong": ["as", "long"], "upto": ["up", "to"], "ontop": ["on", "top"],
         "highschool": ["high", "school"], "goodmorning": ["good", "morning"],
+    ]
+
+    // MARK: For a model that was measured (GrammarGuardMeasured.swift)
+
+    /// Words that sound alike and are not among `confusableGroups`: the check cannot tell which
+    /// one a sentence needs, a model that was measured can.
+    static let soundAlikeGroups: [[String]] = [
+        ["stair", "stare"], ["rain", "rein", "reign"], ["boar", "bore"], ["loss", "lost"], ["cell", "sell"],
+        ["cent", "scent", "sent"], ["wine", "whine"], ["flea", "flee"], ["broach", "brooch"], ["martial", "marshal"],
+        ["incidence", "incidents"], ["packed", "pact"], ["sighed", "side"], ["dough", "doe"], ["rational", "rationale"],
+        ["read", "red"], ["ate", "eight"], ["feat", "feet"], ["blew", "blue"], ["aid", "aide"], ["air", "heir"],
+        ["ant", "aunt"], ["ball", "bawl"], ["beach", "beech"], ["beat", "beet"], ["berry", "bury"],
+        ["bolder", "boulder"], ["bridal", "bridle"], ["ceiling", "sealing"], ["chilly", "chili"], ["clause", "claws"],
+        ["crews", "cruise"], ["days", "daze"], ["dew", "due"], ["fairy", "ferry"], ["feint", "faint"], ["fir", "fur"],
+        ["foul", "fowl"], ["gait", "gate"], ["genes", "jeans"], ["groan", "grown"], ["guessed", "guest"],
+        ["hail", "hale"], ["hair", "hare"], ["hall", "haul"], ["higher", "hire"], ["hoarse", "horse"],
+        ["knead", "need"], ["lain", "lane"], ["loan", "lone"], ["main", "mane"], ["manner", "manor"],
+        ["medal", "metal", "meddle"], ["missed", "mist"], ["morning", "mourning"], ["muscle", "mussel"],
+        ["naval", "navel"], ["oar", "ore"], ["pail", "pale"], ["palate", "palette"], ["pause", "paws"],
+        ["plum", "plumb"], ["profit", "prophet"], ["raise", "rays"], ["raw", "roar"], ["root", "route"],
+        ["sew", "sow"], ["shoot", "chute"], ["soared", "sword"], ["straight", "strait"], ["sweet", "suite"],
+        ["tear", "tier"], ["tide", "tied"], ["toe", "tow"], ["vale", "veil"], ["vary", "very"], ["wail", "whale"],
+        ["ware", "wear"], ["warn", "worn"], ["rote", "wrote"], ["bread", "bred"], ["cellar", "seller"],
+        ["creak", "creek"], ["dying", "dyeing"], ["flew", "flu"], ["foreword", "forward"], ["heroin", "heroine"],
+        ["peal", "peel"], ["peer", "pier"], ["praise", "prays"], ["stile", "style"], ["throne", "thrown"],
+        ["toad", "towed"], ["wet", "whet"], ["lid", "led"],
+    ]
+    static let soundAlike: [String: Set<String>] = {
+        var partners: [String: Set<String>] = [:]
+        for group in soundAlikeGroups {
+            for word in group { partners[word, default: []].formUnion(group.filter { $0 != word }) }
+        }
+        return partners
+    }()
+
+    /// Words of a group that stay a matter of the words around them, whatever a model says.
+    static let onlyWhereTheSentenceShowsIt: Set<String> = [
+        "their", "there", "they're", "your", "you're", "peace", "piece", "then", "than", "to", "too", "two", "for", "four",
+        "of", "off", "and", "an", "whose", "who's", "well", "we'll", "ill", "i'll", "hell", "he'll", "shell", "she'll",
+        "immigrate", "emigrate", "no", "know", "one", "won",
+    ]
+
+    /// In front of "series" and hardly ever in front of a "serious" that ends there.
+    static let beforeSeries: Set<String> = [
+        "the", "whole", "entire", "first", "second", "third", "last", "next", "new", "old", "tv", "television", "web", "drama",
+        "book", "comedy", "crime", "mini", "each", "every", "another", "favorite", "favourite", "netflix", "blog", "photo", "podcast",
+        "video", "seminar", "lecture", "documentary", "concert", "fantasy", "film", "test", "limited", "original", "popular", "older",
+        "earlier", "previous", "final",
+    ]
+    /// In front of "series" and never in front of "serious" with a noun behind it ("the web series problem").
+    static let beforeSeriesOnly: Set<String> = [
+        "tv", "television", "web", "drama", "book", "comedy", "crime", "mini", "netflix", "favorite", "favourite", "whole", "entire",
+        "each", "every", "two", "three", "world", "time",
+    ]
+    /// What a series does, or what is told about it.
+    static let whatASeriesDoes: Set<String> = [
+        "starts", "ends", "begins", "runs", "has", "had", "will", "would", "finale", "airs", "comes", "goes", "gets", "got", "tells",
+        "follows", "stars", "premieres", "continues", "returns", "loses", "knows", "covers", "premiere", "episode", "episodes", "available",
+    ]
+    /// What is serious, and what no series is called after: "a serious mistake".
+    static let thingsThatAreSerious: Set<String> = [
+        "mistake", "mistakes", "problem", "problems", "illness", "accident", "accidents", "injury", "injuries", "trouble", "doubt",
+        "doubts", "concern", "concerns", "damage", "harm", "crime", "crimes", "offense", "offence", "matter", "conversation", "talk",
+        "consequences", "threat", "risk", "risks", "condition", "discussion", "disease", "danger", "situation", "error", "errors",
+        "delay", "delays", "relationship", "burn", "burns", "wound", "flaw", "flaws", "warning", "complaint", "complaints", "allegations",
+        "gap", "gaps", "attention", "answer", "tone", "face", "note", "attempt", "question", "questions", "issue", "issues", "offer", "chat", "work", "money",
+    ]
+    static let numberWords: Set<String> = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+    /// Verbs that say what somebody or something is, like the forms of "be": "looks serious".
+    static let saysHowItIs: Set<String> = [
+        "feel", "feels", "felt", "feeling", "look", "looks", "looked", "looking", "seem", "seems", "seemed", "sound", "sounds", "sounded",
+        "smell", "smells", "smelled", "smelt", "taste", "tastes", "tasted", "become", "becomes", "became", "becoming", "get", "gets",
+        "got", "getting", "gotten", "stay", "stays", "stayed", "keep", "keeps", "kept", "remain", "remains", "remained", "turn", "turns",
+        "turned", "grow", "grows", "grew", "appear", "appears", "appeared", "prove", "proved",
+    ]
+    /// Verbs behind which one word says what somebody was like, and not how it was done: "he died
+    /// happy", "she arrived safe", "act natural".
+    static let leavesSomebodySomehow: Set<String> = [
+        "die", "dies", "died", "act", "acts", "acted", "arrive", "arrived", "arrives", "come", "comes", "came", "leave", "leaves", "left",
+        "return", "returned", "sit", "sits", "sat", "stand", "stands", "stood", "lie", "lay", "sleep", "sleeps", "slept", "marry", "married",
+        "make", "makes", "made", "find", "found", "leave", "eat", "eats", "ate", "buy", "sell", "think", "run", "runs", "ran", "live",
+        "lives", "lived", "born", "break", "broke", "hold", "held", "play", "plays", "played", "wake", "woke", "call", "called", "want",
+        "like", "have", "has", "had", "shine", "shone", "fly", "flew", "drink", "drank", "serve", "served", "cut", "paint", "painted",
+    ]
+    /// When something is done, or how soon: no noun that a word in front of it could describe.
+    static let whenItIsDone: Set<String> = timeAdverbs.union(weekdays).union([
+        "morning", "afternoon", "evening", "night", "week", "weekend", "month", "year", "summer", "winter", "spring", "autumn", "fall", "time", "way",
+    ])
+    static let timeAdverbs: Set<String> = [
+        "today", "tonight", "tomorrow", "yesterday", "now", "then", "once", "again", "later", "soon", "always", "often", "sometimes",
+        "usually", "already", "yet",
+    ]
+
+    /// With "ly" these are another word ("hardly", "lately"), or they say how something is done as
+    /// they stand ("drive slow").
+    static let withLyAnotherWord: Set<String> = [
+        "hard", "late", "near", "high", "deep", "close", "short", "fair", "right", "wrong", "loud", "tight", "slow",
+        "clean", "even", "free", "flat", "just", "most", "like", "live", "love", "friend", "time", "week", "month",
+        "year", "hour", "lone", "cost", "order", "elder", "kind", "sick", "dead", "home", "part", "sharp", "wide",
+        "scarce", "present", "main", "large", "certain", "safe", "easy",
+    ]
+
+    /// Small words that run together with the word beside them when the space is missed.
+    static let smallWordsRunTogether: Set<String> = [
+        "a", "i", "the", "of", "to", "is", "are", "was", "were", "be", "been", "has", "have", "had", "will", "would",
+        "could", "should", "can", "did", "does", "do", "and", "or", "that", "this", "these", "those", "there", "what",
+        "which", "who", "how", "when", "where", "why", "for", "with", "from", "at", "by", "in", "on", "than", "then",
+        "if", "it", "he", "she", "we", "they", "you", "me", "him", "her", "us", "them", "my", "your", "his", "our",
+        "their", "its", "as", "an", "about", "before", "after", "because", "while", "until", "whether", "any", "all",
+        "some", "every", "need", "already", "still", "just", "very",
+    ]
+
+    /// Of these, the ones no machine or project is called with at the end.
+    static let neverTheEndOfAName: Set<String> = [
+        "the", "of", "and", "my", "your", "his", "her", "our", "their", "was", "were", "is", "are", "to", "a", "an", "than",
+        "with", "from", "that", "this", "have", "has", "had", "you", "we", "they",
+    ]
+
+    /// A sentence with one of these speaks of machines, projects and logins, and a word nobody
+    /// knows in it is what one of them is called.
+    static let nameNamesFollow: Set<String> = [
+        "called", "named", "rename", "server", "servers", "host", "hosts", "machine", "repo", "repository", "branch",
+        "branches", "deploy", "push", "pull", "container", "cluster", "database", "variable", "package", "folder",
+        "user", "username", "login", "log", "logged", "ssh", "script", "app", "apps", "site", "website", "channel",
+        "service", "domain", "module", "library", "command", "commit", "ticket", "config", "cron", "router", "function",
+    ]
+
+    /// What a sentence opens with. A first word that nobody knows may be a name; it becomes one
+    /// of these and nothing else.
+    static let wordsASentenceOpensWith: Set<String> = [
+        "the", "this", "that", "these", "those", "there", "their", "they", "then", "can", "could", "you", "your", "we",
+        "he", "she", "it", "his", "her", "our", "my", "is", "are", "was", "were", "am", "do", "does", "did", "have",
+        "has", "had", "will", "would", "should", "what", "when", "where", "who", "why", "how", "which", "and", "but",
+        "so", "if", "in", "on", "at", "for", "to", "by", "from", "with", "as", "or", "not", "no", "yes", "just", "all",
+        "any", "some", "let", "also", "please", "thanks", "after", "before", "because", "since", "while", "every",
+        "here", "one", "many", "most", "now", "only", "maybe", "everyone", "someone", "nobody",
+    ]
+
+    /// Names, and initials people type small, whose letters are those of a small word in another
+    /// order ("aws" is not "was").
+    static let shortNames: Set<String> = [
+        "aws", "ian", "noa", "ana", "eda", "tim", "jim", "tom", "ted", "ned", "bob", "rob", "ron", "don", "dan", "sam",
+        "max", "ben", "ken", "len", "lee", "leo", "ivy", "eva", "eve", "ann", "amy", "ada", "ali", "abe", "joe", "jon",
+        "kim", "kit", "lea", "liz", "lou", "lin", "mae", "meg", "mia", "nan", "nat", "nia", "pat", "pam", "peg", "ray",
+        "rae", "rex", "roy", "sal", "sid", "stu", "sue", "tad", "tod", "val", "viv", "wes", "zoe", "yan", "ori", "sol",
+        "bea", "tia", "gus", "hal", "ira", "uma", "una", "ute", "ma", "pa",
+    ]
+
+    /// Small words that stand twice only by mistake where the words in front leave no room for two
+    /// (`standsTwiceByMistake`): more than `wordsDoubledByMistake`, which counts for every model.
+    /// Never "that", "had", "her", "very", "so", "no", "never", "do", "who": those stand twice by right too often.
+    static let wordsDoubledByMistakeToo: Set<String> = [
+        "at", "is", "in", "on", "it", "can", "was", "are", "were", "with", "has", "have", "me", "as", "i", "but", "if",
+        "by", "from", "will", "would", "should", "could", "he", "she", "this", "when", "most", "than", "about",
+    ]
+    /// Verbs that take such a word behind them, near or a few words on.
+    static let verbsWithAPlaceWord: Set<String> = [
+        "turn", "turns", "turned", "turning", "switch", "switches", "switched", "switching", "log", "logs", "logged",
+        "logging", "sign", "signs", "signed", "signing", "go", "goes", "going", "went", "gone", "come", "comes", "coming",
+        "came", "move", "moves", "moved", "moving", "walk", "walks", "walked", "walking", "hand", "hands", "handed",
+        "check", "checks", "checked", "checking", "put", "puts", "putting", "get", "gets", "got", "getting", "let", "lets",
+        "call", "calls", "called", "bring", "brings", "brought", "drop", "drops", "dropped", "fill", "fills", "filled",
+        "plug", "plugged", "carry", "carries", "carried", "carrying", "keep", "keeps", "kept", "hold", "holds", "held",
+        "hang", "hangs", "hung", "stay", "stays", "stayed", "stand", "stands", "stood", "pass", "passed", "run", "ran",
+        "send", "sent", "give", "gave", "settle", "settled", "break", "broke", "clock", "clocked", "set", "sets", "tune",
+        "tuned", "dial", "dialed", "dialled", "chip", "cut", "stop", "stopped", "try", "tried", "add", "added", "step",
+        "stepped", "jump", "jumped", "climb", "climbed", "pay", "paid", "zoom", "lights", "light", "leave", "leaves", "left", "have",
+        "has", "had", "want", "wants", "wanted", "need", "needs", "needed", "with", "ask", "asked", "invite", "invited", "fall", "falls",
+        "fell", "join", "joined", "cave", "caved", "pop", "popped", "kick", "kicked", "tuck", "tucked", "type", "typed", "phone", "phoned",
+        "write", "vote", "opt", "cash", "close", "dig", "dive", "wear", "wore", "slept", "sleep", "play", "played", "press", "pressed",
+        "flip", "flipped", "power", "powered", "leaving", "having",
+    ]
+    /// A clause that opens with one of these can itself be what the verb speaks of ("what it is is").
+    static let opensAClauseThatIsASubject: Set<String> = [
+        "what", "whatever", "who", "whoever", "where", "wherever", "how", "why", "when", "which", "all", "thing", "problem",
+        "point", "question", "issue", "trouble", "truth", "fact", "reason", "idea", "that",
+    ]
+
+    /// In front of a month: "in august", "last august".
+    static let beforeAMonth: Set<String> = [
+        "in", "since", "until", "till", "by", "last", "next", "this", "of", "during", "early", "late", "mid", "every",
+        "before", "after", "from", "through",
+    ]
+    /// In front of "march" only these: a band marches "after the last march", and "every march" ends.
+    static let beforeTheMonthOfMarch: Set<String> = ["in", "since", "until", "till", "early", "late", "mid"]
+
+    /// What stands behind a name at the start of a sentence (with the forms of "be", the modals and
+    /// any past form).
+    static let whatNamesDo: Set<String> = [
+        "has", "had", "does", "did", "says", "said", "wants", "likes", "needs", "knows", "thinks", "asks", "and", "or", "s",
+        "just", "also", "never", "always", "gets", "got", "goes", "comes", "makes", "takes", "lives", "works", "plays",
+    ]
+    /// Words a sentence opens with that take a comma, beside those in "ly".
+    static let wordsBeforeAComma: Set<String> = [
+        "however", "therefore", "meanwhile", "otherwise", "sorry", "hello", "okay", "well", "first", "second", "third",
+        "next", "besides", "instead", "anyway", "overall", "today", "tomorrow", "yesterday", "tonight", "indeed", "still",
+        "sure", "great", "right", "later", "sometimes", "nevertheless", "moreover", "furthermore",
+    ]
+
+    /// Names of tools and formats, and initials, that people type small, one slip away from an everyday word. (More of
+    /// them are in `FastTypoCorrector.developerLexicon`, which counts for the instant fixer as well.)
+    static let technicalWords: Set<String> = [
+        "semver", "tsc", "numpy", "scipy", "conda", "deno", "vite", "nuxt", "redux", "svelte", "preact", "vuex", "gitea",
+        "jira", "kafka", "grafana", "kibana", "ansible", "lodash", "eslint", "webpack", "esbuild", "oauth", "jwt", "sso",
+        "grpc", "tqdm", "cuda", "pytorch", "keras", "nvme", "raid", "btrfs", "zfs", "ext4", "iptables", "systemd", "crontab",
+        "regex", "mutex", "async", "stderr", "chroot", "sbin", "tmpfs", "initrd", "ffmpeg", "gcc", "llvm", "cmake", "ninja",
+        "gradle", "maven", "kotlin", "golang", "rustc", "elixir", "erlang", "lua", "perl", "php", "ruby", "scala", "webgl",
+        "wasm", "csv", "tsv", "yml", "xml", "svg", "webp", "repl", "noqa", "mypy", "flake8", "pylint", "tox", "venv", "poetry",
+        "kpi", "okr", "roi", "eta", "crm", "erp", "mri", "gps", "ceo", "cfo", "cto", "faq", "pdf", "eod", "eow", "asap", "diy",
+        "rsvp", "ngo", "vat", "iban", "isbn", "hdmi", "nas", "vps", "saas", "seo", "cms", "pos", "sla", "nda", "rfp",
+        "emr", "hsa", "fsa", "oled", "qled", "lcd", "otp", "pto", "cve", "roas", "gpa", "cpa", "fda", "epa", "irs", "ssn", "isp", "lsat",
+        "mcat", "gmat", "gre", "apr", "hoa", "tsa", "ekg", "ecg", "gdp", "dna", "rna", "cpi", "nps", "cpc", "cpm", "cpu", "gpu", "ctr", "arr", "mrr", "aov",
+        "adhd", "ocd", "ptsd", "icu", "emt", "ivf", "iud", "hiv", "std", "uti", "bmi", "mba", "phd", "usps", "dhl", "dmv", "cdc", "nih", "fbi", "cia",
+        "ocr", "rma", "hvac", "ide", "nfc", "rfid", "atm", "fyi",
+        "bbc", "cnn", "nbc", "cbs", "hbo", "espn", "nyc", "jfk", "lax", "sfo", "aca", "aarp", "aaa", "ada", "bmw", "kfc", "nba", "nfl", "mlb", "nhl", "ufc",
+        "nasa", "nato", "nsa", "dhs", "nhs", "dvd", "ssd", "hdd", "ram", "usb", "vpn", "dns", "url", "api", "sdk", "sql", "css", "html", "msa", "ngl", "iykyk", "tbf",
+        "ootd", "nft", "etf", "ipo", "llc", "ceu", "pta", "esl", "gps", "suv", "bpm", "spf", "keymap", "iostream", "iostreams", "tado", "sonos",
+    ]
+
+    /// Slips that stand as well for one small word as for another ("the" or "that", "the" or
+    /// "this", "the" or "when"): a wrong guess reads like a right sentence.
+    static let halfOfTwoWords: Set<String> = ["tha", "ths", "whe"]
+
+    /// Of the words that sound alike, the ones nobody types who did not mean them: "whet your appetite",
+    /// "the rein broke", "hale and hearty". The everyday twin is never put in their place.
+    static let rareTwins: Set<String> = [
+        "whet", "rein", "hale", "peal", "plumb", "stile", "rote", "knead", "bawl", "beet", "mussel", "feint", "fir", "fowl", "gait",
+        "lain", "mane", "oar", "doe", "dyeing", "wail", "creak", "hare", "strait", "vale", "chute", "pail",
+    ]
+
+    /// The small words sentences are made of. Two letters that changed places in a word of two or
+    /// three letters make one of these, or the word is let be: "ihs" is "his", and "bao" is not "boa".
+    static let smallWordsOfEverySentence: Set<String> = [
+        "the", "to", "is", "of", "and", "you", "for", "was", "his", "her", "him", "not", "can", "in", "on", "at", "or", "it", "so", "do",
+        "he", "she", "my", "me", "we", "us", "are", "has", "had", "but", "all", "how", "who", "now", "its", "out", "up", "be", "by", "as",
+        "if", "no", "go", "an", "am", "our", "did", "get", "got", "say", "one", "two", "yes", "any", "off", "too", "day", "new", "old",
+        "why", "way", "see", "let", "may", "use", "car", "says", "with", "this", "that", "from", "have", "they", "them", "then", "than",
+        "when", "what", "will", "your", "just", "over", "been", "were", "there", "their", "which", "could", "would", "should", "about",
+    ]
+    /// Of the words that are no nouns, those that do follow an article: "the very end", "a while", "a must".
+    static let standsBehindAnArticle: Set<String> = ["very", "only", "most", "more", "many", "still", "all", "every", "one", "way", "day", "use", "how", "why",
+        "while", "must", "will", "can", "go", "do", "make", "now", "so", "let", "get"]
+
+    /// Behind one of these a person is named.
+    static let verbsWithAPerson: Set<String> = [
+        "ask", "asks", "asked", "tell", "tells", "told", "met", "thank", "thanks", "call", "called", "text", "texted", "email", "emailed",
+        "invite", "invited", "gave", "give", "hi", "hey", "hello", "dear", "bye",
+    ]
+
+    /// What follows "we're" and does not follow "were" at the start of a sentence.
+    static let afterWeAre: Set<String> = [
+        "unable", "able", "out", "not", "all", "sorry", "glad", "happy", "sure", "almost", "nearly", "still", "just", "also", "back", "done", "ready",
+        "on", "in", "at", "about", "really", "so", "low", "short", "late", "here", "open", "closed", "full", "good", "fine", "home", "having",
+    ]
+    /// What follows "let's" beside a verb, and does not follow "lets".
+    static let afterLetUs: Set<String> = ["just", "not", "all", "also", "both", "never", "please", "maybe", "start", "first", "always", "try", "see", "be"]
+
+    /// People who are spoken to or of without a name: "thanks everyone", "ask somebody".
+    static let wordsForPeople: Set<String> = [
+        "someone", "somebody", "everyone", "everybody", "anyone", "anybody", "people", "mom", "mum", "dad", "guys", "folks", "again", "anyway", "team",
+        "everything", "something", "anything", "nothing", "friends", "man", "buddy", "love", "yourself", "myself", "himself", "herself", "boss", "bro", "sir", "madam", "doctor",
+    ]
+    /// "The shop in open": behind "is", and not behind "in".
+    static let saysHowAThingIs: Set<String> = [
+        "wrong", "ready", "broken", "open", "closed", "late", "early", "full", "empty", "free", "busy", "fine", "good", "bad", "not", "very",
+        "too", "so", "still", "now", "almost", "already", "missing", "done", "gone", "down", "up", "out", "off", "on", "due", "over", "here", "there",
+    ]
+    /// Slips that a dictionary has as a word of some trade, and hardly anybody means.
+    static let slipsTheDictionaryKnows: [String: String] = ["stoped": "stopped", "nows": "knows"]
+
+    /// "Talked about about the roof": what "about" belongs to and cannot close. "Out and about about noon."
+    static let takesAbout: Set<String> = [
+        "talk", "talks", "talked", "talking", "think", "thinks", "thought", "thinking", "worry", "worries", "worried", "ask", "asks", "asked", "know", "knew",
+        "hear", "heard", "tell", "told", "write", "wrote", "read", "dream", "care", "complain", "complained", "forget", "forgot", "learn", "learned",
+    ]
+
+    static let weekdays: Set<String> = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    static let months: Set<String> = [
+        "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+    ]
+
+    /// Verbs and adjectives that take one small word behind them, and the ones people put instead.
+    static let placeWordCalledForBy: [String: (right: String, typed: Set<String>)] = {
+        var all: [String: (right: String, typed: Set<String>)] = [:]
+        for word in ["arrive", "arrives", "arrived", "arriving"] { all[word] = ("at", ["to"]) }
+        for word in ["depend", "depends", "depended", "insist", "insists", "insisted", "rely", "relies", "relied"] { all[word] = ("on", ["of", "in", "or", "from"]) }
+        for word in ["based"] { all[word] = ("on", ["in"]) }
+        for word in ["congratulations", "congrats"] { all[word] = ("on", ["for"]) }
+        for word in ["married"] { all[word] = ("to", ["with"]) }
+        for word in ["committed"] { all[word] = ("to", ["for"]) }
+        for word in ["interested"] { all[word] = ("in", ["on", "at", "for", "of"]) }
+        for word in ["afraid", "scared", "tired", "proud", "capable", "aware"] { all[word] = ("of", ["from", "or", "on"]) }
+        return all
+    }()
+    /// In front of "of", and not in front of "or" with an article behind it.
+    static let beforeOf: Set<String> = [
+        "care", "lot", "kind", "sort", "member", "members", "part", "side", "end", "front", "out", "because", "instead", "middle", "top",
+        "bottom", "back", "rest", "couple", "bit", "piece", "copy", "owner", "beginning",
+    ]
+
+    /// Nouns with an "s" that stand in front of another noun as they are: "savings account",
+    /// "sports car", "farmers market". An apostrophe makes a mistake of a right word, or at best a
+    /// matter of taste.
+    static let standsWithAnSBeforeANoun: Set<String> = [
+        "savings", "sports", "sales", "customs", "news", "arms", "physics", "politics", "mathematics", "economics", "athletics",
+        "gymnastics", "electronics", "means", "goods", "jeans", "pants", "shorts", "scissors", "glasses", "jobs", "series", "species",
+        "headquarters", "thanks", "operations", "systems", "communications", "accounts", "parks", "awards", "admissions", "benefits",
+        "claims", "arts", "crafts", "games", "records", "human", "farmers", "veterans", "players", "girls", "boys", "ladies", "readers",
+        "writers", "visitors", "users", "customers", "workers", "members", "drinks", "materials", "resources", "services", "minutes",
+        "hours", "days", "weeks", "months", "years", "others", "needs", "plans", "sciences", "humanities", "contents", "proceeds",
+        "nations", "woods", "brooks", "banks", "wheels", "heads", "tails", "odds", "stairs", "outdoors", "kids",
+    ]
+    static let peopleOfAFamily: Set<String> = [
+        "dad", "mom", "mum", "mother", "father", "brother", "sister", "grandma", "grandpa", "uncle", "aunt", "cousin", "daughter", "son",
+        "today", "yesterday", "tonight", "tomorrow", "everyone", "someone", "nobody", "everybody", "somebody",
+    ]
+
+    /// Names of firms and things that are written as one word and read as two.
+    static let namesThatRunTogether: Set<String> = [
+        "mychart", "myspace", "mybook", "myfitnesspal", "myheritage", "wetransfer", "wework", "wechat", "webex", "theworks", "theguardian",
+        "theverge", "onstar", "onlyfans", "onedrive", "onenote", "oneplus", "onelogin", "ondeck", "justeat", "justgiving", "justdial",
+        "ourtime", "youtube", "yougov", "hasbro", "andover", "andor", "andor's", "iphone", "ipad", "ipod", "imac", "imessage", "icloud",
+        "itunes", "ibook", "ibooks", "iwatch", "imovie", "iheart", "iheartradio", "instacart", "inbev", "indeed", "allbirds", "alltrails",
+        "allstate", "allrecipes", "anydesk", "anyconnect", "anydo", "atandt", "bytedance", "beyondmeat", "upwork", "upwards", "withings",
+        "whatsapp", "whowhatwear", "whereby", "howcast", "somethingawful", "everydayhealth", "everlane", "evernote", "asos", "forbes",
+        "fortnite", "forever21", "fromsoftware", "petsathome", "shopathome", "takeda", "hotornot", "toysrus", "bedbath", "inandout", "theknot", "thebay", "nowthis", "everyplate", "withu",
+    ]
+    /// Behind "I", beside the small words and the plain verbs: "ilove", "iguess".
+    static let behindTheWordI: Set<String> = ["am", "love", "like", "want", "hope", "guess", "said", "got", "mean", "went", "saw", "thought", "wish", "really", "never", "don't"]
+    static let wordsOfTwoLetters: Set<String> = ["go", "up", "so", "no", "us", "ok", "do", "am", "me", "my", "by", "to", "hi", "oh"]
+
+    /// "undo-the", "did-we", "was-frustrating": no name and no compound ends, or begins, like that.
+    static let noNameEndsWith: Set<String> = [
+        "the", "my", "your", "our", "their", "his", "her", "was", "were", "had", "been", "we", "they", "she", "he", "when", "because", "which",
+    ]
+    static let noNameBeginsWith: Set<String> = ["was", "had", "because", "whether", "they"]
+
+    /// In front of a clause that begins with "it", and no verb that takes "it" ("once you know it").
+    static let opensAClauseWithoutAVerb: Set<String> = [
+        "and", "but", "or", "so", "because", "that", "if", "when", "since", "while", "though", "although", "think", "hope", "guess",
+        "sure", "maybe", "ok", "okay", "yes", "yeah", "no", "well", "then", "now", "today", "yesterday", "suddenly",
+    ]
+    /// Words that ask, or hang a clause on a noun: the clause may close with a word of place.
+    static let asksOrRelates: Set<String> = [
+        "what", "whatever", "who", "whoever", "whom", "where", "wherever", "which", "whichever", "that", "how", "what's", "who's", "somewhere", "nowhere", "anywhere",
+    ]
+    /// Behind these "in" or "on" belongs to the place or the time that follows.
+    static let takesAPlaceBehindIt: Set<String> = [
+        "live", "lives", "lived", "living", "work", "works", "worked", "working", "interested", "located", "based", "born", "stuck",
+        "depends", "depend", "depending", "focus", "focused", "believe", "believes", "arrive", "arrives", "arrived", "arriving", "ends", "end",
+        "ended", "starts", "started", "begins", "began", "opens", "opened", "closes", "closed", "expires", "expired", "happened", "happens",
+        "documented", "written", "included", "highest", "lowest", "best", "participate", "sitting",
+    ]
+    /// "I ordered it on on Sunday": these take what they are done to, and no word of place with it.
+    static let takesAnObjectAndNoPlaceWord: Set<String> = [
+        "see", "saw", "seen", "met", "meet", "order", "ordered", "buy", "bought", "book", "booked", "made", "make", "finish", "finished",
+        "find", "found", "read", "watch", "watched", "copy", "copied",
+    ]
+
+    /// The British way of writing and the American one, as patterns. Both words are put through all
+    /// of them and compared, so it does not matter that some hit other words as well.
+    static let britishAndAmerican: [(String, String)] = [
+        ("our", "or"), ("re$", "er"), ("res$", "ers"), ("ll(?=ed$|ing$|er$|ers$|or$|ors$|ful$|ment$|ments$|$)", "l"),
+        ("is(?=e$|es$|ed$|ing$|er$|ers$|ation$|ations$)", "iz"), ("ys(?=e$|es$|ed$|ing$)", "yz"), ("c(?=e$|es$|ed$|ing$)", "s"),
+        ("ae|oe", "e"), ("ogue", "og"), ("gement", "gment"), ("geing$", "ging"), ("ph", "f"),
+    ]
+    static let writtenBothWays: Set<Set<String>> = [
+        ["grey", "gray"], ["greys", "grays"], ["mum", "mom"], ["mums", "moms"], ["tyre", "tire"], ["tyres", "tires"],
+        ["kerb", "curb"], ["mould", "mold"], ["moulds", "molds"], ["sceptic", "skeptic"], ["sceptical", "skeptical"],
+        ["towards", "toward"], ["afterwards", "afterward"], ["learnt", "learned"], ["dreamt", "dreamed"], ["burnt", "burned"],
+        ["pyjamas", "pajamas"], ["storey", "story"], ["disc", "disk"], ["discs", "disks"], ["draught", "draft"], ["arse", "ass"],
+        ["whisky", "whiskey"], ["omelette", "omelet"], ["enquiry", "inquiry"], ["enquire", "inquire"], ["ensure", "insure"],
+        ["amongst", "among"], ["whilst", "while"], ["yoghurt", "yogurt"], ["cosy", "cozy"], ["plough", "plow"],
+        ["gaol", "jail"], ["gaol", "goal"], ["whinge", "whine"], ["whinging", "whining"], ["whinges", "whines"], ["whinged", "whined"],
+        ["round", "around"], ["loos", "loose"],
     ]
 }

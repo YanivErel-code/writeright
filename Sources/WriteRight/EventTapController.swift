@@ -787,7 +787,7 @@ public final class EventTapController: ObservableObject {
         // what is sent and how, the check of the reply) is GrammarProofreader.suggestion.
         return try await GrammarProofreader.suggestion(
             for: text,
-            engine: .localModel(served: llamaManager.modelPath, chosen: settings.modelPath),
+            engine: .localModel(served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel),
             personalDictionary: personalDictionary,
             // This sentence is on its way to the model in any case, so the fixer may ask it about a
             // word of it, whatever the switch for suggestions says.

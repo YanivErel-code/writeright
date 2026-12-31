@@ -77,6 +77,11 @@ public enum GrammarGuard {
         /// For a larger model: a correctly spelt word may also become a word one likely slip away,
         /// and a misspelt word may become any of the spell checker's suggestions for it.
         case wide
+        /// For the larger model that was trained for WriteRight and measured (`MeasuredModel.larger`):
+        /// every kind of change it was counted to be right in, see GrammarGuardMeasured.swift.
+        case measuredLarger = "measured-larger"
+        /// The same for the small one that comes with the app (`MeasuredModel.small`): fewer kinds.
+        case measuredSmall = "measured-small"
 
         /// A model file of this size or more is a model of some billion parameters.
         public static let bytesOfALargerModel: UInt64 = 1_000_000_000
@@ -249,13 +254,15 @@ public enum GrammarGuard {
         personalDictionary: Set<String>,
         latitude: Latitude,
         typoFixes: [String: String] = [:],
-        dictionaryQuestions: Int?
+        dictionaryQuestions: Int?,
+        kinds: Set<Kind>? = nil
     ) -> Review {
         guard original != proposed else { return Review(text: original, changes: []) }
         let questions = dictionaryQuestions ?? dictionaryQuestionsForOneReview(words: original.split(whereSeparator: \.isWhitespace).count)
         let budget = LookupBudget(questions: questions)
         let review = LookupBudget.$current.withValue(budget) {
-            reviewWithinBudget(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude, typoFixes: typoFixes)
+            reviewWithinBudget(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude, typoFixes: typoFixes,
+                               kinds: kinds ?? latitude.kinds)
         }
         guard budget.ranOut else { return review }
         // Words the spell checker was not asked about were taken for unknown: no decision made
@@ -267,14 +274,15 @@ public enum GrammarGuard {
     }
 
     private static func reviewWithinBudget(
-        original: String, proposed: String, personalDictionary: Set<String>, latitude: Latitude, typoFixes: [String: String]
+        original: String, proposed: String, personalDictionary: Set<String>, latitude: Latitude, typoFixes: [String: String],
+        kinds: Set<Kind>
     ) -> Review {
         let nothing = Review(text: original, changes: [])
         let a = tokenize(original)
         let b = tokenize(proposed)
         guard !a.isEmpty, a.count <= mostWordsOfAText, b.count <= mostWordsOfAProposal else { return nothing }
 
-        var context = Context(a: a, b: b, protectedWords: Set(personalDictionary.map { $0.lowercased() }), latitude: latitude, typoFixes: typoFixes)
+        var context = Context(a: a, b: b, protectedWords: Set(personalDictionary.map { $0.lowercased() }), latitude: latitude, typoFixes: typoFixes, kinds: kinds)
         guard a.contains(where: { isAWordToProofread($0, protectedWords: context.protectedWords) }) else { return nothing }
         context.suggestionListsLeft = suggestionListsForOneReview(words: a.count)
 
@@ -294,7 +302,9 @@ public enum GrammarGuard {
         var additions: [(piece: Int, step: Int)] = []
         var k = 0
         while k < steps.count {
-            if k + 1 < steps.count, let piece = judgeWrittenOut(steps[k], steps[k + 1], &context) {
+            if k + 1 < steps.count,
+               let piece = judgeWrittenOut(steps[k], steps[k + 1], &context) ?? judgeNeedlessHyphen(steps[k], steps[k + 1], context)
+            {
                 pieces.append(piece)
                 k += 2
             } else if case .add = steps[k] {
@@ -321,6 +331,7 @@ public enum GrammarGuard {
         }
         withdrawWhatLeansOnARefusedChange(&pieces)
         withdrawRepairsNextToAnotherLanguage(&pieces, steps: steps, context)
+        withdrawRepairsAmongUnknownWords(&pieces, context)
 
         // Capitals at the start of a sentence and a mark at the end are style. They come along with
         // a repair, and are not offered by themselves.
@@ -403,6 +414,8 @@ public enum GrammarGuard {
             lower: straighten(core).lowercased()
         )
     }
+
+    static func straightened(_ word: String) -> String { straighten(word) }
 
     private static func straighten(_ word: String) -> String {
         word.replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(of: "\u{2018}", with: "'")
@@ -640,6 +653,8 @@ public enum GrammarGuard {
         let latitude: Latitude
         /// What the instant typo fixer had made of a word before the model was asked.
         let typoFixes: [String: String]
+        /// What a measured model may do beyond the common rules (`Latitude.kinds`).
+        var kinds: Set<Kind> = []
         var suggestionListsLeft = 12
         /// The words the proposal takes out of the text somewhere, and the words it puts in.
         var removedWords: Set<String> = []
@@ -913,7 +928,8 @@ public enum GrammarGuard {
             else { return nil }
         } else {
             guard let contraction = contractions.first(where: { GrammarGuardData.writtenOut[$0]?.contains(written) == true }),
-                  contractionIsCalledFor(contraction, at: i, context)
+                  contractionIsCalledFor(contraction, at: i, context),
+                  context.kinds.isEmpty || !isWhatIsTalkedAbout(i, one.lower, context)
             else { return nil }
         }
 
@@ -1087,6 +1103,8 @@ public enum GrammarGuard {
         let wanted = straighten(to.core)
         if straighten(word) != wanted, straighten(word).lowercased() == wanted.lowercased() {
             switch judgeCapitals(from: word, to: wanted, atSentenceStart: context.isSentenceStart(i)) {
+            case .capital where isNoNameHere(i, context):
+                piece.changes.append(Change(from: word, to: wanted, kept: false, reason: .capitals))
             case .capital:
                 piece.changes.append(Change(from: word, to: wanted, kept: true, reason: .capital))
                 word = wanted
@@ -1094,6 +1112,11 @@ public enum GrammarGuard {
             case .sentenceCapital:
                 piece.changes.append(Change(from: word, to: wanted, kept: true, reason: .sentenceCapital))
                 piece.capitalise = true
+                if sentenceWantsItsCapital(i, context) { piece.isRepair = true }
+            case .refused where wanted == capitalisingFirstLetter(word) && isAMonthHere(i, context):
+                piece.changes.append(Change(from: word, to: wanted, kept: true, reason: .capital))
+                word = wanted
+                piece.isRepair = true
             default:
                 piece.changes.append(Change(from: word, to: wanted, kept: false, reason: .capitals))
             }
@@ -1239,6 +1262,18 @@ public enum GrammarGuard {
     private static func judgeWord(
         _ i: Int, proposing core: String, _ context: inout Context
     ) -> (kept: Bool, word: String, reason: Reason) {
+        let verdict = judgeWordByTheCommonRules(i, proposing: core, &context)
+        if context.kinds.isEmpty { return verdict }
+        if verdict.kept { return isBetterLeft(i, verdict.word, verdict.reason, context) ? (false, "", .ambiguous) : verdict }
+        guard let second = secondLook(i, proposing: core, refusedFor: verdict.reason, context),
+              !isBetterLeft(i, second.word, second.reason, context)
+        else { return verdict }
+        return second
+    }
+
+    private static func judgeWordByTheCommonRules(
+        _ i: Int, proposing core: String, _ context: inout Context
+    ) -> (kept: Bool, word: String, reason: Reason) {
         let data = GrammarGuardData.self
         let from = context.a[i]
         let to = (core: core, lower: straighten(core).lowercased())
@@ -1342,6 +1377,8 @@ public enum GrammarGuard {
         // ("dont" is "don't": known, and so allowed to become "doesn't" and nothing else)
         let typedIsKnown = typedIsInTheDictionary || typed != from.lower
 
+        if isHeldByTheWordItAsks(i, proposed, context) { return (false, "", .formNotCalledFor) }
+
         // Another form of the same word
         // (a word the dictionary does not know has no forms, except a past it was given by mistake)
         let relations = Inflection.relations(from: typed, to: proposed)
@@ -1424,6 +1461,19 @@ public enum GrammarGuard {
         return beaten ? (false, "", .closerWordExists) : (true, proposed, .spelling)
     }
 
+    /// "The lamp are you sure it works?": the verb asks the word behind it and not the noun in front.
+    /// "Is you", "are it" and "does I" are never right.
+    private static func isHeldByTheWordItAsks(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
+        guard context.a[i].trail.isEmpty else { return false }
+        let typed = context.a[i].lower
+        switch context.word(i + 1) {
+        case "you", "we", "they": return ["are", "were", "do"].contains(typed) && ["is", "was", "does", "am"].contains(proposed)
+        case "he", "she", "it": return ["is", "was", "does"].contains(typed) && ["are", "were", "do", "am"].contains(proposed)
+        case "i": return ["am", "was", "do"].contains(typed) && ["is", "are", "were", "does"].contains(proposed)
+        default: return false
+        }
+    }
+
     /// The word at token `i` stands where a question word belongs: "___ do I", "___ is the".
     private static func opensAQuestion(at i: Int, _ context: Context) -> Bool {
         guard i + 2 < context.a.count, context.a[i].trail.isEmpty, context.a[i + 1].trail.isEmpty,
@@ -1481,6 +1531,32 @@ public enum GrammarGuard {
             with: "$1t's",
             options: .regularExpression
         )
+    }
+
+    /// The text with the question word where only one can stand and the hand lay beside its keys ("hi,
+    /// jgio do I turn this off" -> "how"). Letter by letter such a word looks like nothing, and a model
+    /// takes it for a name. Only in front of "do I", "can I" and the like: "gila do you want to come" and
+    /// "gila is the one who called" speak to somebody or of somebody. It asks the spell checker, so not on
+    /// the main thread. What it writes goes through the check like every other change.
+    static func withTheQuestionWordThatWasMeant(in text: String, personalDictionary: Set<String>) -> String {
+        // Written small: with a capital it is a name
+        guard let place = text.range(
+            of: "(?<=^|[.!?,:;][ \\t]|\\n)[a-z]{4,8}(?=[ \\t]+(?:do|did|can|could|should|would|will)[ \\t]+[Ii](?![\\w'’@/.-]))",
+            options: .regularExpression
+        ) else { return text }
+        let typed = String(text[place])
+        let words = ["who", "what", "when", "where", "why", "how", "which"]
+        guard !words.contains(typed), !personalDictionary.contains(typed) else { return text }
+        // "jgio" could be "who" without its w too, but the first letter is hardly ever the one left out
+        let meant = words.filter {
+            guard let first = typed.first, let its = $0.first else { return false }
+            return (first == its || Slip.keysAreNeighbours(first, its)) && Slip.handLayBeside(typed: typed, meant: $0)
+        }
+        // (both dictionaries: one alone comes to accept odd words, see `judgeWordByTheCommonRules`)
+        guard meant.count == 1, !Lexicon.shared.inBothDictionaries(typed),
+              !Lexicon.shared.inBothDictionaries(capitalisingFirstLetter(typed))
+        else { return text }
+        return text.replacingCharacters(in: place, with: meant[0])
     }
 
     enum ItsReading { case contraction, possessive, cannotTell }
@@ -1957,7 +2033,7 @@ public enum GrammarGuard {
         guard first.trail.isEmpty, second.lead.isEmpty,
               GrammarGuardData.writtenAsOne[from.lower] == [first.lower, second.lower],
               !Lexicon.shared.isKnown(from.lower)
-        else { return .differentWord }
+        else { return spaceIsMissing(i, j, context) ? .split : .differentWord }
         return .split
     }
 
@@ -1970,10 +2046,14 @@ public enum GrammarGuard {
         let previous = i > 0 ? context.a[i - 1] : nil
         let next = i + 1 < context.a.count ? context.a[i + 1] : nil
 
-        // The same word twice in a row, with nothing between them
-        if data.wordsDoubledByMistake.contains(word) {
-            if let previous, previous.lower == word, previous.trail.isEmpty, token.lead.isEmpty { return .doubledWord }
-            if let next, next.lower == word, token.trail.isEmpty, next.lead.isEmpty { return .doubledWord }
+        // The same word twice in a row, with nothing between them. One of the two stays: a proposal
+        // that drops both keeps both ("at at the harbor" is not "the harbor"). And no quotation mark
+        // or bracket goes with the other one: he said "at at".
+        let isTwiceWithTheOneInFront = previous.map { $0.lower == word && $0.trail.isEmpty && token.lead.isEmpty } ?? false
+        let isTwiceWithTheOneBehind = next.map { $0.lower == word && token.trail.isEmpty && $0.lead.isEmpty } ?? false
+        if token.lead.isEmpty && token.trail.isEmpty,
+           isTwiceWithTheOneInFront && context.partner[i - 1] != nil || isTwiceWithTheOneBehind && context.partner[i + 1] != nil {
+            if data.wordsDoubledByMistake.contains(word) || standsTwiceByMistake(from: isTwiceWithTheOneInFront ? i - 1 : i, context) { return .doubledWord }
         }
         guard let next, token.trail.isEmpty, next.lead.isEmpty else { return nil }
         // "the there", "a my"

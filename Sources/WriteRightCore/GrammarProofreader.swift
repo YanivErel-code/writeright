@@ -16,14 +16,15 @@ public enum PlaygroundSamples {
 ///
 ///   1. The text is trimmed. Fewer than four characters: nothing.
 ///   2. For Apple Intelligence and for the bundled model the instant typo fixer goes over the
-///      text first. Any other local model gets the text as it was typed.
+///      text first. The larger measured model (`MeasuredModel`) and any other local model get the
+///      text as it was typed.
 ///   3. A text with nothing to proofread (`GrammarGuard.hasSomethingToProofread`) is not sent:
 ///      neither when the text as typed has nothing, nor when what the typo fixer made of it has.
-///   4. The model is asked: the bundled model and Apple Intelligence without examples, any other
-///      model with them. A reply that was cut off or is not a corrected version of the text is
+///   4. The model is asked: a measured model, the bundled one and Apple Intelligence without
+///      examples, any other model with them. A reply that was cut off or is not a corrected version of the text is
 ///      thrown away (`usableText`).
-///   5. What is about to be offered (the reply; for the first two engines the typo fixer's text
-///      when there is no reply) goes through the check: the personal dictionary is put back and
+///   5. What is about to be offered (the reply; where the typo fixer went first its text when
+///      there is no reply) goes through the check: the personal dictionary is put back and
 ///      GrammarGuard goes through every change. Nothing is offered that did not pass it.
 ///
 /// Steps 3 and 5 ask the macOS spell checker and can take a moment for a long selection: they run
@@ -32,7 +33,9 @@ public enum GrammarProofreader {
     /// Which model is asked, and so how.
     public enum Engine: Equatable, Sendable {
         case appleIntelligence
-        /// The fine-tuned model that comes with the app.
+        /// A model that was trained for WriteRight and measured, whatever its file is called.
+        case measuredModel(MeasuredModel)
+        /// The fine-tuned model that comes with the app, in a version that was not measured.
         case bundledModel
         /// Any other local model file.
         case otherModel(GrammarGuard.Latitude)
@@ -43,6 +46,12 @@ public enum GrammarProofreader {
         /// The engine for a local model file. `paths`: the file the server runs, and the one the
         /// settings name (the bundled model is recognised by either).
         public static func localModel(served: String, chosen: String) -> Engine {
+            localModel(served: served, chosen: chosen, measured: MeasuredModel.recognise(atPath: served))
+        }
+
+        /// The same with what was found out when the server was started (`LlamaServerManager.measuredModel`).
+        public static func localModel(served: String, chosen: String, measured: MeasuredModel?) -> Engine {
+            if let measured { return .measuredModel(measured) }
             let isBundled = [served, chosen].contains { $0.lowercased().contains(bundledModelName) }
             return isBundled ? .bundledModel : .otherModel(GrammarGuard.Latitude.forModel(atPath: served))
         }
@@ -50,19 +59,34 @@ public enum GrammarProofreader {
         /// The instant typo fixer goes over the text before the model sees it.
         public var typoFixerGoesFirst: Bool {
             switch self {
-            case .appleIntelligence, .bundledModel: return true
-            case .otherModel: return false
+            case .appleIntelligence, .bundledModel, .measuredModel(.small): return true
+            // The larger one repairs more by itself, and the typo fixer's rare mistakes stay out
+            case .otherModel, .measuredModel(.larger): return false
             }
         }
 
-        /// The model is shown the three examples of the prompt.
-        public var asksWithExamples: Bool { !typoFixerGoesFirst }
+        /// The model is shown the three examples of the prompt. One that was trained to repair a text
+        /// is given the text and nothing else.
+        public var asksWithExamples: Bool {
+            if case .otherModel = self { return true }
+            return false
+        }
+
+        /// A word the typo fixer changed that may be two words without their space ("oftea") goes to
+        /// the model as it was typed: the fixer only knows words, and makes "often" of it.
+        var leavesRunTogetherWordsToTheModel: Bool { self == .measuredModel(.small) }
+
+        /// The typo fixer does not go first, and is a second opinion on words of two and three letters
+        /// ("wqs", "pwy"): there are too few letters to see how close two words are.
+        var asksTheTypoFixerAboutShortWords: Bool { self == .measuredModel(.larger) }
 
         /// How much the check lets the model change.
         public var latitude: GrammarGuard.Latitude {
             switch self {
             case .appleIntelligence, .bundledModel: return .strict
             case .otherModel(let latitude): return latitude
+            case .measuredModel(.larger): return .measuredLarger
+            case .measuredModel(.small): return .measuredSmall
             }
         }
     }
@@ -118,7 +142,8 @@ public enum GrammarProofreader {
     ///
     /// - Parameters:
     ///   - typoFixer: what the instant typo fixer makes of the trimmed text (`typoFixed`). Called
-    ///     on the caller's actor, and only for an engine that has it go first.
+    ///     on the caller's actor: for an engine that has it go first, and for the larger measured
+    ///     model with a sentence of the text in which that one changed a word of two or three letters.
     ///   - ask: sends the text to the model and returns its answer as it came; nil when the model
     ///     has none. Not called for a text that is not worth sending.
     public static func suggestion(
@@ -133,21 +158,31 @@ public enum GrammarProofreader {
         let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard original.count >= 4 else { return nil }
 
-        // "Its his bike" needs no model: see `withCertainApostrophes`.
-        let toSend = engine.typoFixerGoesFirst
-            ? GrammarGuard.withCertainApostrophes(typoFixer(original).trimmingCharacters(in: .whitespacesAndNewlines))
-            : original
+        // "Its his bike" needs no model: see `withCertainApostrophes`. Nor does "jgio do I ..."; a
+        // measured model takes that word for a name.
+        var read = original
+        if case .measuredModel = engine {
+            read = await offTheCallersActor { GrammarGuard.withTheQuestionWordThatWasMeant(in: original, personalDictionary: personalDictionary) }
+        }
+        var toSend = engine.typoFixerGoesFirst
+            ? GrammarGuard.withCertainApostrophes(typoFixer(read).trimmingCharacters(in: .whitespacesAndNewlines))
+            : read
+        if engine.leavesRunTogetherWordsToTheModel, toSend != original {
+            let fixed = toSend
+            toSend = await offTheCallersActor { GrammarGuard.leavingRunTogetherWords(of: original, in: fixed) }
+        }
 
         var fromModel: String?
         var latencyMs = 1
         // Both the text as typed and the text that would go out must have something to
         // proofread: nothing is ever offered for a text that has not, whatever comes back.
+        let sent = toSend
         let worthSending = await offTheCallersActor {
-            gate.worthSending(original, personalDictionary) && (toSend == original || gate.worthSending(toSend, personalDictionary))
+            gate.worthSending(original, personalDictionary) && (sent == original || gate.worthSending(sent, personalDictionary))
         }
-        if worthSending, toSend.count >= 4, let answer = try await ask(toSend, engine.asksWithExamples) {
+        if worthSending, sent.count >= 4, let answer = try await ask(sent, engine.asksWithExamples) {
             latencyMs = answer.latencyMs
-            fromModel = usableText(of: answer, sent: toSend)
+            fromModel = usableText(of: answer, sent: sent)
         }
 
         // What is about to be offered. Without a usable reply, the typo fixer's own repairs are
@@ -157,15 +192,24 @@ public enum GrammarProofreader {
             // The model may have taken an apostrophe out again that stands beyond doubt
             proposal = GrammarGuard.withCertainApostrophes(fromModel)
         } else if engine.typoFixerGoesFirst {
-            proposal = toSend
+            proposal = sent
         } else {
             return nil
         }
         guard proposal != original else { return nil }
 
         let latitude = engine.latitude
-        let fixes = typoFixes(from: original, to: toSend)
-        let offered = await offTheCallersActor { gate.offer(original, proposal, personalDictionary, latitude, fixes) }
+        var fixes = typoFixes(from: original, to: sent)
+        if engine.asksTheTypoFixerAboutShortWords {
+            // The typo fixer works on the caller's actor, which also reads the keys: it gets the few
+            // sentences that matter, one at a time, and not a whole long text.
+            for sentence in sentencesWithAChangedShortWord(from: original, to: proposal) {
+                fixes.merge(typoFixes(from: sentence, to: typoFixer(sentence)), uniquingKeysWith: { first, _ in first })
+                await Task.yield()
+            }
+        }
+        let secondOpinion = fixes
+        let offered = await offTheCallersActor { gate.offer(original, proposal, personalDictionary, latitude, secondOpinion) }
         guard offered != original else { return nil }
         return GrammarCheckResult(original: original, corrected: offered, latencyMs: latencyMs)
     }
@@ -198,6 +242,25 @@ public enum GrammarProofreader {
         await offTheCallersActor {
             NothingToOffer(unknownWords: GrammarGuard.unknownWords(in: text, personalDictionary: personalDictionary))
         }
+    }
+
+    /// The sentences of `original` with a word of two or three letters that the proposal does not have
+    /// any more: four of them at most, and none that is very long.
+    static func sentencesWithAChangedShortWord(from original: String, to proposal: String) -> [String] {
+        func words(_ text: Substring) -> [Substring] {
+            text.lowercased().split { !$0.isLetter && $0 != "'" && $0 != "\u{2019}" }.filter { (2...3).contains($0.count) }
+        }
+        let kept = Set(words(proposal[...]))
+        var sentences: [Substring] = [], start = original.startIndex
+        for place in original.indices where original[place].isWhitespace {
+            guard original[place].isNewline || original[start..<place].last.map({ ".!?".contains($0) }) ?? false else { continue }
+            sentences.append(original[start..<place])
+            start = original.index(after: place)
+        }
+        sentences.append(original[start...])
+        return sentences.lazy
+            .filter { $0.count <= 400 && !Set(words($0)).subtracting(kept).isEmpty }
+            .prefix(4).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
 
     /// The words the typo fixer replaced, in small letters: what was typed, and what it became.

@@ -9,12 +9,12 @@ final class FirstRunTests: XCTestCase {
     func testDownloadLineNamesTheModelWithoutItsSize() {
         XCTAssertEqual(
             ModelDownloader.statusLine(
-                modelName: ModelDownloader.defaultLiteModel.displayName,
+                modelName: ModelDownloader.largerModel.displayName,
                 downloadedMB: 323.4,
                 totalMB: 769,
                 isWaitingForNetwork: false
             ),
-            "Downloading Gemma 3 1B: 323 of 769 MB"
+            "Downloading WriteRight Gemma 3 1B: 323 of 769 MB"
         )
         XCTAssertEqual(
             ModelDownloader.statusLine(modelName: "Gemma 3 1B (769 MB)", downloadedMB: 0, totalMB: 769, isWaitingForNetwork: true),
@@ -275,9 +275,9 @@ final class FirstRunTests: XCTestCase {
     /// The menu shows the download without figures (it is not redrawn while open), and names the
     /// model as the window does: "language model", and the model without its size.
     func testModelTextsInTheMenuUseTheWordsOfTheWindow() {
-        let line = ModelDownloader.startingLine(modelName: ModelDownloader.defaultLiteModel.displayName)
-        XCTAssertEqual(line, "Downloading Gemma 3 1B…")
-        XCTAssertEqual(LlamaServerState.downloading(progress: 0, detail: line).statusText, "Downloading Gemma 3 1B…")
+        let line = ModelDownloader.startingLine(modelName: ModelDownloader.largerModel.displayName)
+        XCTAssertEqual(line, "Downloading WriteRight Gemma 3 1B…")
+        XCTAssertEqual(LlamaServerState.downloading(progress: 0, detail: line).statusText, "Downloading WriteRight Gemma 3 1B…")
         XCTAssertEqual(ModelDownloader.nameWithoutSize("Test Model"), "Test Model")
 
         let stopped = LlamaServerManager.stoppedUnexpectedlyMessage(exitStatus: 9)

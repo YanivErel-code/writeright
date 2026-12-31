@@ -142,16 +142,18 @@ struct SettingsTab: View {
                     }
                 }
 
-                let hasGemma1B = availableModels.contains { $0.localizedCaseInsensitiveContains("gemma-3-1b") }
-                if !downloader.isDownloading && !hasGemma1B {
+                let larger = ModelDownloader.largerModel
+                let hasLargerModel = availableModels.contains { ($0 as NSString).lastPathComponent == larger.filename }
+                if !downloader.isDownloading && !hasLargerModel {
                     LabeledContent {
-                        Button("Download Gemma 3 1B") { downloadLargerModel() }
+                        Button("Download") { downloadLargerModel() }
                     } label: {
-                        // "Larger" only where there is a model to compare it with: a Lite copy
-                        // starts with none.
-                        Text(availableModels.isEmpty ? "Model" : "Larger model")
-                        Text((availableModels.isEmpty ? "" : "Higher accuracy. ")
-                             + "769 MB from huggingface.co, checked before it is installed. Gemma is provided under the Gemma Terms of Use (gemma.ai/resources/terms).")
+                        // Compared only with the model that comes with the full app: a Lite copy
+                        // starts with none, and an older one has Google's own of the same size.
+                        let hasSmallModel = availableModels.contains { $0.localizedCaseInsensitiveContains("writeright-gemma3-270m") }
+                        Text(hasSmallModel ? "Larger model" : "Model trained for WriteRight")
+                        Text((hasSmallModel ? "Finds more mistakes, and takes about twice as long for each check. " : "")
+                             + "\(larger.approxSizeMB) MB from \(larger.url.host ?? "github.com"), checked before it is installed. It is a version of Google's Gemma, provided under the Gemma Terms of Use (gemma.ai/resources/terms).")
                     }
                 }
             }
@@ -192,7 +194,7 @@ struct SettingsTab: View {
 
     private func downloadLargerModel() {
         Task {
-            if let path = await downloader.download(ModelDownloader.defaultLiteModel) {
+            if let path = await downloader.download(ModelDownloader.largerModel) {
                 availableModels = AppSettings.availableModels()
                 // Still the local engine? Then use the new model now. After a switch
                 // to Apple Intelligence it is only kept for later.

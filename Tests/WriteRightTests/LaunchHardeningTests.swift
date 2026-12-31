@@ -223,13 +223,32 @@ final class LaunchHardeningTests: XCTestCase {
 
     // MARK: - The model file the app accepts
 
-    func testDownloadIsPinnedToOneRevisionAndChecksum() {
-        let spec = ModelDownloader.defaultLiteModel
-        XCTAssertFalse(spec.url.absoluteString.contains("/resolve/main/"), "A moving branch is not a fixed file")
-        XCTAssertNotNil(spec.url.absoluteString.range(of: #"/resolve/[0-9a-f]{40}/"#, options: .regularExpression))
+    func testDownloadIsPinnedToOneReleaseAndChecksum() {
+        let spec = ModelDownloader.largerModel
+        XCTAssertFalse(spec.url.absoluteString.contains("/latest/"), "That address moves with every version")
+        XCTAssertTrue(spec.url.absoluteString.hasSuffix("/releases/download/model-1b-1/" + spec.filename))
         XCTAssertEqual(spec.url.scheme, "https")
         XCTAssertEqual(spec.sha256.count, 64)
         XCTAssertGreaterThan(spec.sizeBytes, 100_000_000)
+    }
+
+    /// The file that is downloaded and the one that is packed into WriteRight.dmg are the ones the
+    /// check knows: with any other file the app would work, but less well, and nobody would notice.
+    func testTheShippedModelsAreTheMeasuredOnes() throws {
+        let spec = ModelDownloader.largerModel
+        XCTAssertEqual(spec.sha256, MeasuredModel.wholeFile[.larger])
+        XCTAssertTrue(MeasuredModel.marks[.larger, default: []].contains { $0.bytes == spec.sizeBytes })
+
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("scripts/package_dmg.sh")
+        let small = try XCTUnwrap(MeasuredModel.wholeFile[.small])
+        XCTAssertTrue(try String(contentsOf: script, encoding: .utf8).contains("\nBUNDLE_MODEL_SHA256=\"\(small)\"\n"))
+    }
+
+    /// A folder with both: the larger one trained for WriteRight goes before Google's own.
+    func testTheModelsHaveTheirOwnNames() {
+        XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/" + ModelDownloader.largerModel.filename), "WriteRight Gemma 3 1B (769 MB)")
+        XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/gemma-3-1b-it-Q4_K_M.gguf"), "Gemma 3 1B (769 MB)")
     }
 
     func testDownloadedFileMustMatchSizeAndChecksum() throws {

@@ -112,7 +112,10 @@ sign_app_bundle() {
   fi
 }
 
-# Locate fine-tuned 270M GEC GGUF to bundle in the All-in-One offline DMG
+# The model in WriteRight.dmg. The app trusts the models trained for it by what is in the file
+# (Sources/WriteRightCore/MeasuredModel.swift, which names the same checksum), so an older or a newer
+# file would work, but less well, and nobody would notice. WRITERIGHT_ANY_MODEL=1 packs another one.
+BUNDLE_MODEL_SHA256="40e934d11af44ee92b8c4033a7cfdea013cb6d8f8599a616de6b2d1f7c94fb68"
 BUNDLE_MODEL="${1:-${WRITERIGHT_BUNDLE_MODEL:-}}"
 if [[ -z "$BUNDLE_MODEL" ]]; then
   for candidate in \
@@ -123,6 +126,17 @@ if [[ -z "$BUNDLE_MODEL" ]]; then
       break
     fi
   done
+fi
+if [[ -n "$BUNDLE_MODEL" && "${WRITERIGHT_LITE_ONLY:-0}" != "1" && "${WRITERIGHT_ANY_MODEL:-0}" != "1" ]]; then
+  if [[ ! -f "$BUNDLE_MODEL" ]]; then
+    echo "ERROR: there is no model file ${BUNDLE_MODEL}." >&2
+    exit 1
+  fi
+  if [[ "$(shasum -a 256 "$BUNDLE_MODEL" | cut -d' ' -f1)" != "$BUNDLE_MODEL_SHA256" ]]; then
+    echo "ERROR: ${BUNDLE_MODEL} is not the model this version was measured with." >&2
+    echo "       Its checksum must start with ${BUNDLE_MODEL_SHA256:0:16}. To pack it all the same: WRITERIGHT_ANY_MODEL=1" >&2
+    exit 1
+  fi
 fi
 
 cd "$ROOT_DIR"

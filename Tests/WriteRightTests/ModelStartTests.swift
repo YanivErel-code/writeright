@@ -145,6 +145,27 @@ final class ModelStartTests: XCTestCase {
         XCTAssertEqual(stand.starts.count, 1)
     }
 
+    /// What the file was when the server was started counts, also when another one lies there later.
+    @MainActor
+    func testTheModelIsRecognisedWhenItsServerStarts() async throws {
+        let stand = try makeStand(graphics: .serves, main: .serves)
+        XCTAssertNil(stand.manager.measuredModel)
+        stand.manager.recognise = { path in
+            XCTAssertFalse(Thread.isMainThread, "it reads a file")
+            return path.hasSuffix("model.gguf") ? .small : nil
+        }
+        await stand.manager.ensureRunning()
+        XCTAssertEqual(stand.manager.measuredModel, .small)
+        XCTAssertNotNil(stand.manager.wordJudgeEndpoint, "the small one, though its file has another name")
+        stand.manager.recognise = { _ in .larger }
+        await stand.manager.ensureRunning()
+        XCTAssertEqual(stand.manager.measuredModel, .small, "it is still the model that was loaded")
+        stand.manager.stop()
+        await stand.manager.ensureRunning()
+        XCTAssertEqual(stand.manager.measuredModel, .larger)
+        XCTAssertNil(stand.manager.wordJudgeEndpoint)
+    }
+
     @MainActor
     func testUnusableGraphicsProcessorFallsBackToTheMainProcessor() async throws {
         let stand = try makeStand(graphics: .fails, main: .serves)

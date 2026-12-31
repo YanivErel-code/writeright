@@ -400,7 +400,8 @@ public final class AppSettings: ObservableObject {
     /// Resolves the best default GGUF model path:
     /// 1) Bundled WriteRight fine-tuned 270M GGUF inside `.app/Contents/Resources/`
     /// 2) Fine-tuned `writeright-gemma3-270m-gec` in `~/Library/Application Support/WriteRight/models`
-    /// 3) Downloaded `gemma-3-1b-it-Q4_K_M.gguf` in `~/Library/Application Support/WriteRight/models`
+    /// 3) The larger fine-tuned model, then Google's own `gemma-3-1b-it` (which Lite copies up to
+    ///    1.3.5 downloaded), in the same folder
     public static var defaultModelPath: String {
         if let bundled = bundledModelPath(), FileManager.default.fileExists(atPath: bundled) {
             return bundled
@@ -409,13 +410,15 @@ public final class AppSettings: ObservableObject {
         if let fineTuned = all.first(where: { $0.localizedCaseInsensitiveContains("writeright-gemma3-270m") && FileManager.default.fileExists(atPath: $0) }) {
             return fineTuned
         }
-        if let gemma1B = all.first(where: { $0.localizedCaseInsensitiveContains("gemma-3-1b") && FileManager.default.fileExists(atPath: $0) }) {
-            return gemma1B
+        for name in ["writeright-gemma3-1b", "gemma-3-1b"] {
+            if let model = all.first(where: { $0.localizedCaseInsensitiveContains(name) && FileManager.default.fileExists(atPath: $0) }) {
+                return model
+            }
         }
         if let existing = all.first(where: { FileManager.default.fileExists(atPath: $0) }) {
             return existing
         }
-        return (appSupportModelsDirectory as NSString).appendingPathComponent(ModelDownloader.defaultLiteModel.filename)
+        return (appSupportModelsDirectory as NSString).appendingPathComponent(ModelDownloader.largerModel.filename)
     }
 
     public static let defaultPersonalDictionary: Set<String> = [
@@ -696,14 +699,15 @@ public final class AppSettings: ObservableObject {
             }
         }
 
-        // Prioritize fine-tuned WriteRight 270M first, then Gemma 3 1B, then others
+        // The fine-tuned models of WriteRight first, then Google's Gemma 3 1B, then others
         found.sort { a, b in
             func rank(_ p: String) -> Int {
                 let low = p.lowercased()
                 if low.contains("writeright-gemma3-270m") { return 0 }
-                if low.contains("gemma-3-1b") { return 1 }
-                if low.contains("gemma-4-e4b") { return 2 }
-                return 3
+                if low.contains("writeright-gemma3-1b") { return 1 }
+                if low.contains("gemma-3-1b") { return 2 }
+                if low.contains("gemma-4-e4b") { return 3 }
+                return 4
             }
             let ra = rank(a), rb = rank(b)
             return ra != rb ? ra < rb : a < b
@@ -718,6 +722,9 @@ public final class AppSettings: ObservableObject {
         if low.contains("writeright-gemma3-270m") {
             let quant = low.contains("q8_0") ? "278 MB" : "241 MB"
             return "WriteRight Gemma 3 270M GEC (\(quant))"
+        }
+        if low.contains("writeright-gemma3-1b") {
+            return ModelDownloader.largerModel.displayName
         }
         if low.contains("gemma-3-1b") {
             return "Gemma 3 1B (769 MB)"

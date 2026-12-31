@@ -34,15 +34,17 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
 
 @MainActor
 public final class ModelDownloader: NSObject, ObservableObject {
-    nonisolated public static let defaultLiteModel = DownloadableModelSpec(
-        id: "gemma-3-1b-it-q4km",
-        displayName: "Gemma 3 1B (769 MB)",
-        filename: "gemma-3-1b-it-Q4_K_M.gguf",
-        // Pinned to one commit of the repository, not to its moving `main` branch
-        url: URL(string: "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/f0b45be0aac41bd6a100a4b5734cad5f67255bfb/gemma-3-1b-it-Q4_K_M.gguf")!,
+    /// The larger model trained for WriteRight (`MeasuredModel.larger`): what a Lite copy starts with,
+    /// and what the full app offers in Settings.
+    nonisolated public static let largerModel = DownloadableModelSpec(
+        id: "writeright-gemma3-1b-gec-1",
+        displayName: "WriteRight Gemma 3 1B (769 MB)",
+        filename: "writeright-gemma3-1b-gec-Q4_K_M.gguf",
+        // A release of its own, which holds this one file: not "latest", which moves with every version
+        url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/model-1b-1/writeright-gemma3-1b-gec-Q4_K_M.gguf")!,
         approxSizeMB: 769,
-        sizeBytes: 806_058_272,
-        sha256: "8270790f3ab69fdfe860b7b64008d9a19986d8df7e407bb018184caa08798ebd"
+        sizeBytes: 806_064_992,
+        sha256: "80fc2f5aed900fa28cf31223b2054f245d59a90dace99f30e67978bd7a5b6849"
     )
 
     @Published public private(set) var isDownloading: Bool = false
@@ -85,7 +87,7 @@ public final class ModelDownloader: NSObject, ObservableObject {
         )
     }
 
-    /// "Gemma 3 1B (769 MB)" as "Gemma 3 1B": a status line gives the size itself, or leaves it out.
+    /// "WriteRight Gemma 3 1B (769 MB)" as "WriteRight Gemma 3 1B": a status line gives the size itself, or leaves it out.
     nonisolated public static func nameWithoutSize(_ modelName: String) -> String {
         if modelName.hasSuffix(")"), let open = modelName.range(of: " (", options: .backwards) {
             return String(modelName[..<open.lowerBound])
@@ -112,7 +114,7 @@ public final class ModelDownloader: NSObject, ObservableObject {
         return "Downloading \(name): \(Int(downloadedMB)) of \(Int(totalMB)) MB"
     }
 
-    public func download(_ spec: DownloadableModelSpec = ModelDownloader.defaultLiteModel) async -> String? {
+    public func download(_ spec: DownloadableModelSpec = ModelDownloader.largerModel) async -> String? {
         let dir = modelsDirectory
         let fm = FileManager.default
         try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)

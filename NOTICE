@@ -27,10 +27,17 @@ WriteRight.dmg bundles `writeright-gemma3-270m-gec-Q4_K_M.gguf`.
   own metadata names as its base.
   It is a "Model Derivative" under the Gemma Terms of Use.
 
-WriteRight-Lite.dmg bundles no model. On request it downloads
-`gemma-3-1b-it-Q4_K_M.gguf`, a quantized GGUF conversion of Google's
-`google/gemma-3-1b-it` published by Unsloth
-(https://huggingface.co/unsloth/gemma-3-1b-it-GGUF).
+WriteRight-Lite.dmg bundles no model. On request it, and the full app, download
+`writeright-gemma3-1b-gec-Q4_K_M.gguf` from the release `model-1b-1` of the
+WriteRight repository.
+
+  THIS FILE HAS BEEN MODIFIED. It is not Google's original model. It is a
+  version of Google's `google/gemma-3-1b-it` that the WriteRight author
+  fine-tuned for grammar correction and converted to quantized GGUF format.
+  The fine-tune started from the MLX conversion of that model published by
+  mlx-community (`mlx-community/gemma-3-1b-it-bf16`), which the file's own
+  metadata names as its base.
+  It is a "Model Derivative" under the Gemma Terms of Use.
 
 Your use of these model weights, whether bundled or downloaded, is subject to
 the use restrictions in Section 3.2 of the Gemma Terms of Use, including the
