@@ -24,8 +24,8 @@ public enum PlaygroundSamples {
 ///      examples, any other model with them. A reply that was cut off or is not a corrected version of the text is
 ///      thrown away (`usableText`).
 ///   5. What is about to be offered (the reply; where the typo fixer went first its text when
-///      there is no reply) goes through the check: the personal dictionary is put back and
-///      GrammarGuard goes through every change. Nothing is offered that did not pass it.
+///      there is no reply; for the larger measured model with the apostrophes it left out) goes
+///      through the check: the personal dictionary is put back and GrammarGuard goes through every change. Nothing is offered that did not pass it.
 ///
 /// Steps 3 and 5 ask the macOS spell checker and can take a moment for a long selection: they run
 /// off the caller's actor. Step 2 runs on the caller's actor (the typo fixer belongs to it).
@@ -79,6 +79,10 @@ public enum GrammarProofreader {
         /// The typo fixer does not go first, and is a second opinion on words of two and three letters
         /// ("wqs", "pwy"): there are too few letters to see how close two words are.
         var asksTheTypoFixerAboutShortWords: Bool { self == .measuredModel(.larger) }
+
+        /// The larger one leaves many an apostrophe out as it was left out ("i cant find it", "lets go home").
+        /// Where it did, the typo fixer's is put in, and the check judges it like any other change.
+        var takesApostrophesFromTheTypoFixer: Bool { self == .measuredModel(.larger) }
 
         /// How much the check lets the model change.
         public var latitude: GrammarGuard.Latitude {
@@ -173,6 +177,7 @@ public enum GrammarProofreader {
         }
 
         var fromModel: String?
+        var answered = false
         var latencyMs = 1
         // Both the text as typed and the text that would go out must have something to
         // proofread: nothing is ever offered for a text that has not, whatever comes back.
@@ -182,20 +187,31 @@ public enum GrammarProofreader {
         }
         if worthSending, sent.count >= 4, let answer = try await ask(sent, engine.asksWithExamples) {
             latencyMs = answer.latencyMs
+            answered = answer.finishReason != "length"
             fromModel = usableText(of: answer, sent: sent)
         }
 
         // What is about to be offered. Without a usable reply, the typo fixer's own repairs are
         // still offered where it went first; any other model has nothing to offer then.
-        let proposal: String
+        var aboutToOffer: String
         if let fromModel {
             // The model may have taken an apostrophe out again that stands beyond doubt
-            proposal = GrammarGuard.withCertainApostrophes(fromModel)
+            aboutToOffer = GrammarGuard.withCertainApostrophes(fromModel)
         } else if engine.typoFixerGoesFirst {
-            proposal = sent
+            aboutToOffer = sent
+        } else if engine.takesApostrophesFromTheTypoFixer, answered {
+            aboutToOffer = sent
         } else {
             return nil
         }
+        if engine.takesApostrophesFromTheTypoFixer {
+            // The typo fixer gets the few words that matter, one by one, and not the text
+            var fixes: [String: String] = [:]
+            for word in GrammarGuard.wordsWithoutTheirApostrophe(in: original) { fixes[word] = typoFixer(word) }
+            let reply = aboutToOffer, apostrophes = fixes
+            aboutToOffer = await offTheCallersActor { GrammarGuard.withApostrophesLeftOut(of: reply, fixes: apostrophes) }
+        }
+        let proposal = aboutToOffer
         guard proposal != original else { return nil }
 
         let latitude = engine.latitude

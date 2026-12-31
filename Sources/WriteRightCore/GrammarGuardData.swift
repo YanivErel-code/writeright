@@ -173,7 +173,7 @@ enum GrammarGuardData {
 
     /// Misspellings that stand between two confused words: "youre" is "your" with a letter too
     /// many or "you're" without its apostrophe. Only the sentence can tell which, so the check
-    /// leaves the word to the user.
+    /// leaves the word to the user, unless a measured model read it (`mayBeMeant`).
     static let betweenTwoConfusedWords: Set<String> = ["youre", "whos"]
 
     /// A negated helper verb typed without its apostrophe, and how it is spelt.
@@ -988,6 +988,20 @@ enum GrammarGuardData {
         "invite", "invited", "gave", "give", "hi", "hey", "hello", "dear", "bye",
     ]
 
+    /// "whos next", "whos home tonight": behind "who's", beside the words behind every contraction.
+    static let behindWhoIs: Set<String> = ["next", "back", "got", "home", "left", "online", "awake", "asleep", "alive", "sick", "first", "last", "new", "with", "to"]
+    /// "i know your busy", "what your doing": words that a clause with "you" follows.
+    static let beforeAClauseWithYou: Set<String> = [
+        "know", "bet", "say", "says", "said", "heard", "glad", "what", "where", "how", "why", "who", "everything", "whatever", "wait", "omg", "lol", "hey",
+    ]
+    /// In front of somebody who is named together with the writer: "with aitor and me", "it's aitor and I".
+    static let beforeANameAndI: Set<String> = ["with", "between", "for", "from", "me", "you", "him", "her", "it's", "its", "both", "that's"]
+    /// Things that are spoken of without an article: "lunch is ready", "is school open", "traffic was bad".
+    static let standsWithoutAnArticle: Set<String> = [
+        "breakfast", "brunch", "lunch", "dinner", "supper", "dessert", "coffee", "water", "school", "college", "church", "class", "work", "homework",
+        "practice", "traffic", "transport", "delivery", "service", "support", "weather", "music", "money", "laundry", "luggage", "medicine",
+    ]
+
     /// What follows "we're" and does not follow "were" at the start of a sentence.
     static let afterWeAre: Set<String> = [
         "unable", "able", "out", "not", "all", "sorry", "glad", "happy", "sure", "almost", "nearly", "still", "just", "also", "back", "done", "ready",
@@ -995,6 +1009,9 @@ enum GrammarGuardData {
     ]
     /// What follows "let's" beside a verb, and does not follow "lets".
     static let afterLetUs: Set<String> = ["just", "not", "all", "also", "both", "never", "please", "maybe", "start", "first", "always", "try", "see", "be"]
+
+    /// In front of "let's" inside a line: "ok lets go", "guys lets start". Not "and": "he grabs it and lets go".
+    static let beforeLetUs: Set<String> = ["ok", "okay", "so", "then", "yes", "yeah", "hey", "now", "well", "guys", "but", "please", "omg", "alright", "cool", "sure"]
 
     /// People who are spoken to or of without a name: "thanks everyone", "ask somebody".
     static let wordsForPeople: Set<String> = [

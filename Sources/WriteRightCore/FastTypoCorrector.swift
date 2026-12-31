@@ -756,7 +756,8 @@ public final class FastTypoCorrector {
         }
 
         // QWERTY first-character neighbor rescue for >= 5-char slips (e.g., "waulity" -> "quality", "wuestion" -> "question", "srite" -> "write")
-        if chosen == nil, word.count >= 5, let rescued = qwertyFirstKeyRescue(lower) {
+        // Not when a word nobody is offered is one slip away: "fuckign" is not "ducking".
+        if chosen == nil, word.count >= 5, close.unoffered.isEmpty, let rescued = qwertyFirstKeyRescue(lower) {
             chosen = rescued
         }
 

@@ -1091,7 +1091,9 @@ public enum GrammarGuard {
                 piece.leansOnItsNeighbours = verdict.reason == .wordForm || verdict.reason == .nearWord
                     || (verdict.reason == .confusable && grammarPair.contains(from.lower) && grammarPair.contains(verdict.word))
             }
-            piece.changes.append(Change(from: from.core, to: to.core, kept: verdict.kept, reason: verdict.reason))
+            // (the check may know the word better than the proposal: "you're" for "you gonna")
+            let word = verdict.kept && verdict.word != to.lower ? verdict.word : to.core
+            piece.changes.append(Change(from: from.core, to: word, kept: verdict.kept, reason: verdict.reason))
             // A dropped word keeps everything about it as typed, its capitals and marks included
             guard verdict.kept else {
                 piece.refusedGrammarChange = verdict.reason == .formNotCalledFor
@@ -1294,7 +1296,9 @@ public enum GrammarGuard {
         if proposed.contains("-"), !typed.contains("-") { return (false, "", .notAWord) }
         let proposedIsAnEverydayWord = Lexicon.shared.isKnown(proposed) || context.protectedWords.contains(proposed)
             || proposed == "i" || proposed.hasPrefix("i'")
-        guard proposedIsAnEverydayWord || Lexicon.shared.isKnown(straighten(to.core)) else {
+        // ("satuday" -> "saturday": the capital of a day is another question)
+        let isADayInSmallLetters = !context.kinds.isEmpty && (data.weekdays.contains(proposed) || data.months.contains(proposed))
+        guard proposedIsAnEverydayWord || isADayInSmallLetters || Lexicon.shared.isKnown(straighten(to.core)) else {
             return (false, "", .notAWord)
         }
         // A word the dictionary knows only with a capital is a name, a place, a day, a language.
@@ -1323,8 +1327,16 @@ public enum GrammarGuard {
                 if !misspeltProperWord { return (false, "", .protected) }
             }
         }
-        // "youre" is "your" or "you're": only the sentence can tell, and this check cannot read it
-        if data.betweenTwoConfusedWords.contains(from.lower) { return (false, "", .ambiguous) }
+        // "youre" is "your" or "you're": only the sentence can tell, and this check cannot read it. A
+        // measured model can, and what stands behind the word must not speak against its answer.
+        if data.betweenTwoConfusedWords.contains(from.lower) {
+            guard !context.kinds.isEmpty else { return (false, "", .ambiguous) }
+            if mayBeMeant(proposed, by: from.lower, at: i, context) { return (true, proposed, proposed.contains("'") ? .apostrophe : .confusable) }
+            // "who's phone is ringing": a noun and its verb behind it say that it is "whose"
+            let other = proposed == "who's" ? "whose" : proposed == "you're" ? "your" : ""
+            return itsNounDoesSomething(at: i, context) && mayBeMeant(other, by: from.lower, at: i, context)
+                ? (true, other, .confusable) : (false, "", .ambiguous)
+        }
         // A word the proposal took away somewhere else and put here was moved, not repaired
         if context.removedWords.contains(proposed) { return (false, "", .moved) }
 
@@ -1352,6 +1364,12 @@ public enum GrammarGuard {
             return (false, "", .wrongWordOfTheGroup)
         }
         if data.rareWordFor[from.lower]?.contains(proposed) == true { return (true, proposed, .confusable) }
+
+        // "your gonna be fine" -> "you gonna be fine": what is missing there is "you're". A measured model is
+        // given that word; any other is only kept from taking the last letter away.
+        if from.lower == "your", proposed == "you", youAreIsCalledFor(at: i, context) {
+            return context.kinds.isEmpty ? (false, "", .wrongWordOfTheGroup) : (true, "you're", .confusable)
+        }
 
         if data.areConfused(from.lower, proposed) {
             return groupWordFits(typed: from.lower, proposed: proposed, at: i, context)
@@ -1439,6 +1457,9 @@ public enum GrammarGuard {
         if cost > Slip.limit(for: from.lower), !isShortWithALetterLeftOut, !isTwoKeysAtOnce {
             return (false, "", .notClose)
         }
+        // "what a bicth of a day" -> "a batch": the spell checker keeps the word that was meant to itself. It has
+        // to be clearly nearer: "stond" is "stand", though "stoned" is a shade nearer.
+        if UnofferedWords.oneEditFrom(from.lower).contains(where: { Slip.cost(typed: from.lower, meant: $0) <= cost - Slip.doubled }) { return (false, "", .ambiguous) }
         guard context.suggestionListsLeft > 0 else { return (false, "", .tooManyLookups) }
         context.suggestionListsLeft -= 1
         let rivals = Lexicon.shared.suggestions(for: from.lower)
@@ -1553,7 +1574,7 @@ public enum GrammarGuard {
         case "you're", "they're", "who's":
             return standsBeforeWhatFollowsAContraction(i, context)
         case "we're":
-            return context.opensAClause(i) && standsBeforeWhatFollowsAContraction(i, context)
+            return context.opensAClause(i) && standsBeforeWhatFollowsAContraction(i, context) && !supposesSomething(at: i, context)
         case "we'll", "he'll", "she'll", "i'll", "let's":
             return context.opensAClause(i) && couldBeABaseVerb(next)
         case "i'd", "we'd", "she'd":
@@ -1562,6 +1583,23 @@ public enum GrammarGuard {
         default:
             return !data.contractionsThatAreWords.contains(token.lower)
         }
+    }
+
+    /// "Were the tickets to sell out, we would drive instead": formal for "if they were to". Not "were the
+    /// ones who would know", "were a bit late, sorry".
+    private static func supposesSomething(at i: Int, _ context: Context) -> Bool {
+        guard GrammarGuardData.articles.contains(context.word(i + 1)), context.a[i].trail.isEmpty else { return false }
+        let end = context.sentenceEnd(of: i)
+        guard i + 3 <= end else { return false }
+        // Typed small it is more often "we're": only "would" speaks against that ("were a small shop, we could use some help")
+        let isWritten = context.a[i].core.first?.isUppercase == true
+        if ((i + 3)...end).contains(where: {
+            (isWritten ? ["would", "could", "might", "should", "wouldn't", "couldn't"] : ["would", "wouldn't"]).contains(context.word($0))
+                && !["", "who", "that", "which", "and", "but", "or"].contains(context.wordBack($0))
+        }) { return true }
+        // "Were the tenant to leave": one noun, and what it would do. "Were the first to leave" has none.
+        return context.word(i + 3) == "to" && context.a[i + 1].trail.isEmpty && context.a[i + 2].trail.isEmpty && couldBeABaseVerb(context.word(i + 4))
+            && !["first", "last", "next", "only", "best", "ones", "one", "same"].contains(context.word(i + 2))
     }
 
     /// "your", "their", "its" where "you're", "they're", "it's" is meant: in front of a word that
@@ -1573,6 +1611,77 @@ public enum GrammarGuard {
         let next = context.word(i + 1)
         if GrammarGuardData.afterAContraction.contains(next) || isIngForm(next) { return true }
         return context.opensAClause(i) && context.endsAClause(i + 1)
+    }
+
+    /// "your gonna be fine", "i think your right": "your" with no noun behind it and no other verb than the one
+    /// that is missing. Not "could your not do that", "are your going", which ask, nor "your never know" and
+    /// "if your like it", which have their verb: "you" is right there.
+    private static func youAreIsCalledFor(at i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard context.a[i].trail.isEmpty, i + 1 < context.a.count else { return false }
+        let next = context.word(i + 1), previous = context.wordBack(i)
+        if data.questionVerbs.contains(previous) || data.questionOrOrderVerbs.contains(previous) || data.modals.contains(previous) { return false }
+        // Not "i need your going forward"
+        if ["gonna", "going", "supposed"].contains(next) {
+            return !data.placeWords.contains(previous) && !["need", "want", "get", "got", "keep", "see", "saw", "to", "of", "about"].contains(previous)
+        }
+        guard context.opensAClause(i) || data.opensAClauseWithoutAVerb.contains(previous) || data.beforeAClauseWithYou.contains(previous) else { return false }
+        if next == "like" { return false }
+        let saysHow = { (word: String) in data.afterAContraction.contains(word) && word != "like" || data.saysHowAThingIs.contains(word) || isIngForm(word) }
+        if next == "about" { return context.word(i + 2) == "to" }
+        // "your always late", and "your always say that"
+        if data.beforeAVerb.contains(next) || ["all", "both", "probably", "definitely", "absolutely"].contains(next) {
+            return next == "not" || context.a[i + 1].trail.isEmpty && saysHow(context.word(i + 2)) && !data.plainVerbs.contains(context.word(i + 2))
+        }
+        return isIngForm(next) || data.afterAContraction.contains(next) || context.endsAClause(i + 1) && saysHow(next)
+    }
+
+    /// "youre" as "you're" or "your", "whos" as "who's" or "whose". The two that say whose something is
+    /// need a noun behind them ("i got youre message", "whos bag is this"), and the contractions have none:
+    /// not "you're mom called", nor "who's phone is ringing".
+    private static func mayBeMeant(_ proposed: String, by typed: String, at i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let next = context.a[i].trail.isEmpty ? context.word(i + 1) : ""
+        let saysHow = data.afterAContraction.contains(next) || data.saysHowAThingIs.contains(next) || saysHowSomebodyIs(next)
+        let doesSomething = itsNounDoesSomething(at: i, context)
+        switch (typed, proposed) {
+        case ("youre", "you're"):
+            // "if youre tired is it ok", "everything youre told is wrong"; and not "thanks for you're help", "it's not you're fault"
+            let previous = context.wordBack(i)
+            return saysHow || isIngForm(next) || isPastForm(next) || data.notANoun.contains(next)
+                || !doesSomething && !data.beforeANoun.contains(previous) && !data.beForms.contains(previous) && previous != "not"
+        case ("youre", "your"):
+            return !context.endsAClause(i) && !next.isEmpty && !data.notANoun.contains(next) && !data.afterAContraction.contains(next) && !isIngForm(next)
+                && !(saysHow && context.endsAClause(i + 1))
+        case ("whos", "who's"):
+            if next.isEmpty { return false }
+            if isIngForm(next) || data.placeWords.contains(next) || data.possessives.contains(next) || data.wordsASubjectStartsWith.contains(next) { return true }
+            return (saysHow || data.behindWhoIs.contains(next) || isComparative(next)) && !doesSomething
+        case ("whos", "whose"):
+            return !context.endsAClause(i) && !next.isEmpty && !data.notANoun.contains(next) && !data.afterThere.contains(next) && !data.placeWords.contains(next)
+                && !isIngForm(next) && (!saysHow && !data.behindWhoIs.contains(next) || doesSomething)
+        default:
+            return false
+        }
+    }
+
+    /// "youre car is ...", "youre mom called", "whos turn is it": the word behind token `i` has its verb.
+    private static func itsNounDoesSomething(at i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard i + 2 < context.a.count, context.a[i].trail.isEmpty, context.a[i + 1].trail.isEmpty else { return false }
+        let verb = context.word(i + 2)
+        return data.beForms.contains(verb) || data.modals.contains(verb) || isPastForm(verb)
+            || ["has", "does", "do", "did", "wants", "needs", "says"].contains(verb)
+    }
+
+    /// "hungry", "tired", "available": a word that says how somebody is has one in "ly" beside it. A few
+    /// words for people have too ("friendly", "brotherly").
+    private static func saysHowSomebodyIs(_ word: String) -> Bool {
+        guard word.count >= 3, isPlainWord(word), !GrammarGuardData.withLyAnotherWord.contains(word), !GrammarGuardData.peopleOfAFamily.contains(word),
+              !GrammarGuardData.notANoun.contains(word)
+        else { return false }
+        let adverb = word.hasSuffix("y") ? word.dropLast() + "ily" : word.hasSuffix("le") ? word.dropLast() + "y" : word + "ly"
+        return Lexicon.shared.inBothDictionaries(String(adverb))
     }
 
     /// The text with "it's" where "its" stands in front of a word that says whose something is

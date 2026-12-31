@@ -80,6 +80,9 @@ extension GrammarGuard {
             guard !GrammarGuardData.onlyWhereTheSentenceShowsIt.contains(proposed),
                   !GrammarGuardData.grammarPairWords.contains(proposed)
             else { return nil }
+            // "its is too late" -> "it's is": one of the two is too many
+            if typed == "its", proposed == "it's", context.a[i].trail.isEmpty,
+               ["is", "was", "has", "does", "did"].contains(context.word(i + 1)) || GrammarGuardData.modals.contains(context.word(i + 1)) { return (true, "it", .confusable) }
             if typed.replacingOccurrences(of: "'", with: "") == proposed.replacingOccurrences(of: "'", with: "") {
                 guard context.kinds.contains(.apostrophe), contractionMayStand(typed: typed, proposed: proposed, at: i, context) else { return nil }
                 return (true, proposed, proposed.contains("'") ? .apostrophe : .confusable)
@@ -107,7 +110,9 @@ extension GrammarGuard {
                 return (true, proposed, .nearWord)
             }
             if context.kinds.contains(.smallWord), smallWordFits(typed: typed, proposed: proposed, at: i, context) { return (true, proposed, .nearWord) }
-            if context.kinds.contains(.otherWord), isOneSlipFromAnotherWord(typed, proposed) { return (true, proposed, .nearWord) }
+            if context.kinds.contains(.otherWord), isOneSlipFromAnotherWord(typed, proposed), !lacksWhatTheVerbTakes(i, proposed, context) {
+                return (true, proposed, .nearWord)
+            }
             return nil
 
         default:
@@ -169,6 +174,28 @@ extension GrammarGuard {
         else { return false }
         // "womans" is the plural of nothing
         return Lexicon.shared.inBothDictionaries(proposed)
+    }
+
+    /// "she mad at you" -> "she made at you", "he sad now" -> "he said now": the "is" was left out, and the word
+    /// says how somebody is. The verb would have what is made or said behind it: "he mad a mistake", "he sad it was late".
+    private static func lacksWhatTheVerbTakes(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let typed = context.a[i].lower, previous = context.wordBack(i)
+        guard isPastForm(proposed), !isPastForm(typed), Lexicon.shared.inBothDictionaries(typed + "ly") else { return false }
+        let next = context.a[i].trail.isEmpty ? context.word(i + 1) : ""
+        if ["at", "about"].contains(next) { return true }
+        // "it was mad in Italy", "the cake i mad was good": what is made stands in front
+        if data.beForms.contains(previous) || data.participleCallers.contains(previous) || data.determiners.contains(context.wordBack(i, 3)) { return false }
+        if proposed == "said" {
+            return !data.wordsASubjectStartsWith.contains(next) && !["there", "yes", "no", "hi", "hello", "sorry", "thanks", "something", "nothing", "anything"].contains(next)
+        }
+        if data.determiners.contains(next) && next != "that" || data.objectPronouns.contains(next) || data.possessives.contains(next) || data.numberWords.contains(next)
+            || ["it", "sure", "up", "many", "everyone", "everybody"].contains(next) || next.hasSuffix("thing")
+            || next == "so" && ["many", "much"].contains(context.word(i + 2)) { return false }
+        // "she mad dinner", and not "she mad now", "he mad bro", "he mad cause i forgot"
+        return next.isEmpty || ["cause", "cos", "coz", "bc"].contains(next) || data.notANoun.contains(next) || data.clauseOpeners.contains(next) || data.whenItIsDone.contains(next)
+            || data.placeWords.contains(next) || data.wordsForPeople.contains(next) || data.shortForms.contains(next) || data.afterAContraction.contains(next)
+            || next.hasSuffix("ly") || !Lexicon.shared.inBothDictionaries(next)
     }
 
     /// "colour" and "color", "travelled" and "traveled", "practise" and "practice": one word, written
@@ -375,6 +402,50 @@ extension GrammarGuard {
         }
     }
 
+    // MARK: An apostrophe the model left out
+
+    /// The words of `text` that are written with an apostrophe and stand there without, each once.
+    static func wordsWithoutTheirApostrophe(in text: String) -> Set<String> {
+        let data = GrammarGuardData.self
+        return Set(tokenize(text).prefix(mostWordsOfAText).filter {
+            data.contractionsWithoutApostrophe[$0.lower] != nil && ($0.lower == "lets" || !data.contractionsThatAreWords.contains($0.lower))
+        }.map(\.core))
+    }
+
+    /// `reply` with the apostrophes that were left out in the text and are missing still: those the typo fixer is
+    /// sure of (`fixes`, what it makes of the words of the text: "cant", "im", "wheres"), and "lets" where a
+    /// sentence opens with it and a verb follows. The check has the last word on each of them.
+    static func withApostrophesLeftOut(of reply: String, fixes: [String: String]) -> String {
+        guard !fixes.isEmpty else { return reply }
+        let data = GrammarGuardData.self
+        let tokens = tokenize(reply)
+        var text = "", changed = false
+        for (k, token) in tokens.enumerated() {
+            var core = token.core
+            let next = token.trail.isEmpty && k + 1 < tokens.count ? tokens[k + 1].lower : ""
+            let after = !next.isEmpty && tokens[k + 1].trail.isEmpty && k + 2 < tokens.count ? tokens[k + 2].lower : ""
+            if let meant = data.contractionsWithoutApostrophe[token.lower], let fixed = fixes[token.core], straightened(fixed).lowercased() == meant,
+               // "youre" is "your" as well: only where no noun follows
+               token.lower != "youre" || data.afterAContraction.contains(next) || data.saysHowAThingIs.contains(next) || isIngForm(next)
+            {
+                // The typo fixer saw the word alone and took it for the start of a sentence
+                core = meant.hasPrefix("i'") ? capitalisingFirstLetter(meant) : matchingCapitals(of: token.core, in: meant)
+            } else if token.lower == "lets", fixes[token.core] != nil,
+                      // "lets grab a coffee", and not "lets staff swap shifts"
+                      data.plainVerbs.contains(next) || data.afterLetUs.contains(next)
+                        || couldBeABaseVerb(next) && (after.isEmpty || data.determiners.contains(after) || data.timeAdverbs.contains(after) || ["it", "out", "up", "off"].contains(after)),
+                      k == 0 || tokens[k - 1].trail.contains(where: { ".!?,:;".contains($0) }) || token.gap.contains(where: \.isNewline)
+                        || data.beforeLetUs.contains(tokens[k - 1].lower)
+            {
+                // "ok lets go", and not "he grabs it and lets go"
+                core = matchingCapitals(of: token.core, in: "let's")
+            }
+            changed = changed || core != token.core
+            text += token.gap + token.lead + core + token.trail
+        }
+        return changed ? text : reply
+    }
+
     // MARK: A space that is missing
 
     /// "waitfor" -> "wait for". One of the two is a small word that names of machines, firms and
@@ -450,7 +521,8 @@ extension GrammarGuard {
     }
 
     /// `fixed` (what the typo fixer made of `original`) with those words as they were typed that
-    /// may be two words without their space: "oftea", which the fixer took for "often".
+    /// may be two words without their space: "oftea", which the fixer took for "often". And a misspelt day
+    /// it put a hyphen into: "wens-day".
     static func leavingRunTogetherWords(of original: String, in fixed: String) -> String {
         guard original != fixed else { return fixed }
         let typed = original.split(whereSeparator: \.isWhitespace)
@@ -459,7 +531,7 @@ extension GrammarGuard {
         var result = "", place = fixed.startIndex
         for (was, isNow) in zip(typed, now) {
             result += fixed[place..<isNow.startIndex]
-            result += was.lowercased() != isNow.lowercased() && mayBeTwoWords(core(of: was)) ? was : isNow
+            result += was.lowercased() != isNow.lowercased() && (mayBeTwoWords(core(of: was)) || isNow.contains("-") && isAMisspeltDay(core(of: was))) ? was : isNow
             place = isNow.endIndex
         }
         return result + fixed[place...]
@@ -703,7 +775,10 @@ extension GrammarGuard {
     private static func isACompoundOfItsOwn(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
         let typed = context.a[i].lower
         guard isPlainWord(typed), !typed.contains("'"), !typed.contains("-"), !Lexicon.shared.isKnown(typed),
-              FastTypoCorrector.damerauLevenshteinDistance(typed, proposed) > 1
+              FastTypoCorrector.damerauLevenshteinDistance(typed, proposed) > 1,
+              // "wensday" is not made of "wens" and "day", nor "dosent" of "dose"
+              !isADayMisspelt(typed, proposed),
+              !(proposed.contains("'") && FastTypoCorrector.damerauLevenshteinDistance(typed, proposed.replacingOccurrences(of: "'", with: "")) == 1)
         else { return false }
         return typed.indices.dropFirst(3).dropLast(2).contains {
             Lexicon.shared.inBothDictionaries(String(typed[..<$0])) && Lexicon.shared.inBothDictionaries(String(typed[$0...]))
@@ -723,22 +798,63 @@ extension GrammarGuard {
 
     /// "ask daan or sanne", "thanks bence, that helps", "teun has the car", "we met joost at noon", "aitor and
     /// i": a word nobody knows where somebody is named is the name, small letter or not. A small word
-    /// that every text is made of is meant all the same ("we met yoru cousin").
+    /// that every text is made of is meant all the same ("we met yoru cousin"), and so is a word that
+    /// is plain to see through its slip ("tommorow works", `isAWordMisspelt`).
     private static func isSomebodyNamed(_ i: Int, _ proposed: String, _ reason: Reason, _ context: Context) -> Bool {
         let data = GrammarGuardData.self
         let token = context.a[i]
         guard reason == .spelling, token.core == token.lower, token.core.count >= 3, !isASmallWordForSure(proposed) else { return false }
         let next = token.trail.isEmpty ? context.word(i + 1) : "", previous = context.wordBack(i)
+        if isAWordMisspelt(token.lower, proposed, before: next) { return false }
         if data.verbsWithAPerson.contains(previous) { return true }
         // "lunch with teun at noon": alone behind "with"
         if previous == "with", token.core.count <= 4, next.isEmpty || data.placeWords.contains(next) || ["and", "or"].contains(next) { return true }
-        // "aitor and i are late", and "my borther and i"
-        if next == "and", ["i", "me"].contains(context.word(i + 2)), !data.determiners.contains(previous) { return true }
+        // "is it teun or his brother", "joost and her cousin"
+        if ["and", "or"].contains(next), !data.determiners.contains(previous), data.possessives.contains(context.word(i + 2)),
+           data.peopleOfAFamily.contains(context.word(i + 3)) || data.wordsForPeople.contains(context.word(i + 3)) { return true }
+        // "aitor and i are late", "can aitor and i come", "it's for aitor and me"; and not "my borther and i",
+        // "the soup was tasteles and i left", "it was so noisey and i left"
+        let saysHowMuch = previous == "so" && (data.beForms.contains(context.wordBack(i, 2)) || data.saysHowItIs.contains(context.wordBack(i, 2)))
+        if next == "and", ["i", "me"].contains(context.word(i + 2)), !saysHowMuch,
+           context.opensAClause(i) || data.beforeANameAndI.contains(previous) || data.timeAdverbs.contains(previous)
+            || data.verbsAQuestionStartsWith.contains(previous) && context.isSentenceStart(i - 1) { return true }
         // "did nadav call", "is teun your cousin"
         if data.verbsAQuestionStartsWith.contains(previous), context.isSentenceStart(i - 1), !next.isEmpty { return true }
         // "joost wants the window seat", and not "that tabel is wobbly"
-        guard context.opensAClause(i), !(previous == "that" && context.isSentenceStart(i - 1)) else { return false }
+        guard context.opensAClause(i), !saysHowMuch, !(previous == "that" && context.isSentenceStart(i - 1)) else { return false }
         return data.beForms.contains(next) || data.modals.contains(next) || data.whatNamesDo.contains(next) || isPastForm(next)
+    }
+
+    /// "tommorow works for me", "is dinenr ready", "ask custmers to wait": a misspelt word where a name could
+    /// stand as well. Names come first, so what was typed has to be the word with one slip in it, from its
+    /// first letter to its last ("fabrice" is not "fabric", nor "modesto" "modest"), and either too long
+    /// for a chance likeness or a word that can stand there without an article: "bastion is late" is no sentence.
+    private static func isAWordMisspelt(_ typed: String, _ proposed: String, before next: String) -> Bool {
+        if isADayMisspelt(typed, proposed) { return true }
+        // "Joost's bike" belongs to somebody, and so does whatever has an "'s"; "Tommorow's meeting" belongs to a day
+        if typed.hasSuffix("'s"), proposed.hasSuffix("'s") { return isADayMisspelt(String(typed.dropLast(2)), String(proposed.dropLast(2))) }
+        guard typed.count >= 5, !typed.contains("-"), !typed.contains("'"), !proposed.contains("'"), FastTypoCorrector.damerauLevenshteinDistance(typed, proposed) == 1,
+              typed.first == proposed.first, typed.last == proposed.last || isSwap(typed, proposed)
+        else { return false }
+        // Two letters that changed places in a word of six and more make no name ("weekned")
+        if typed.count >= 8 || typed.count >= 6 && isSwap(typed, proposed) { return true }
+        if GrammarGuardData.standsWithoutAnArticle.contains(proposed) || isIngForm(proposed) { return true }
+        // "studants are", and "petros is"
+        return typed.count >= 6 && isPluralLooking(proposed) && !["is", "was", "has", "does", "and"].contains(next) && !next.hasSuffix("s")
+    }
+
+    /// "wensday", "tommorow", "febuary": the day or the month with letters missing, doubled or in another
+    /// order. "sundar" and "augusto" have a letter that Sunday and August have not: somebody's name.
+    private static func isADayMisspelt(_ typed: String, _ proposed: String) -> Bool {
+        let data = GrammarGuardData.self
+        guard typed.count >= 5, typed.first == proposed.first,
+              data.weekdays.contains(proposed) || data.months.contains(proposed) || ["today", "tomorrow", "tonight", "yesterday"].contains(proposed)
+        else { return false }
+        return Set(typed).isSubset(of: proposed) || typed.last == proposed.last && Slip.cost(typed: typed, meant: proposed) <= Slip.oneSlip
+    }
+
+    private static func isAMisspeltDay(_ typed: String) -> Bool {
+        !GrammarGuardData.weekdays.contains(typed) && GrammarGuardData.weekdays.contains { isADayMisspelt(typed, $0) }
     }
 
     private static func isASmallWordForSure(_ word: String) -> Bool {
@@ -782,6 +898,8 @@ extension GrammarGuard {
             // "Elif" is a word to some dictionaries: one that becomes a different word counts too
             return reason == .nearWord && standsLikeAName(i, context)
         }
+        // "Tommorow works for me."
+        if isAWordMisspelt(token.lower, proposed, before: token.trail.isEmpty ? context.word(i + 1) : "") { return false }
         if FastTypoCorrector.damerauLevenshteinDistance(token.lower, proposed) > 1 { return true }
         if proposed.hasSuffix("ly") || token.trail.hasPrefix(",") && data.wordsBeforeAComma.contains(proposed) { return false }
         return standsLikeAName(i, context)
