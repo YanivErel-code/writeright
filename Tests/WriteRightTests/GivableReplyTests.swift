@@ -10,11 +10,16 @@ final class GivableReplyTests: XCTestCase {
         let port: Int
         private let listener: Int32
         private let answer: String
+        private let staysOpen: Bool
         private let done = DispatchSemaphore(value: 0)
+        private let hungUp = DispatchSemaphore(value: 0)
         private var received = Data()
 
-        init(answer: String) throws {
+        /// - Parameter staysOpen: does not end the connection behind the answer, like a server that has
+        ///   more to say.
+        init(answer: String, staysOpen: Bool = false) throws {
             self.answer = answer
+            self.staysOpen = staysOpen
             listener = socket(AF_INET, SOCK_STREAM, 0)
             var address = sockaddr_in()
             address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -42,9 +47,26 @@ final class GivableReplyTests: XCTestCase {
             }
             let bytes = Array(answer.utf8)
             _ = write(connection, bytes, bytes.count)
+            done.signal()
+            if staysOpen {
+                while read(connection, &buffer, buffer.count) > 0 {}
+                hungUp.signal()
+            }
             close(connection)
             close(listener)
+        }
+
+        /// Whether the one who asked closes the connection in the next five seconds.
+        func isHungUpOn() -> Bool {
+            hungUp.wait(timeout: .now() + 5) == .success
+        }
+
+        /// What stands in front of the body, in small letters.
+        func head() throws -> [String] {
+            XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
             done.signal()
+            return String(decoding: received, as: UTF8.self).lowercased().components(separatedBy: "\r\n\r\n")[0]
+                .components(separatedBy: "\r\n")
         }
 
         /// The body, once all of it has come.
@@ -100,6 +122,54 @@ final class GivableReplyTests: XCTestCase {
         let answer = try await GivableReply().reply(to: "The boxes is still here.", port: server.port, apiKey: "k", includeFewShot: false)
         XCTAssertEqual(answer.content, "The boxes are — still “here”.")
         XCTAssertEqual(answer.finishReason, "stop")
+    }
+
+    /// README promises that these requests never go through a proxy.
+    ///
+    /// Fails without: each of these settings, and the key that goes with the question.
+    func testGoesToTheOwnServerOnlyAndNotForEver() async throws {
+        let settings = GivableReply(timeoutSeconds: 7).session.configuration
+        let proxies = settings.connectionProxyDictionary
+        XCTAssertNotNil(proxies, "nil means: use the system's proxies")
+        XCTAssertEqual(proxies?.count, 0)
+        XCTAssertNil(settings.urlCache)
+        XCTAssertEqual(settings.timeoutIntervalForRequest, 7)
+        XCTAssertEqual(settings.timeoutIntervalForResource, 10)
+
+        let server = try OneRequest(answer: "HTTP/1.1 500 no\r\nConnection: close\r\n\r\n")
+        _ = try? await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "Key-of-this-start", includeFewShot: false)
+        XCTAssertTrue(try server.head().contains("authorization: bearer key-of-this-start"))
+    }
+
+    /// llama-server goes on until nobody is connected any more.
+    ///
+    /// This holds the outcome: on the macOS it was written on, the system closes the connection by itself
+    /// when nobody reads on, and `reply` does not rely on that.
+    ///
+    /// Fails without: the connection being closed, however the reply ended.
+    func testNothingIsLeftRunning() async throws {
+        let beginning = #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"The boxes "}}]}"#
+        let endings = [
+            Self.pieces([beginning, #"data: {"error":{"code":500,"message":"out of memory"}}"#]),
+            Self.pieces(["{}"], status: "503 Service Unavailable"),
+            Self.pieces([beginning, #"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}"#, "data: [DONE]"])
+        ]
+        let asking = GivableReply()
+        for answer in endings {
+            let server = try OneRequest(answer: answer, staysOpen: true)
+            _ = try? await asking.reply(to: "The boxes is here.", port: server.port, apiKey: "k", includeFewShot: false)
+            XCTAssertTrue(server.isHungUpOn(), answer)
+        }
+
+        // Given up in the middle of a reply.
+        let server = try OneRequest(answer: Self.pieces([beginning]), staysOpen: true)
+        let port = server.port
+        let request = Task { try await asking.reply(to: "The boxes is here.", port: port, apiKey: "k", includeFewShot: false) }
+        _ = try server.head()
+        request.cancel()
+        XCTAssertTrue(server.isHungUpOn())
+        if case .success(let answer) = await request.result { XCTFail("taken for an answer: \(answer)") }
+        withExtendedLifetime(asking) {}
     }
 
     /// Half a reply would be offered as the person's text with its end missing.

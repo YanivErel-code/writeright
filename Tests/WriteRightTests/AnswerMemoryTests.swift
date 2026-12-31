@@ -64,6 +64,116 @@ final class AnswerMemoryTests: XCTestCase {
         server = nil
         verdict = .unavailable
         XCTAssertEqual(choose("a new"), .unavailable)
+    }
+
+    /// Fails without: the bound, and `forget`.
+    func testAJudgeRemembersAFewAnswersAndForgetsThem() {
+        var asked: [String] = []
+        let judge = RememberingWordJudge(
+            ScriptedJudge { _, before in asked.append(before); return .notSure },
+            server: { .init(port: 1, apiKey: "k") }
+        )
+        func choose(_ number: Int) { _ = judge.choose(among: ["piece", "peace"], after: "slice number \(number) is a") }
+        for number in 1...100 { choose(number) }
+        XCTAssertEqual(asked.count, 100)
+        for number in 61...100 { choose(number) }
+        XCTAssertEqual(asked.count, 100, "the last 40 are known")
+        choose(60)
+        XCTAssertEqual(asked.count, 101, "no more than 40 are kept")
         judge.forget()
+        choose(100)
+        XCTAssertEqual(asked.count, 102)
+    }
+}
+
+/// Which answers of a sentence check are kept (`SentenceAnswers`).
+@MainActor
+final class SentenceAnswersTests: XCTestCase {
+    private let answers = SentenceAnswers()
+    private var asked = 0
+
+    private func conditions(
+        _ engine: GrammarProofreader.Engine = .measuredModel(.small), key: String = "first start",
+        words: Set<String> = [], ignored: Set<String> = []
+    ) -> SentenceAnswers.Conditions {
+        .init(engine: engine, serverKey: key, personalDictionary: words, ignoredWords: ignored)
+    }
+
+    /// Asks as the app does.
+    private func answer(
+        _ text: String, under conditions: SentenceAnswers.Conditions? = nil,
+        found: String? = "better", mayGetBetter: Bool = false, mayKeep: Bool = true
+    ) async throws -> String? {
+        try await answers.answer(
+            to: text, under: conditions ?? self.conditions(), mayKeep: { mayKeep },
+            find: {
+                asked += 1
+                let result = found.map { GrammarCheckResult(original: text, corrected: $0, latencyMs: 40) }
+                return (result, mayGetBetter)
+            }
+        )?.corrected
+    }
+
+    /// The server was late for a word, or busy with a Fix Now: the word stayed as it was, and there was
+    /// nothing to offer. The next look at the same text has to find out again.
+    ///
+    /// Fails without: `mayGetBetter`.
+    func testAnAnswerMadeWithoutTheModelIsNotKept() async throws {
+        let text = "she cut the cake and gave me the biggest peece"
+        var offer = try await answer(text, found: nil, mayGetBetter: true)
+        XCTAssertNil(offer)
+        XCTAssertEqual(answers.count, 0)
+        offer = try await answer(text, found: "piece")
+        XCTAssertEqual(offer, "piece")
+        offer = try await answer(text, found: "never asked for")
+        XCTAssertEqual(offer, "piece")
+        XCTAssertEqual(asked, 2)
+
+        // Nothing to offer is kept when the model was heard.
+        _ = try await answer("All is well.", found: nil)
+        offer = try await answer("All is well.")
+        XCTAssertNil(offer)
+        XCTAssertEqual(asked, 3)
+    }
+
+    /// Fails without: asking `mayKeep` when the answer has come, and `isCancelled` at that moment.
+    func testNothingIsKeptOfACheckThatEndsAfterCheckingWasSwitchedOff() async throws {
+        let offer = try await answer("we was late", mayKeep: false)
+        XCTAssertEqual(offer, "better", "it is used, for a Fix Now without suggestions")
+        XCTAssertEqual(answers.count, 0)
+
+        let givenUp = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await answer("we was late")
+        }
+        _ = try await givenUp.value
+        XCTAssertEqual(answers.count, 0)
+        _ = try await answer("we was late")
+        XCTAssertEqual(answers.count, 1)
+        answers.forget()
+        XCTAssertEqual(answers.count, 0)
+    }
+
+    /// Fails without: each of the four conditions.
+    func testAnAnswerHoldsForOneModelOneStartAndTheSameWords() async throws {
+        let others = [
+            conditions(.appleIntelligence), conditions(.measuredModel(.larger)), conditions(key: "second start"),
+            conditions(words: ["tej"]), conditions(ignored: ["tej"]),
+        ]
+        for other in others {
+            answers.forget()
+            asked = 0
+            _ = try await answer("is tej here")
+            _ = try await answer("is tej here", under: other)
+            XCTAssertEqual(asked, 2, "\(other)")
+            XCTAssertEqual(answers.count, 1)
+        }
+    }
+
+    /// Fails without: the bound. README names it.
+    func testOnlyTheLastEightTextsAreKept() async throws {
+        for number in 1...20 { _ = try await answer("sentence number \(number)") }
+        XCTAssertEqual(answers.count, 8)
+        XCTAssertTrue(try RepositoryFiles.text(of: "README.md").contains("the last 8 checked texts with their answers, the last 40 answers about a mistyped word"))
     }
 }

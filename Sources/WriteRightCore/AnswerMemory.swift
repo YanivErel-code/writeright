@@ -45,6 +45,65 @@ public struct AnswerMemory<Conditions: Equatable, Question: Hashable, Answer> {
     }
 }
 
+/// The answers to the last few texts that were checked: what each of them holds under, and which of
+/// them are kept at all.
+@MainActor
+public final class SentenceAnswers {
+    /// An answer holds for one model, one start of it, and the same words to be left alone.
+    public struct Conditions: Equatable {
+        public let engine: GrammarProofreader.Engine
+        /// Another one after every start of the server.
+        public let serverKey: String
+        public let personalDictionary: Set<String>
+        /// The words whose fix the person took back, until WriteRight is quit.
+        public let ignoredWords: Set<String>
+
+        public init(
+            engine: GrammarProofreader.Engine,
+            serverKey: String,
+            personalDictionary: Set<String>,
+            ignoredWords: Set<String>
+        ) {
+            self.engine = engine
+            self.serverKey = serverKey
+            self.personalDictionary = personalDictionary
+            self.ignoredWords = ignoredWords
+        }
+    }
+
+    public static let capacity = 8
+    private var memory = AnswerMemory<Conditions, String, GrammarCheckResult?>(capacity: capacity)
+
+    public init() {}
+
+    public var count: Int { memory.count }
+
+    /// The answer to `text`: the one that is known, or the one `find` comes back with.
+    /// - Parameters:
+    ///   - mayKeep: asked when the answer has come: whether checking is still on, and these are still
+    ///     the conditions. While the model worked, either may have changed.
+    ///   - find: looks for a new answer, and says whether the next one may be better because the model
+    ///     could not be asked about a word. Such an answer is used and not kept: kept, it would come
+    ///     back for this text after the model is free again, even when somebody asks for a check.
+    public func answer(
+        to text: String,
+        under conditions: Conditions,
+        mayKeep: () -> Bool,
+        find: () async throws -> (answer: GrammarCheckResult?, mayGetBetter: Bool)
+    ) async throws -> GrammarCheckResult? {
+        if let known = memory.answer(to: text, under: conditions) { return known }
+        let found = try await find()
+        if !found.mayGetBetter, !Task.isCancelled, mayKeep() {
+            memory.remember(found.answer, to: text, under: conditions)
+        }
+        return found.answer
+    }
+
+    public func forget() {
+        memory.forget()
+    }
+}
+
 /// Remembers what a judge said about a word in a sentence.
 ///
 /// The instant typo fixer goes over a whole sentence each time that is checked, and puts the same

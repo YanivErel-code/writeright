@@ -845,7 +845,8 @@ final class WordLearningTests: XCTestCase {
         let asked = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func inspectFocusedField(", to: "sentenceCheck.begin("))
         XCTAssertTrue(asked.contains("let justPutBack = learner.wordsJustPutBack(in: buffer)"))
         XCTAssertTrue(code.contains("try await self?.proofreadText(sentence, leavingAlone: justPutBack, isTypingCheck: true)"))
-        XCTAssertTrue(code.contains("let personalDictionary = settings.personalDictionary.union(leavingAlone)"))
+        XCTAssertTrue(code.contains("personalDictionary: settings.personalDictionary.union(leavingAlone),"))
+        XCTAssertTrue(code.contains("let personalDictionary = conditions.personalDictionary"))
 
         // The message that says a word was learned comes up while the person types. The check
         // that follows a pause, and Return, leave it on screen.

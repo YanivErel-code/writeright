@@ -46,16 +46,10 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     private var permissionTimer: Timer?
     /// The check of the sentence that is typed or clicked into: when it asks, and when it shows.
     private let sentenceCheck = SentenceCheck()
-    /// Under what an answer of the model holds.
-    private struct Conditions: Equatable {
-        let engine: GrammarProofreader.Engine
-        /// Another one after every start of the server.
-        let serverKey: String
-        let personalDictionary: Set<String>
-    }
-    private var answers = AnswerMemory<Conditions, String, GrammarCheckResult?>(capacity: 8)
+    private let answers = SentenceAnswers()
     private var appObserver: NSObjectProtocol?
     private var pauseObserver: AnyCancellable?
+    private var answersObserver: AnyCancellable?
     private var globalScrollMonitor: Any?
     private var localScrollMonitor: Any?
     private var lastStandingSkipNote: [SkipReason: Date] = [:]
@@ -113,9 +107,14 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             }
         }
 
-        pauseObserver = settings.$isEnabled.combineLatest(settings.$ignoredApps)
+        pauseObserver = settings.$isEnabled.combineLatest(settings.$ignoredApps, settings.$floatingGrammarPill)
             .receive(on: DispatchQueue.main) // they are published before they are set
-            .sink { [weak self] _, _ in self?.tellListenerWhetherPaused() }
+            .sink { [weak self] _, _, _ in self?.tellListenerWhetherPaused() }
+        // Another dictionary, another model or another start of it: the answers so far hold no more.
+        answersObserver = settings.$personalDictionary.map { _ in () }
+            .merge(with: llamaManager.$state.removeDuplicates().map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.forgetAnswers() }
 
         globalScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -217,8 +216,6 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             keyTap = KeyTap(client: self)
             isTapActive = keyTap != nil
         } else if !trusted && keyTap != nil {
-            giveUpCheck()
-            forgetAnswers()
             floatingPill.hideAll()
             teardownTap()
         } else if trusted, let keyTap, !keyTap.isEnabled {
@@ -238,7 +235,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     private func tellListenerWhetherPaused() {
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         keyTap?.setPaused(!settings.isEnabled || settings.isAppIgnored(front))
-        if !settings.isEnabled || !settings.floatingGrammarPill { forgetAnswers() }
+        if !mayKeepAnswers {
+            // First the check: its answer would come after the others are gone.
+            giveUpCheck()
+            forgetAnswers()
+        }
     }
 
     private var hiddenTypingWatch = HiddenTypingWatch()
@@ -786,48 +787,73 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         leavingAlone: Set<String> = [],
         isTypingCheck: Bool = false
     ) async throws -> GrammarCheckResult? {
-        let personalDictionary = settings.personalDictionary.union(leavingAlone)
+        if isTypingCheck { try await judgeAccess.untilFreeForATypingCheck() }
+        // Checking may be switched off while the model works, and a Fix Now works without suggestions.
+        defer { if !mayKeepAnswers { forgetAnswers() } }
+        let conditions = try answerConditions(leavingAlone: leavingAlone)
+        return try await answers.answer(
+            to: text,
+            under: conditions,
+            mayKeep: { mayKeepAnswers && conditions == (try? answerConditions(leavingAlone: leavingAlone)) },
+            find: { try await newAnswer(to: text, under: conditions, isTypingCheck: isTypingCheck) }
+        )
+    }
+
+    /// The engine that is in use, and what else an answer depends on.
+    private func answerConditions(leavingAlone: Set<String>) throws -> SentenceAnswers.Conditions {
         let withApple = llamaManager.isUsingAppleIntelligence
         // Only ever send text to the server process this app started and is still running
         guard withApple || llamaManager.isServing else { throw ModelNotRunning() }
-        let serverPort = llamaManager.port
-        let serverKey = withApple ? "" : llamaManager.apiKey
-        let engine: GrammarProofreader.Engine = withApple
-            ? .appleIntelligence
-            : .localModel(served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel)
-        let conditions = Conditions(engine: engine, serverKey: serverKey, personalDictionary: personalDictionary)
-        if let known = answers.answer(to: text, under: conditions) { return known }
+        return SentenceAnswers.Conditions(
+            engine: withApple
+                ? .appleIntelligence
+                : .localModel(served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel),
+            serverKey: withApple ? "" : llamaManager.apiKey,
+            personalDictionary: settings.personalDictionary.union(leavingAlone),
+            ignoredWords: corrector.sessionIgnoredWords
+        )
+    }
 
-        let result: GrammarCheckResult?
-        if withApple {
+    /// - Returns: the suggestion, and whether the next one for this text may be better.
+    private func newAnswer(
+        to text: String,
+        under conditions: SentenceAnswers.Conditions,
+        isTypingCheck: Bool
+    ) async throws -> (answer: GrammarCheckResult?, mayGetBetter: Bool) {
+        let personalDictionary = conditions.personalDictionary
+        if conditions.engine == .appleIntelligence {
             appleEngine.prewarmStandby()
-            result = try await appleEngine.proofread(text, personalDictionary: personalDictionary)
-        } else {
-            let corrector = self.corrector
-            let localModel = self.localModel
-            let judgeAccess = self.judgeAccess
-            // Every step from here to the suggestion (the typo fixer first for the bundled model,
-            // what is sent and how, the check of the reply) is GrammarProofreader.suggestion.
-            result = try await GrammarProofreader.suggestion(
-                for: text,
-                engine: engine,
-                personalDictionary: personalDictionary,
-                // This sentence is on its way to the model in any case, so the fixer may ask it about a
-                // word of it, whatever the switch for suggestions says.
-                typoFixer: { typed in
-                    judgeAccess.whileCleaningForProofread {
-                        GrammarProofreader.typoFixed(typed, by: corrector, personalDictionary: personalDictionary)
-                    }
-                },
-                ask: { sent, withExamples in
-                    try await judgeAccess.whileProofreading(isTypingCheck: isTypingCheck) {
-                        try await localModel.reply(to: sent, port: serverPort, apiKey: serverKey, includeFewShot: withExamples)
-                    }
-                }
-            )
+            return (try await appleEngine.proofread(text, personalDictionary: personalDictionary), false)
         }
-        answers.remember(result, to: text, under: conditions)
-        return result
+        let corrector = self.corrector
+        let localModel = self.localModel
+        let judgeAccess = self.judgeAccess
+        let serverPort = llamaManager.port
+        // Without one the fixer never asks about a word, and then no answer is better than this one.
+        let hasWordJudge = llamaManager.wordJudgeEndpoint != nil
+        var mayGetBetter = false
+        // Every step from here to the suggestion (the typo fixer first for the bundled model,
+        // what is sent and how, the check of the reply) is GrammarProofreader.suggestion.
+        let result = try await GrammarProofreader.suggestion(
+            for: text,
+            engine: conditions.engine,
+            personalDictionary: personalDictionary,
+            // This sentence is on its way to the model in any case, so the fixer may ask it about a
+            // word of it, whatever the switch for suggestions says.
+            typoFixer: { typed in
+                let before = corrector.wordsWithoutAnswer
+                defer { if hasWordJudge, corrector.wordsWithoutAnswer != before { mayGetBetter = true } }
+                return judgeAccess.whileCleaningForProofread {
+                    GrammarProofreader.typoFixed(typed, by: corrector, personalDictionary: personalDictionary)
+                }
+            },
+            ask: { sent, withExamples in
+                try await judgeAccess.whileProofreading(isTypingCheck: isTypingCheck) {
+                    try await localModel.reply(to: sent, port: serverPort, apiKey: conditions.serverKey, includeFewShot: withExamples)
+                }
+            }
+        )
+        return (result, mayGetBetter)
     }
 
     /// Nothing of the check under way is shown any more, its request is cancelled, and the model is
@@ -835,6 +861,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     func giveUpCheck() {
         sentenceCheck.giveUp()
         judgeAccess.giveUpTypingCheck()
+    }
+
+    /// Only while the text somebody types is checked in any case.
+    private var mayKeepAnswers: Bool {
+        isAccessibilityGranted && settings.isEnabled && settings.floatingGrammarPill
     }
 
     /// The last answers hold sentences somebody wrote. Nothing of them stays once checking is off.

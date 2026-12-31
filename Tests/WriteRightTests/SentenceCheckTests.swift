@@ -35,8 +35,13 @@ final class HandClock {
             }
             await settle()
         }
-        now = end
+        now = max(now, end)
         await settle()
+    }
+
+    /// Something keeps the thread for this long. What is due meanwhile happens after it.
+    func spend(_ seconds: TimeInterval) {
+        now += seconds
     }
 
     /// Lets everything run that can run without the clock.
@@ -62,6 +67,8 @@ final class SentenceCheckTests: XCTestCase {
         var modelTime: TimeInterval = 0.06
         var suggestion: (String) -> String? = { "better: " + $0 }
         var failures = 0
+        /// How long the app in front takes to hand its text over.
+        var readTakes: (_ toShow: Bool) -> TimeInterval = { _ in 0 }
         /// A server that goes on with a request nobody waits for.
         var lingers: TimeInterval = 0
 
@@ -74,7 +81,10 @@ final class SentenceCheckTests: XCTestCase {
         private(set) var shown: String?
         private(set) var shows: [(at: TimeInterval, text: String)] = []
         private(set) var clears = 0
-        private(set) var looks = 0
+        /// Every look at the field: whether it was to show something.
+        private(set) var looksToShow: [Bool] = []
+        var looks: Int { looksToShow.count }
+        var looksAhead: Int { looksToShow.filter { !$0 }.count }
 
         /// A key puts a character into the field, takes the signs away and starts the next check.
         func type(_ text: String, every gap: TimeInterval = 0.12) async {
@@ -91,8 +101,9 @@ final class SentenceCheckTests: XCTestCase {
         func begin(_ pace: CheckPace) {
             check.begin(
                 pace,
-                read: { [self] _ in
-                    looks += 1
+                read: { [self] toShow in
+                    looksToShow.append(toShow)
+                    time.spend(readTakes(toShow))
                     if let look { return look(field) }
                     let sentence = field.trimmingCharacters(in: .whitespaces)
                     return sentence.count < 4 ? .tooShort : .sentence(sentence, sentence)
@@ -146,7 +157,7 @@ final class SentenceCheckTests: XCTestCase {
         XCTAssertEqual(desk.shows.map(\.text), [])
     }
 
-    /// Fails without: asking ahead of the time to show.
+    /// Fails without: asking ahead of the time to show, and reading where things are only then.
     func testAPauseShowsTheAnswerAfterTheShortTime() async throws {
         let desk = Desk()
         await desk.type("the boxes is", every: 0.12)
@@ -158,6 +169,7 @@ final class SentenceCheckTests: XCTestCase {
         await desk.time.pass(0.002)
         XCTAssertEqual(desk.shown, "better: the boxes is")
         XCTAssertEqual(try XCTUnwrap(desk.shows.first).at, start + CheckPace.afterWord.show, accuracy: 0.001)
+        XCTAssertEqual(desk.looksToShow, [false, true], "to ask, the text is enough; to show, the places are needed")
 
         // Once is enough, however long the pause.
         await desk.time.pass(30)
@@ -200,7 +212,7 @@ final class SentenceCheckTests: XCTestCase {
         restless.begin(.afterWord)
         await restless.time.pass(20)
         XCTAssertEqual(restless.shows.count, 0)
-        XCTAssertEqual(restless.asked.count, SentenceCheck.mostRounds + 1)
+        XCTAssertEqual(restless.asked.count, 5)
     }
 
     /// Fails without: `giveUp` cancelling the request, and `isCancelled` being looked at after it.
@@ -224,6 +236,119 @@ final class SentenceCheckTests: XCTestCase {
         XCTAssertEqual(desk.running, 0)
         XCTAssertEqual(desk.shows.count, 0)
         XCTAssertEqual(desk.clears, 0)
+    }
+
+    /// The answer has come and waits for its time when the next key is pressed. The app in front has not
+    /// taken that key in yet: the field still holds the very text the answer is for.
+    ///
+    /// Fails without: `isCancelled` being looked at before the field is read to show something.
+    func testAKeyBetweenTheAnswerAndItsTimeShowsNothing() async {
+        for pace in [CheckPace.afterWord, .afterClosingMark, .insideWord, .afterClick] {
+            let desk = Desk()
+            desk.field = "we was late"
+            desk.begin(pace)
+            await desk.time.pass(pace.show - 0.01)
+            XCTAssertEqual(desk.asked.count, 1)
+            XCTAssertEqual(desk.running, 0, "the answer is there")
+            desk.check.giveUp()
+            await desk.time.pass(5)
+            XCTAssertEqual(desk.shows.count, 0, "signs came up while somebody typed on")
+            XCTAssertEqual(desk.clears, 0)
+            XCTAssertEqual(desk.looksToShow, [false], "the field was read for nothing")
+        }
+    }
+
+    /// Another check begins without a word about the one before: a click, a scroll, another app.
+    ///
+    /// Fails without: `begin` giving up the check under way.
+    func testANewCheckTakesThePlaceOfTheOneBefore() async {
+        let desk = Desk()
+        desk.field = "we was late"
+        desk.begin(.afterClick)
+        await desk.time.pass(CheckPace.afterClick.ask + 0.01)
+        XCTAssertEqual(desk.running, 1)
+        desk.begin(.afterClick)
+        await desk.time.pass(5)
+        XCTAssertEqual(desk.givenUp, 1)
+        XCTAssertEqual(desk.shows.count, 1)
+    }
+
+    /// A check that has to wait for the end of the request before, and is given up meanwhile.
+    ///
+    /// Fails without: `isCancelled` being looked at after that wait, both times.
+    func testACheckGivenUpWhileItWaitsAsksNobody() async {
+        for pace in [CheckPace.afterWord, .afterMove] {
+            let desk = Desk()
+            desk.modelTime = 0.4
+            desk.lingers = 1
+            desk.field = "we was late"
+            desk.begin(.afterWord)
+            await desk.time.pass(CheckPace.afterWord.ask + 0.05)
+            XCTAssertEqual(desk.running, 1)
+            desk.begin(pace)
+            await desk.time.pass(pace.ask + 0.05)
+            XCTAssertEqual(desk.asked.count, 1, "it waits")
+            desk.check.giveUp()
+            await desk.time.pass(5)
+            XCTAssertEqual(desk.asked.count, 1)
+            XCTAssertEqual(desk.shows.count, 0)
+        }
+    }
+
+    /// Reading the field keeps the keys waiting. Where it takes long, it is put off until few people
+    /// who type on are still between two keys.
+    ///
+    /// Fails without: measuring the look ahead, and `lookingLate`.
+    func testASlowFieldIsNotReadBetweenTwoKeys() async throws {
+        let quick = Desk(), slow = Desk()
+        slow.readTakes = { toShow in toShow ? 0.3 : 0.1 }
+        for desk in [quick, slow] {
+            await desk.type("we was late ", every: 0.01)
+            await desk.time.pass(3)
+            XCTAssertEqual(desk.looksToShow, [false, true])
+            await desk.type("for the last bus and for the train ", every: 0.29)
+        }
+        XCTAssertEqual(quick.looksAhead, 1 + 8, "after each word")
+        XCTAssertEqual(slow.looksAhead, 1, "the first one was enough")
+
+        // In the pause that follows it is asked, and shown when it is there.
+        let start = slow.time.now
+        await slow.type("too ", every: 0)
+        await slow.time.pass(3)
+        XCTAssertEqual(slow.looksToShow.suffix(2), [false, true])
+        XCTAssertEqual(try XCTUnwrap(slow.shows.last).at, start + CheckPace.afterWord.show - 0.08 + 0.1 + slow.modelTime + 0.3, accuracy: 0.001)
+
+        // The app is quick again. The next look finds that out, and the one after it comes early. To show
+        // something it takes longer, and that is nothing against a look ahead.
+        slow.readTakes = { toShow in toShow ? 0.02 : 0.002 }
+        for _ in 0..<2 {
+            await slow.type("now ", every: 0)
+            await slow.time.pass(3)
+        }
+        let before = slow.looksAhead
+        await slow.type("and then ", every: 0.29)
+        XCTAssertEqual(slow.looksAhead, before + 2)
+    }
+
+    /// The real clock. The best of five counts, because other work may hold a test up.
+    ///
+    /// Fails without: waiting until the time that was given, and no longer than that.
+    func testTheRealClockWakesInTime() async throws {
+        let clock = SentenceCheck.Clock.system
+        var late: [TimeInterval] = []
+        for _ in 0..<5 {
+            let until = clock.now() + 0.05
+            await clock.sleep(until)
+            late.append(clock.now() - until)
+        }
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(late.min()), -0.001)
+        XCTAssertLessThan(try XCTUnwrap(late.min()), 0.04)
+
+        let start = clock.now()
+        let givenUp = Task { @MainActor in await clock.sleep(start + 60) }
+        givenUp.cancel()
+        await givenUp.value
+        XCTAssertLessThan(clock.now() - start, 30)
     }
 
     /// Fails without: waiting for the end of the earlier request.
@@ -265,6 +390,50 @@ final class SentenceCheckTests: XCTestCase {
             return desk.access.endpoint(suggestionsOn: true, server: server)
         }
         XCTAssertNil(during)
+    }
+
+    /// Somebody clicks into another field while a Fix Now is at work. The model is busy, and the typo
+    /// fixer could ask it nothing about the words there.
+    ///
+    /// Fails without: `untilFreeForATypingCheck`, and counting only what somebody asked for in it.
+    func testATypingCheckWaitsForWhatSomebodyAskedFor() async throws {
+        let access = WordJudgeAccess()
+        var isAtWork = true
+        func work(isTypingCheck: Bool) async -> Task<Void, Never> {
+            let before = access.proofreadsInFlight
+            let work = Task { @MainActor in
+                await access.whileProofreading(isTypingCheck: isTypingCheck) { while isAtWork { await Task.yield() } }
+            }
+            while access.proofreadsInFlight == before { await Task.yield() }
+            return work
+        }
+        var freeFor: [String] = []
+        func wait(_ name: String) -> Task<Void, Error> {
+            Task { @MainActor in
+                try await access.untilFreeForATypingCheck()
+                freeFor.append(name)
+            }
+        }
+        // Another check of what is typed is on its way out: no wait for that.
+        let otherCheck = await work(isTypingCheck: true)
+        let first = wait("the first")
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(freeFor, ["the first"])
+
+        let fixNow = await work(isTypingCheck: false)
+        let check = wait("the second"), givenUp = wait("one that was given up")
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(freeFor, ["the first"])
+        givenUp.cancel()
+        if case .success = await givenUp.result { XCTFail("it went on although it was given up") }
+
+        isAtWork = false
+        await otherCheck.value
+        await fixNow.value
+        try await first.value
+        try await check.value
+        XCTAssertEqual(freeFor, ["the first", "the second"])
+        XCTAssertEqual(access.proofreadsInFlight, 0)
     }
 
     /// Paused, a password field, an app that is left alone: the look at the field says so, and then

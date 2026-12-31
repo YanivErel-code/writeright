@@ -51,4 +51,46 @@ final class SentenceGoneThroughTests: XCTestCase {
         fixer.wordJudge = ScriptedJudge { candidates, _ in candidates.contains("piece") ? .sure("piece") : .notSure }
         XCTAssertEqual(cleaned("we ate a peece of cake ", by: fixer), "We ate a piece of cake ")
     }
+
+    /// What was made of a text without the judge is not the last word on it, and the fixer says so.
+    ///
+    /// Fails without: `wordsWithoutAnswer`, for each of the reasons below.
+    func testAWordTheJudgeCouldNotBeHeardAboutIsCounted() {
+        func unasked(_ text: String, _ answer: @escaping (Int) -> WordChoiceVerdict) -> Int {
+            let fixer = FastTypoCorrector()
+            var questions = 0
+            fixer.wordJudge = ScriptedJudge { _, _ in questions += 1; return answer(questions) }
+            _ = cleaned(text, by: fixer)
+            return fixer.wordsWithoutAnswer
+        }
+        XCTAssertEqual(unasked("we ate a peece ") { _ in .gaveUp }, 1, "late")
+        XCTAssertEqual(unasked("we ate a peece ") { _ in .unavailable }, 1, "busy")
+        XCTAssertEqual(unasked("we ate a peece and then one more peece ") { _ in
+            Thread.sleep(forTimeInterval: FastTypoCorrector.judgeSecondsPerSentence + 0.01)
+            return .notSure
+        }, 1, "the first word took the time of both")
+
+        // Heard, or nothing to be heard about.
+        XCTAssertEqual(unasked("we ate a peece ") { _ in .notSure }, 0)
+        XCTAssertEqual(unasked("we ate a peece ") { _ in .sure("piece") }, 0)
+        XCTAssertEqual(unasked("we ate the cake ") { _ in .gaveUp }, 0)
+        XCTAssertEqual(unasked("a peece ") { _ in .unavailable }, 0, "too few words to judge from, today and tomorrow")
+    }
+
+    /// The last sentence is somebody's text.
+    ///
+    /// Fails without: `forgetLastSentence`, and the longest text that is kept.
+    func testTheLastSentenceIsForgottenAndALongTextNeverKept() {
+        let fixer = FastTypoCorrector()
+        _ = cleaned("Then teh box ", by: fixer)
+        XCTAssertEqual(fixer.goneThrough.typed, "Then teh box ")
+        fixer.forgetLastSentence()
+        XCTAssertEqual(fixer.goneThrough.typed, "")
+        XCTAssertEqual(fixer.goneThrough.stops.count, 0)
+
+        _ = cleaned("Then teh box ", by: fixer)
+        _ = cleaned(String(repeating: "the box is here ", count: 26), by: fixer) // 416 characters
+        XCTAssertEqual(fixer.goneThrough.typed, "")
+        XCTAssertEqual(fixer.goneThrough.stops.count, 0)
+    }
 }

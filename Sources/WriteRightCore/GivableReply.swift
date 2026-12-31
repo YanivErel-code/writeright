@@ -11,7 +11,8 @@ import Foundation
 ///
 /// The question is the one of `LocalGrammarLLM.reply`, to the letter; a test holds the two together.
 public final class GivableReply: Sendable {
-    private let session: URLSession
+    /// Not private, so that a test can read its settings.
+    let session: URLSession
 
     /// - Parameter protocolClasses: for tests, to answer without a server.
     public init(timeoutSeconds: TimeInterval = 12.0, protocolClasses: [AnyClass]? = nil) {
@@ -66,7 +67,6 @@ public final class GivableReply: Sendable {
             try parts.take(line)
             if parts.isComplete { break }
         }
-        try Task.checkCancellation()
         // Without its reason to stop the reply is the beginning of one.
         guard let finishReason = parts.finishReason else { throw LocalGrammarLLMError.invalidResponse }
         return GrammarProofreader.Answer(

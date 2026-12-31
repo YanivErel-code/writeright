@@ -98,6 +98,15 @@ public final class WordJudgeAccess {
         inFlight = inFlight.filter { !$0.value }
     }
 
+    /// Returns when the model has done what somebody asked for, a Fix Now for instance. A check that
+    /// nobody asked for has to wait for that in any case. It does so before the typo fixer goes over
+    /// its sentence: that one cannot ask a busy model about a word, and would leave the word as it is.
+    public func untilFreeForATypingCheck() async throws {
+        while inFlight.values.contains(false) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
     /// Runs the cleaning of a sentence that is about to be proofread by the model.
     public func whileCleaningForProofread<Value>(_ clean: () throws -> Value) rethrows -> Value {
         cleaningForProofread += 1

@@ -6,6 +6,10 @@ import XCTest
 /// and their spread follow published measurements of people copying sentences ("Observations on Typing
 /// from 136 Million Keystrokes", 2018), taken from the quartiles so that pauses to think or to look
 /// up do not count as typing.
+///
+/// So the numbers here are those of somebody who never pauses, and real people pass the time to show
+/// more often: `CheckPace` says how often. Whether a sign in such a pause disturbs or is what it is
+/// there for, no test can tell.
 final class CheckPaceTests: XCTestCase {
     struct Writer {
         let wordsAMinute: Int
@@ -109,9 +113,58 @@ final class CheckPaceTests: XCTestCase {
             XCTAssertLessThanOrEqual(pace.show, 0.40)
             XCTAssertLessThanOrEqual(pace.ask, 0.35)
             XCTAssertLessThanOrEqual(pace.ask, pace.show)
+            // And never at once: signs would come up between the two clicks that choose a word.
+            XCTAssertGreaterThanOrEqual(pace.show, 0.2)
+            // A field that is slow to read is read later, and what is there by then is shown as soon.
+            XCTAssertEqual(pace.lookingLate.show, pace.show)
+            XCTAssertGreaterThanOrEqual(pace.lookingLate.ask, pace.show - 0.0801)
+            XCTAssertLessThanOrEqual(pace.lookingLate.ask, pace.show)
         }
         // Signs of a text that was scrolled are not placed before it rests.
         XCTAssertGreaterThan(CheckPace.afterMove.show, SignBoard.restAfterScroll)
+    }
+
+    /// How long keys wait in 100 words because the field is being read when they are pressed, in
+    /// milliseconds. The text alone is asked for in about a third of the questions that it takes to
+    /// know where everything is, too.
+    /// - Parameter looks: when the field is read after a key, and for how long.
+    static func keysWait(for writer: Writer, words: Int = 40_000, looks: (String) -> [(at: TimeInterval, takes: TimeInterval)]) -> Double {
+        var dice = Dice(), waited = 0.0
+        func key(_ typed: String, _ time: (Double, Double)) {
+            let gap = dice.seconds(time)
+            for look in looks(typed) where gap > look.at && gap < look.at + look.takes { waited += look.at + look.takes - gap }
+        }
+        for _ in 0..<words {
+            for _ in 0..<Int.random(in: 1...7, using: &dice) { key("a", writer.letter) }
+            if Int.random(in: 0..<100, using: &dice) < 14 { key(".", writer.mark) }
+            key(" ", writer.space)
+        }
+        return waited * 1000 / Double(words) * 100
+    }
+
+    /// Keys are handled on the thread that reads the field. Looking ahead must not cost them more than
+    /// the one look that was there before, 350 ms after every key.
+    ///
+    /// Fails without: `lookingLate`, and a bound for the time a look ahead may take.
+    func testKeysDoNotWaitLongerThanWithoutLookingAhead() {
+        for writer in Writer.all {
+            for whole in [0.006, 0.03, 0.1, 0.25] {
+                let ahead = 0.35 * whole
+                func wait(_ pace: @escaping (String) -> CheckPace) -> Double {
+                    Self.keysWait(for: writer) { typed in
+                        let pace = pace(typed)
+                        return [(pace.ask, ahead), (max(pace.show, pace.ask + ahead + 0.05), whole)]
+                    }
+                }
+                let before = Self.keysWait(for: writer) { _ in [(0.35, whole)] }
+                let early = wait(CheckPace.after(typed:)), late = wait { CheckPace.after(typed: $0).lookingLate }
+                print("[pace] \(writer.wordsAMinute) words a minute, reading the field takes \(Int(whole * 1000)) ms: keys wait in 100 words, in ms: "
+                    + String(format: "%.0f before, %.0f looking ahead, %.0f looking late", before, early, late))
+                let now = ahead > SentenceCheck.longestLookAhead ? late : early
+                // 25 ms in 100 words are a quarter of a millisecond in each.
+                XCTAssertLessThan(now, max(before, 25))
+            }
+        }
     }
 
     func testWhichPaceAKeyHas() {

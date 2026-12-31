@@ -9,12 +9,21 @@ import Foundation
 /// So a check no longer costs its waiting time and the time of the model one after the other, but
 /// the longer of the two.
 ///
-/// The times after a key come from a model of steady typing at 40, 70 and 100 words a minute
-/// (`CheckPaceTests`, which prints what they cost). At 70, signs come up between two words in fewer
-/// than three cases of a hundred. That is what keeps them from coming sooner after a space: the next
-/// word begins 163 ms after it as a rule, and now and then more than twice as late. A question is
-/// sent 170 ms before its answer is needed. That leaves room for a Mac three times as slow as an
-/// M4 Max, and somebody who types on has pressed the next key before two of three questions go out.
+/// The times after a key come from a made-up writer who never stops to think, at 40, 70 and 100 words a
+/// minute (`CheckPaceTests`, which prints what they cost). At 70, signs come up between two words in
+/// 2.9 of 100 words of a text full of mistakes, and in the middle of a word in 1.5. That is what keeps
+/// them from coming sooner after a space: the next word begins 163 ms after it as a rule, and now and
+/// then more than twice as late.
+///
+/// Real people do stop. In recordings of 754 people who copied sentences at 63 to 77 words a minute, 7.9
+/// of 100 words began more than 380 ms after the space before them, and there were 13.9 gaps of more than
+/// 400 ms inside 100 words. With the 410 ms it took before, those were 6.5 and 13.2. In how many of these
+/// pauses a sign is welcome and in how many it disturbs, the recordings do not say. So after a space
+/// the signs come hardly sooner than they did (about 30 ms for a short sentence). They come clearly
+/// sooner after a full stop, in long lines and on a slow Mac.
+///
+/// A question is sent 170 ms before its answer is needed. That leaves room for a Mac three times as slow
+/// as an M4 Max, and somebody who types on has pressed the next key before two of three questions go out.
 public struct CheckPace: Equatable, Sendable {
     /// When the field is read and its sentence is sent to the model, if that is not known already.
     public let ask: TimeInterval
@@ -51,6 +60,14 @@ public struct CheckPace: Equatable, Sendable {
         case " ", ",", ";", ":": return .afterWord
         default: return .insideWord
         }
+    }
+
+    /// The same for a field that takes long to read: that is put off until it is nearly time to show
+    /// something. Few people who type on are still between two keys then. With 80 ms, keys wait less in
+    /// all than with the one look after 350 ms there was before (`CheckPaceTests`), and signs come about
+    /// as soon as they did, or sooner. With 100 ms the keys of quick writers would wait longer.
+    var lookingLate: CheckPace {
+        CheckPace(ask: max(ask, show - 0.08), show: show)
     }
 
     /// The same, for keys of WriteRight's own that are still being typed for this long.
@@ -108,8 +125,16 @@ public final class SentenceCheck {
     /// that is still putting a paste in). After that the next key or click starts a new check.
     static let mostRounds = 4
 
+    /// The field is read on the thread that also handles the keys: a key that is pressed meanwhile waits.
+    /// Looking ahead means to read it between two keys of somebody who types on, about four times as
+    /// often as without. That is nothing as long as it takes no longer than this. In an app that is
+    /// slower to hand its text over, the look comes later (`CheckPace.lookingLate`).
+    nonisolated static let longestLookAhead: TimeInterval = 0.01
+
     private let clock: Clock
     private var task: Task<Void, Never>?
+    /// How long the last look ahead took, in whatever field. In another one the first look finds out.
+    private var lookAheadTook: TimeInterval = 0
 
     public init(clock: Clock = .system) {
         self.clock = clock
@@ -138,8 +163,15 @@ public final class SentenceCheck {
         let earlier = task
         earlier?.cancel()
         let start = clock.now()
+        let pace = lookAheadTook > Self.longestLookAhead ? pace.lookingLate : pace
+        let timedRead: @MainActor (Bool) -> Look<Reading> = { [weak self, clock] toShow in
+            let began = clock.now()
+            // To show something, more is read: that says nothing about a look ahead.
+            defer { if !toShow { self?.lookAheadTook = clock.now() - began } }
+            return read(toShow)
+        }
         task = Task { @MainActor [clock] in
-            await Self.run(pace, from: start, clock: clock, after: earlier, read: read, ask: ask, show: show, showNothing: showNothing)
+            await Self.run(pace, from: start, clock: clock, after: earlier, read: timedRead, ask: ask, show: show, showNothing: showNothing)
             // Also when this one was given up before it asked: the next one waits for this one only.
             await earlier?.value
         }
