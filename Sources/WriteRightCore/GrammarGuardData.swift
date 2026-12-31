@@ -83,7 +83,7 @@ enum GrammarGuardData {
     ]
 
     /// Misspellings that can mean one word only, although another one looks as close.
-    static let settledSpellings: [String: String] = ["serius": "serious", "seriuos": "serious", "serios": "serious"]
+    static let settledSpellings: [String: String] = ["serius": "serious", "seriuos": "serious", "serios": "serious", "ofline": "offline"]
 
     /// What stands between a question word and the subject: "how do I", "where is the".
     static let verbsAQuestionStartsWith: Set<String> = [
@@ -739,6 +739,7 @@ enum GrammarGuardData {
         "infront": ["in", "front"], "abit": ["a", "bit"], "alittle": ["a", "little"],
         "aslong": ["as", "long"], "upto": ["up", "to"], "ontop": ["on", "top"],
         "highschool": ["high", "school"], "goodmorning": ["good", "morning"],
+        "lastnight": ["last", "night"],
     ]
 
     // MARK: For a model that was measured (GrammarGuardMeasured.swift)
@@ -1025,6 +1026,17 @@ enum GrammarGuardData {
     ]
     /// Slips that a dictionary has as a word of some trade, and hardly anybody means.
     static let slipsTheDictionaryKnows: [String: String] = ["stoped": "stopped", "nows": "knows"]
+
+    /// "One of my family": many people in one word, and no plural is missing.
+    static let manyInOneWord: Set<String> = [
+        "family", "staff", "team", "crew", "class", "group", "people", "kin", "stuff", "equipment", "furniture", "clothing", "gang", "cast", "company",
+        "audience", "public", "press", "police", "army", "party", "band", "board", "committee", "council", "household", "circle", "own", "kind", "age",
+    ]
+    /// "So exited about the trip": how somebody feels, and not where they went out.
+    static let howMuchItIsFelt: Set<String> = ["so", "very", "really", "super", "too", "pretty", "quite", "extremely", "more", "most", "get", "getting", "got", "feel", "feeling"]
+
+    /// Words of the dictionary that hardly anybody means: "i ment that", "at the airpot".
+    static let slipsForAnotherWord: [String: String] = ["ment": "meant", "airpot": "airport"]
 
     /// "Talked about about the roof": what "about" belongs to and cannot close. "Out and about about noon."
     static let takesAbout: Set<String> = [

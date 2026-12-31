@@ -52,7 +52,13 @@ public final class FastTypoCorrector {
         "usbc", "thunderbolt", "popover", "hotkey", "hotkeys",
         "spellcheck", "spellchecker", "autocorrect", "untracked",
         "rebase", "squash", "changelog", "readme", "dockerfile",
-        "sqlite", "postgres", "redis", "nginx", "caddy", "cloudflare"
+        "sqlite", "postgres", "redis", "nginx", "caddy", "cloudflare",
+        // Tools whose name is one slip away from a word ("uvicorn", "dayjs", "hono")
+        "uvicorn", "gunicorn", "hypercorn", "dayjs", "hono", "zod", "vite", "vitest", "trpc", "prisma", "pydantic", "fastapi",
+        "sqlalchemy", "sklearn", "matplotlib", "jupyter", "ollama", "langchain", "podman", "minikube", "etcd", "loki", "psql",
+        "supabase", "vercel", "netlify", "nextjs", "vuejs", "tsx", "jsx", "axum", "tokio", "serde", "rustup", "gofmt", "rspec",
+        "sidekiq", "asgi", "wsgi", "httpx", "aiohttp", "pyenv", "pipx", "mypy", "pylint", "htop", "ncdu", "fzf", "ripgrep",
+        "zoxide", "junit", "ktor", "dbt", "duckdb", "wandb", "mlflow", "neovim", "emacs", "vscode", "cocoapods", "uikit"
     ]
 
     /// High-frequency fast-typing transpositions, omissions, and QWERTY neighbor slips.
@@ -436,7 +442,27 @@ public final class FastTypoCorrector {
         "understadn": "understand",
         "understnad": "understand",
         "udnerstand": "understand",
-        "unerstand": "understand"
+        "unerstand": "understand",
+
+        // Misspellings with one meaning in every sentence. Not "happend" (happen, happened), "finaly" (finale), "adress"
+        // (a dress) or "suprise" (surprised): there the sentence decides
+        "ofline": "offline", "offlien": "offline", "onlien": "online", "artical": "article", "sandwhich": "sandwich",
+        "allready": "already", "relase": "release", "realease": "release", "restaraunt": "restaurant",
+        "resturant": "restaurant", "restarant": "restaurant", "teached": "taught", "accross": "across",
+        "agressive": "aggressive", "apparantly": "apparently", "arguement": "argument", "basicly": "basically",
+        "buisness": "business", "bussiness": "business", "collegue": "colleague", "comming": "coming", "commited": "committed",
+        "completly": "completely", "concious": "conscious", "definatly": "definitely", "definitly": "definitely",
+        "dissapear": "disappear", "dissapointed": "disappointed", "embarassing": "embarrassing", "embarassed": "embarrassed",
+        "excercise": "exercise", "existance": "existence", "experiance": "experience", "familar": "familiar",
+        "foriegn": "foreign", "futher": "further", "garantee": "guarantee", "imediately": "immediately", "intresting": "interesting",
+        "interupt": "interrupt", "knowlege": "knowledge", "lenght": "length", "libary": "library", "maintenence": "maintenance",
+        "maintainance": "maintenance", "noticable": "noticeable", "occassion": "occasion", "occuring": "occurring",
+        "oppurtunity": "opportunity", "orignal": "original", "prefered": "preferred", "probally": "probably",
+        "proffesional": "professional", "recomend": "recommend", "reccomend": "recommend", "refered": "referred",
+        "relevent": "relevant", "rember": "remember", "shedule": "schedule", "scedule": "schedule", "similiar": "similar",
+        "sincerly": "sincerely", "strenght": "strength", "succesful": "successful", "successfull": "successful",
+        "suprised": "surprised", "togehter": "together", "truely": "truly", "unfortunatly": "unfortunately",
+        "usefull": "useful", "vegtable": "vegetable", "writen": "written", "yesturday": "yesterday"
     ]
 
     /// Remove any accidental valid English words from curatedSlips at runtime lookup.
@@ -447,6 +473,12 @@ public final class FastTypoCorrector {
         dict.removeValue(forKey: "id'")
         return dict
     }()
+
+    /// A word of the table above that has only this one meaning: neither a name nor a word of a
+    /// trade that nobody here knows. Not "youre", which is "your" as often, nor "wheather" ("whether").
+    static func isSettled(_ typed: String, as meant: String) -> Bool {
+        typed.count >= 5 && safeSlips[typed] == meant && !meant.contains("'") && typed != "wheather"
+    }
 
     public static let preservedAcronyms: Set<String> = [
         "AI", "UI", "UX", "OS", "IP", "ID", "OK", "PR", "QA", "CI", "CD", "DB", "VM", "IO", "TV", "PC",

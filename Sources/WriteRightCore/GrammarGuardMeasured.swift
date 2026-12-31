@@ -90,10 +90,24 @@ extension GrammarGuard {
             // "I'm write to you" is not "right"
             return context.kinds.contains(.soundAlike) && !lacksItsEnding(i, proposed, context) ? (true, proposed, .confusable) : nil
 
+        case .formNotCalledFor:
+            // "One of my friend"
+            if typed + "s" == proposed || typed.hasSuffix("y") && typed.dropLast() + "ies" == proposed, context.wordBack(i, 3) == "one", context.wordBack(i, 2) == "of",
+               GrammarGuardData.possessives.contains(context.wordBack(i)) || ["the", "these", "those"].contains(context.wordBack(i)),
+               !GrammarGuardData.manyInOneWord.contains(typed), context.word(i + 1) != "of" || proposed != "kinds" { return (true, proposed, .wordForm) }
+            // "I use to live there": what somebody did. Not "the script I use to deploy"
+            if typed == "use", proposed == "used", isWhatSomebodyDid(i, context) { return (true, proposed, .wordForm) }
+            return nil
+
         case .differentWord:
+            // "This weeks numbers": see `lacksOnlyItsApostrophe`
+            if isOfThisOrThat(i, proposed, context) { return (true, proposed, .apostrophe) }
             guard known || context.kinds.contains(.whoseItIs) else { return nil }
             if context.kinds.contains(.whoseItIs), saysWhoseItIs(i, proposed, context) { return (true, proposed, .apostrophe) }
-            guard known else { return nil }
+            guard known, !takesNoS(i, proposed, context) else { return nil }
+            if GrammarGuardData.slipsForAnotherWord[typed] == proposed { return (true, proposed, .confusable) }
+            // "So exited about the trip"
+            if typed == "exited", proposed == "excited", isHowSomebodyFeels(i, context) { return (true, proposed, .confusable) }
             // "Does the app works": a word of its own ("the works") and no form of "work" to the common rules
             if ["works", "means", "looks"].contains(typed), typed == proposed + "s", isAskedByAHelper(i, proposed, context) { return (true, proposed, .wordForm) }
             if context.kinds.contains(.seriousOrSeries), seriousOrSeriesFits(typed: typed, proposed: proposed, at: i, context) {
@@ -402,6 +416,31 @@ extension GrammarGuard {
         }
     }
 
+    /// "This weeks numbers", "that guys dog": the check above knows no word for a time or a person it is not sure of,
+    /// but behind "this" and "that" stands no plural.
+    private static func isOfThisOrThat(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
+        let typed = context.a[i].lower
+        return ["this", "that"].contains(context.wordBack(i)) && typed.hasSuffix("s") && proposed == typed.dropLast() + "'s" && lacksOnlyItsApostrophe(i, context)
+    }
+
+    /// "I use to live there", "and we use to go every year": the clause starts with who it was, and "to" has its verb.
+    private static func isWhatSomebodyDid(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        guard context.a[i].trail.isEmpty, context.word(i + 1) == "to", couldBeABaseVerb(context.word(i + 2)), data.subjectPronouns.contains(context.wordBack(i)) || context.wordBack(i) == "you" else { return false }
+        let who = i - 1
+        return who == context.sentenceStart(of: i) || context.a[who - 1].trail.contains(",")
+            || ["and", "but", "because", "cause", "cuz", "since"].contains(context.word(who - 1))
+    }
+
+    /// "I'm so exited", "we are exited about the trip". Not "I exited the app", "the process was exited".
+    private static func isHowSomebodyFeels(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let previous = context.wordBack(i), next = context.a[i].trail.isEmpty ? context.word(i + 1) : ""
+        if data.howMuchItIsFelt.contains(previous) { return next.isEmpty || ["about", "for", "to", "that", "and", "when", "because", "with"].contains(next) }
+        return (["i'm", "im", "we're", "they're", "she's", "he's", "you're"].contains(previous) || data.beForms.contains(previous) && isSomebody(context.wordBack(i, 2), in: context.wordBack(i, 3)))
+            && ["about", "for", "to"].contains(next)
+    }
+
     // MARK: An apostrophe the model left out
 
     /// The words of `text` that are written with an apostrophe and stand there without, each once.
@@ -690,7 +729,9 @@ extension GrammarGuard {
     /// A change that is refused although the common rules would let it through: the mistakes the
     /// measured models were seen to make. Only asked for a measured model.
     static func isBetterLeft(_ i: Int, _ proposed: String, _ reason: Reason, _ context: Context) -> Bool {
-        swapsTheWordBeingTyped(i, proposed, reason, context) || isTakenForAnother(i, context) || mayBeANameNobodyKnows(i, proposed, reason, context)
+        // "a realy good dentist", "is the shop onlien": nobody is called that, and there is nothing to weigh
+        if FastTypoCorrector.isSettled(context.a[i].lower, as: proposed) { return false }
+        return swapsTheWordBeingTyped(i, proposed, reason, context) || isTakenForAnother(i, context) || mayBeANameNobodyKnows(i, proposed, reason, context)
             || isAPieceOfABrokenWord(i, context) || isHalfOfWhatWasTyped(i, proposed, context) || turnsAVerbIntoAnother(i, proposed, context) || lacksItsNoun(i, proposed, reason, context)
             || isSomebodyNamed(i, proposed, reason, context) || isHeldByItsHyphen(i, proposed, reason, context)
             || reason == .spelling && leavesTheArticleAlone(i, proposed, context) || isWhatIsTalkedAbout(i, proposed, context)
@@ -733,6 +774,7 @@ extension GrammarGuard {
         let token = context.a[i]
         guard i == context.a.count - 1, token.trail.isEmpty, token.lower != proposed else { return false }
         // "a piece of advise", "take a deep breathe": a verb has no business there, finished or not
+        if token.lower == "exited" && isHowSomebodyFeels(i, context) || GrammarGuardData.slipsForAnotherWord[token.lower] == proposed { return false }
         if GrammarGuardData.nounOfTheVerb[token.lower] == proposed, GrammarGuardData.standsBeforeANoun.contains(context.wordBack(i)) { return false }
         return reason != .wordForm && Lexicon.shared.isKnown(token.lower)
             || proposed.hasPrefix(token.lower) && proposed.count > token.lower.count + 1
