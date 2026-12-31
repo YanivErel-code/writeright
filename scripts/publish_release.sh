@@ -187,8 +187,8 @@ NOTES="$(cat <<EOF
 ${WHATS_NEW}
 
 ### Downloads
-- **\`WriteRight.dmg\` (${FULL_MB} MB — Recommended All-in-One Offline):** Bundles our fine-tuned **WriteRight Gemma 3 270M GEC v2** model (~44 ms median on Metal GPU) and standalone \`llama.cpp\` runtime. No Homebrew and no internet connection needed.
-- **\`WriteRight-Lite.dmg\` (${LITE_MB} MB — Lite):** Bundles the standalone \`llama.cpp\` runtime without an embedded model (asks before downloading Gemma 3 1B on first launch, or switch to built-in Apple Intelligence 0 MB in Settings).
+- **\`WriteRight.dmg\` (${FULL_MB} MB — Recommended All-in-One Offline):** Bundles our fine-tuned **WriteRight Gemma 3 270M** model (about 40 ms for a line on Metal GPU) and standalone \`llama.cpp\` runtime. No Homebrew and no internet connection needed.
+- **\`WriteRight-Lite.dmg\` (${LITE_MB} MB — Lite):** Bundles the standalone \`llama.cpp\` runtime without an embedded model (asks before downloading our larger **WriteRight Gemma 3 1B**, 769 MB, on first launch, or switch to built-in Apple Intelligence 0 MB in Settings).
 
 The other files of this release (\`appcast.xml\`, \`appcast-lite.xml\`, \`.delta\`) are read by the updater inside the app. You do not need them.
 
