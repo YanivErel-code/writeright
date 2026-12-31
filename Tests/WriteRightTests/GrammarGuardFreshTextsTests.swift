@@ -130,6 +130,13 @@ final class GrammarGuardFreshTextsTests: XCTestCase {
         ], by: everyModel)
     }
 
+    func testOfCourseIsNotTakenApart() {
+        for latitude in everyModel {
+            XCTAssertEqual(offer("She might of course change her plans.", "She might have chosen to change her plans.", latitude), "She might of course change her plans.", "\(latitude)")
+        }
+        assertRepaired([("she might of changed her plans", "she might have changed her plans")], by: everyModel)
+    }
+
     func testOneWrongTenseIsNotTradedForAnother() {
         assertLeft([
             ("two days ago i have ordered a lamp", "two days ago i had ordered a lamp"),

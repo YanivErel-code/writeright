@@ -1788,7 +1788,8 @@ public enum GrammarGuard {
             return !data.comparers.contains(previous) && !isComparative(previous)
         case "have":
             // "you should of called", "I know I should of", and not "I would of course pay"
-            return typed != "of" || data.haveCallers.contains(previous) && (closesTheClause || isInFrontOfWhatWasDone(i, context))
+            // (also when the model makes "might have chosen to change" of "might of course change")
+            return typed != "of" || next != "course" && data.haveCallers.contains(previous) && (closesTheClause || isInFrontOfWhatWasDone(i, context))
         case "of":
             if typed == "have" { return false }
             // "turn it off before you leave": "of" has what it belongs to behind it
