@@ -119,7 +119,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         let fixer = corrector(with: ScriptedJudge { _, _ in .gaveUp })
         XCTAssertEqual(fixed(war, fixer), war)
         XCTAssertEqual(fixed(cake, fixer), cake)
-        XCTAssertEqual(fixed("let me know what time you are comming", fixer), "let me know what time you are comming")
+        XCTAssertEqual(fixed("let me know who is winnig", fixer), "let me know who is winnig")
     }
 
     func testLikelyAnswerNeedsTheSpellCheckersFirstGuessToAgree() {
@@ -132,15 +132,15 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(fixed(war, peace), "after the war they finally signed the peace")
         XCTAssertEqual(fixed(cake, peace), cake)
 
-        // An ordinary typo with a rare word just as close ("combing"): the model leans to
-        // "coming" without being sure, and that is enough together with the first guess.
-        let probe = JudgeProbe(ScriptedJudge { _, _ in .likely("coming") })
+        // An ordinary typo with a rare word just as close ("wining"): the model leans to
+        // "winning" without being sure, and that is enough together with the first guess.
+        let probe = JudgeProbe(ScriptedJudge { _, _ in .likely("winning") })
         XCTAssertEqual(
-            fixed("let me know what time you are comming", corrector(with: probe)),
-            "let me know what time you are coming"
+            fixed("let me know who is winnig", corrector(with: probe)),
+            "let me know who is winning"
         )
         XCTAssertEqual(probe.all.count, 1)
-        XCTAssertTrue(probe.last?.candidates.contains("combing") == true, "\(probe.last?.candidates ?? [])")
+        XCTAssertTrue(probe.last?.candidates.contains("wining") == true, "\(probe.last?.candidates ?? [])")
 
         // Next to a word the spell checker never offers, its first guess proves nothing
         let rich = corrector(with: ScriptedJudge { _, _ in .likely("rich") })

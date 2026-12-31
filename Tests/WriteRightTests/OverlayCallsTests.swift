@@ -14,7 +14,7 @@ final class OverlayCallsTests: XCTestCase {
         let beforeAnyKeyIsHandled = try XCTUnwrap(RepositoryFiles.part(
             of: listener,
             from: "noteStandingSkip(.secureInput)",
-            to: "if keyCode == 49 && hasAlt && hasShift"
+            to: "if mayAct && keyCode == 49 && hasAlt && hasShift"
         ))
         XCTAssertTrue(beforeAnyKeyIsHandled.contains("""
                     floatingPill.keyPressed(
