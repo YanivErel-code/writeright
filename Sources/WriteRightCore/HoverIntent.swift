@@ -94,8 +94,9 @@ public struct HoverIntent: Equatable, Sendable {
 /// key that hid the signs, and after that Option-Tab went to the app in front as an ordinary
 /// key: typed on for two seconds, it put a tab into the text instead of applying anything.
 public struct TypingGap: Equatable, Sendable {
-    /// How long after the last key the answer of the next check is waited for. The check starts
-    /// about a third of a second after the last key and takes well under a second.
+    /// How long after the last key the answer of the next check is waited for. It is shown less than
+    /// half a second after the last key as a rule (`CheckPace`), and well under a second later when
+    /// the text is long.
     public var limit: TimeInterval = 4
     private var lastStepAt: TimeInterval?
 

@@ -102,6 +102,8 @@ final class ModelStartTests: XCTestCase {
         XCTAssertEqual(Array(main.suffix(2)), ["--device", "none"])
         XCTAssertFalse(main.contains("-ngl"))
         XCTAssertEqual(graphics.dropLast(2), main.dropLast(2))
+        // Without it the instructions in front of every sentence are read anew each time
+        XCTAssertTrue(graphics.contains("--swa-full"))
         XCTAssertTrue(graphics.joined(separator: " ").contains("--host 127.0.0.1 --port 1234"))
     }
 

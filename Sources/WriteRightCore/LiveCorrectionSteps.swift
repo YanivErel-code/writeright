@@ -61,23 +61,41 @@ extension LiveCorrectionSteps.Outcome: Equatable where Span: Equatable, Reason: 
 ///   server anyway (one the user asked to have proofread). With suggestions off, typing sends
 ///   nothing to the model, as before the fixer learned to ask;
 /// - while the server is not busy proofreading: it handles one request at a time, and the key
-///   press would only wait for nothing;
+///   press would only wait for nothing. A check that runs while the person types is no reason to
+///   wait: the key gives it up first (`giveUpTypingCheck`), and the server is free at once;
 /// - on the main thread, where the key handler and all proofreading run.
 /// In every other case there is nobody to ask, and the fixer decides without the model.
 @MainActor
 public final class WordJudgeAccess {
     /// Sentences the grammar model is working on right now.
-    public private(set) var proofreadsInFlight = 0
+    public var proofreadsInFlight: Int { inFlight.count }
+    /// Each with whether the next key gives it up.
+    private var inFlight: [Int: Bool] = [:]
+    private var lastNumber = 0
     /// Above zero while a sentence is cleaned up to be sent to the grammar model.
     public private(set) var cleaningForProofread = 0
 
     public init() {}
 
     /// Runs one proofread, counted as in flight until it has ended, however it ends.
-    public func whileProofreading<Value>(_ proofread: () async throws -> Value) async rethrows -> Value {
-        proofreadsInFlight += 1
-        defer { proofreadsInFlight -= 1 }
+    /// - Parameter isTypingCheck: nobody asked for it; it runs because a word was finished, and the
+    ///   next key gives it up.
+    public func whileProofreading<Value>(
+        isTypingCheck: Bool = false,
+        _ proofread: () async throws -> Value
+    ) async rethrows -> Value {
+        lastNumber += 1
+        let number = lastNumber
+        inFlight[number] = isTypingCheck
+        defer { inFlight[number] = nil }
         return try await proofread()
+    }
+
+    /// The check of what is being typed was given up, and its request is cancelled. It is not counted
+    /// from now on, and not only once it has noticed: that takes until the key has been handled, and
+    /// the question about the word this key finishes comes before.
+    public func giveUpTypingCheck() {
+        inFlight = inFlight.filter { !$0.value }
     }
 
     /// Runs the cleaning of a sentence that is about to be proofread by the model.

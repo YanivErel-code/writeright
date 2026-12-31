@@ -17,9 +17,8 @@ final class OverlayCallsTests: XCTestCase {
             to: "if mayAct && keyCode == 49 && hasAlt && hasShift"
         ))
         XCTAssertTrue(beforeAnyKeyIsHandled.contains("""
-                    floatingPill.keyPressed(
-                        TypedKey.effect(keyCode: keyCode, command: hasCmd, control: hasCtrl, option: hasAlt, shift: hasShift)
-                    )
+                    let effect = TypedKey.effect(keyCode: keyCode, command: hasCmd, control: hasCtrl, option: hasAlt, shift: hasShift)
+                    floatingPill.keyPressed(effect)
             """), "the key listener no longer tells the board of every key")
 
         let panels = try RepositoryFiles.code(of: "Sources/WriteRight/FloatingPillPanel.swift")

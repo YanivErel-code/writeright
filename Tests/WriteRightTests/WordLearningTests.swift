@@ -835,16 +835,16 @@ final class WordLearningTests: XCTestCase {
         let undone = try XCTUnwrap(RepositoryFiles.part(of: code, from: "learner.noteUndo(", to: "lastAutoCorrection = nil"))
         XCTAssertTrue(undone.contains("""
                                 buffer.replaceTrailingWord(oldLength: toDrop, with: last.originalWord, delimiter: last.delimiter)
-                                inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
+                                inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)
             """), "no check follows Delete")
 
         // A fix that was decided too late is never typed, and the learner is told of its key once
         // more. It must not take the word that stayed for one that was put back.
         let tooLate = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func correctionCameTooLate()", to: "noteSkip("))
         XCTAssertTrue(tooLate.contains("learner.forgetRecent()"))
-        let asked = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func inspectFocusedField(", to: "grammarDebounceTask = Task"))
+        let asked = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func inspectFocusedField(", to: "sentenceCheck.begin("))
         XCTAssertTrue(asked.contains("let justPutBack = learner.wordsJustPutBack(in: buffer)"))
-        XCTAssertTrue(code.contains("try await self.proofreadText(draft, leavingAlone: justPutBack)"))
+        XCTAssertTrue(code.contains("try await self?.proofreadText(sentence, leavingAlone: justPutBack, isTypingCheck: true)"))
         XCTAssertTrue(code.contains("let personalDictionary = settings.personalDictionary.union(leavingAlone)"))
 
         // The message that says a word was learned comes up while the person types. The check

@@ -197,6 +197,9 @@ struct PlaygroundTab: View {
         // Typing closes the card and keeps it shut for a moment, as in any other app.
         controller.floatingPill.keyPressed(.changesText)
         controller.floatingPill.hideCardOnly()
+        // The typo fixer may need the model now: a check of the text as it was goes first.
+        session.debounceTask?.cancel()
+        controller.giveUpCheck()
 
         // Live typo, Caps-Lock & sentence-start fix right inside the Playground when user appends a delimiter
         if settings.liveTypoAutoCorrect,
@@ -247,17 +250,29 @@ struct PlaygroundTab: View {
         let sentence = extracted.sentence
         let baseRange = extracted.range
 
+        // Asked ahead and shown in a pause, as in any other app (see `SentenceCheck`).
+        let clock = SentenceCheck.Clock.system, start = clock.now()
+        let pace = immediately ? CheckPace(ask: 0, show: 0) : .after(typed: session.text.suffix(1).description)
+
         session.debounceTask = Task { @MainActor in
-            if !immediately {
-                try? await Task.sleep(nanoseconds: 350_000_000)
-            }
+            await clock.sleep(start + pace.ask)
             guard !Task.isCancelled else { return }
-            session.isChecking = true
-            session.status = "Checking…"
-            defer { session.isChecking = false }
+            // Says so only when there is something to wait for.
+            let waiting = Task { @MainActor in
+                await clock.sleep(start + pace.show)
+                guard !Task.isCancelled else { return }
+                session.isChecking = true
+                session.status = "Checking…"
+            }
+            defer {
+                waiting.cancel()
+                session.isChecking = false
+            }
 
             do {
-                let result = try await controller.proofreadText(sentence)
+                let result = try await controller.proofreadText(sentence, isTypingCheck: !immediately)
+                await clock.sleep(start + pace.show)
+                waiting.cancel()
                 guard !Task.isCancelled else { return }
                 if let res = result {
                     controller.lastLatencyMs = res.latencyMs

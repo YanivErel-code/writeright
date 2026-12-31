@@ -236,7 +236,9 @@ final class LiveModelServer {
     let modelName: String
     private let manager: LlamaServerManager
 
-    static let port = AppSettings.defaultServerPort + 1
+    /// `WRITERIGHT_LIVE_PORT` names another one, for a Mac on which that port is in use.
+    static let port = ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_PORT"].flatMap(Int.init)
+        ?? AppSettings.defaultServerPort + 1
 
     private init(manager: LlamaServerManager, endpoint: LlamaNextWordScorer.Endpoint, modelName: String) {
         self.manager = manager
