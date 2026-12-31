@@ -7,11 +7,11 @@ import Foundation
 /// that way: "byicle" is too far from "bicycle" for them. Here the model's own confidence decides, and
 /// the rules only hold the shield in front of what no model may touch:
 ///
-///   SHIELD       A code, a number, an address, a word of the personal dictionary (`isProtected`) and a
-///                name stay as typed, however sure the model was. A name is a word typed with a capital
-///                inside a sentence that is no word in small letters; it may be given a capital, and
-///                nothing else. No word comes in that is in no dictionary, no digit changes, and no line
-///                break or control character comes or goes.
+///   SHIELD       A code, a number, an address, a word of the personal dictionary (`isProtected`), a name, a
+///                command and the unit of an amount stay as typed, however sure the model was, and no word
+///                that was right becomes its opposite, another number or another day (`shield`, in
+///                GrammarGuardShield.swift). No word comes in that is in no dictionary, no digit changes, and
+///                no line break or control character comes or goes.
 ///   CONFIDENCE   Every other change belongs to one class (`ChangeClass`), and is kept when the model was
 ///                as sure of it as the class asks for (`Thresholds`): little for a word that is in no
 ///                dictionary and so is wrong for certain, much for a word that turns the sentence round.
@@ -125,7 +125,9 @@ extension GrammarGuard {
         var context = Context(
             a: a, b: b, protectedWords: Set(personalDictionary.map { $0.lowercased() }), latitude: .byConfidence, typoFixes: [:]
         )
-        guard a.contains(where: { isAWordToProofread($0, protectedWords: context.protectedWords) }) else { return nothing }
+        context.commands = commands(in: a)
+        let hasAWordThatIsRight = a.contains { isAWordToProofread($0, protectedWords: context.protectedWords) }
+        guard hasAWordThatIsRight || hasWordsToRead(a, protectedWords: context.protectedWords) else { return nothing }
 
         let steps = withBrokenWordsSeen(align(a, b), context)
         for step in steps {
@@ -136,7 +138,7 @@ extension GrammarGuard {
         }
         let moves = movedWords(steps, context)
         var items = whatIsWished(steps, moves, context, confidence)
-        decide(&items, moves, context, thresholds)
+        decide(&items, moves, context, thresholds, asAWhole: !hasAWordThatIsRight)
         for item in items where item.isKept {
             guard let wish = item.wish, let last = item.tokens.last else { continue }
             context.gone.formUnion(wish.word.isEmpty ? item.tokens : item.tokens.dropLast())
@@ -157,6 +159,22 @@ extension GrammarGuard {
         return review
     }
 
+    /// `hasSomethingToProofread` for a model that says how sure it was. Such a one is given a text without a single right
+    /// word too.
+    static func hasSomethingToRead(_ text: String, personalDictionary: Set<String>) -> Bool {
+        let tokens = tokenize(text), protectedWords = Set(personalDictionary.map { $0.lowercased() })
+        guard tokens.count <= mostWordsOfAText else { return false }
+        return LookupBudget.$current.withValue(LookupBudget(questions: dictionaryQuestionsForOneReview(words: tokens.count))) {
+            tokens.contains { isAWordToProofread($0, protectedWords: protectedWords) } || hasWordsToRead(tokens, protectedWords: protectedWords)
+        }
+    }
+
+    /// "tahnk yuo", "wehn wil lyou cmoe": not one word of it is right, and it may be repaired all the same. One such word by
+    /// itself is as likely a name ("buildbox").
+    static func hasWordsToRead(_ tokens: [Token], protectedWords: Set<String>) -> Bool {
+        tokens.lazy.filter { $0.core.count >= 2 && !isProtected($0, protectedWords: protectedWords) }.prefix(2).count == 2
+    }
+
     static func keepsDigitsAndLines(of original: String, in text: String) -> Bool {
         func kept(_ text: String) -> [Character] { text.filter { $0.isNumber || $0.isNewline } }
         return kept(original.trimmingCharacters(in: .whitespacesAndNewlines)) == kept(text.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -171,6 +189,22 @@ extension GrammarGuard {
     private static func withBrokenWordsSeen(_ steps: [Step], _ context: Context) -> [Step] {
         var seen: [Step] = [], k = 0
         while k < steps.count {
+            // "i fI had" -> "if I had": the word I found its twin, and what is left of it seems to come and go. "Ib ooked" ->
+            // "I booked": the two seem to become one, behind a word that comes in
+            var two: (i: Int, j: Int, steps: Int)?
+            switch (steps[k], k + 1 < steps.count ? steps[k + 1] : nil, k + 2 < steps.count ? steps[k + 2] : nil) {
+            case (.add(let j, _), .join(let i, _), _), (.join(let i, let j), .add, _), (.split(let i, let j), .remove, _), (.remove(let i), .split(_, let j), _):
+                two = (i, j, 2)
+            case (.add(let j, _), .same(let i, _), .remove), (.add(let j, _), .change(let i, _), .remove), (.add(let j, _), .remove(let i), .change),
+                 (.remove(let i), .same(_, let j), .add), (.remove(let i), .change(_, let j), .add):
+                two = (i, j, 3)
+            default: break
+            }
+            if let two, isTheSpaceMoved(behind: two.i, two.j, context) {
+                seen += [.change(two.i, two.j), .change(two.i + 1, two.j + 1)]
+                k += two.steps
+                continue
+            }
             var both: Step?
             if k + 1 < steps.count {
                 switch (steps[k], steps[k + 1]) {
@@ -191,8 +225,9 @@ extension GrammarGuard {
 
     private static func isBrokenInTwo(_ i: Int, _ j: Int, _ context: Context) -> Bool {
         let a = context.a
-        return a[i].trail.isEmpty && a[i + 1].lead.isEmpty
-            && (isNearlyTheSame(a[i].lower + a[i + 1].lower, context.b[j].lower) || isMadeAContraction(i, j, context))
+        // ("all. ready" -> "already" as well: `joined` refuses it for the mark, and the two halves stay together)
+        return isNearlyTheSame(a[i].lower + a[i + 1].lower, context.b[j].lower)
+            || a[i].trail.isEmpty && a[i + 1].lead.isEmpty && isMadeAContraction(i, j, context)
     }
 
     /// "it is" -> "it's": both are right, and which of them stands there is for the writer to say.
@@ -212,7 +247,7 @@ extension GrammarGuard {
         return x == y || min(x.count, y.count) >= 6 && FastTypoCorrector.damerauLevenshteinDistance(x, y) == 1
     }
 
-    private static func without(_ marks: String, in word: String) -> String { word.filter { !marks.contains($0) } }
+    static func without(_ marks: String, in word: String) -> String { word.filter { !marks.contains($0) } }
 
     /// The words that were only taken to another place in their sentence: for the token of the original the token of
     /// the proposal.
@@ -244,7 +279,7 @@ extension GrammarGuard {
             case .remove(let i):
                 items.append(Item(
                     piece: Piece(gap: a[i].gap, original: a[i].text, repaired: a[i].text, index: i), tokens: i..<(i + 1), words: next..<next,
-                    wish: leftOut(i, first: firstLeftOut ?? i, next: next, isMoved: moves[i] != nil, context, confidence)
+                    wish: leftOut(i, first: firstLeftOut ?? i, next: next, movedTo: moves[i], context, confidence)
                 ))
             case .add(let j, let before):
                 next = j + 1
@@ -272,16 +307,21 @@ extension GrammarGuard {
 
     private static func replaced(_ i: Int, _ j: Int, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
         let from = context.a[i], to = context.b[j]
-        let changeClass = changeClass(from: from, to: to.lower)
-        let word = written(to.core, for: from.core)
+        var changeClass = changeClass(from: from, to: to.lower)
+        if changeClass == .unknownToKnown, mayBeANameAtTheStart(i, becoming: to.lower, context) { changeClass = .otherWord }
+        // "bu tI" -> "but I": the writer's own letters with the space in its place. And in "d Iid" -> "I did" and "buI t" ->
+        // "but I" the capital belongs to the word I
+        let isOnlyMoved = isTheSpaceMoved(behind: i, j, context) || isTheSpaceMoved(behind: i - 1, j - 1, context)
+        let isOfTheWordI = hasTheCapitalOfTheWordI(i, j, context)
+        let word = isOnlyMoved ? straightened(to.core) : written(to.core, for: isOfTheWordI ? "" : from.core)
         let reasons: [ChangeClass: Reason] = [.unknownToKnown: .spelling, .wordForm: .wordForm, .apostrophe: .apostrophe]
         // (a sign that is no word at all, "&" or an emoji, is named as it stands)
         var wish = Wish(
             from: from.core.isEmpty ? from.text : from.core, to: to.core.isEmpty ? to.text : word, word: word, changeClass: changeClass,
             confidence: confidence.ofWords(j...j), reason: reasons[changeClass] ?? .sure
         )
-        if isShielded(i, becoming: to.lower, context) {
-            wish.refused = .protected
+        if !isOnlyMoved, !isOfTheWordI, let reason = shield(i, becoming: [to.lower], context) {
+            wish.refused = reason
         } else if changeClass == .punctuation {
             wish.refused = .punctuation
         } else if !isAWord(to.core, for: from.core, context) {
@@ -290,15 +330,70 @@ extension GrammarGuard {
         return wish
     }
 
+    /// "bu tI" and "but I", "o nMonday" and "on Monday": letter for letter the same, capitals included. The apostrophe may
+    /// stand at the edge now: "don' tbuy" and "don't buy".
+    private static func isTheSpaceMoved(behind i: Int, _ j: Int, _ context: Context) -> Bool {
+        func bothInOne(_ tokens: [Token], _ k: Int) -> String? {
+            guard k >= 0, k + 1 < tokens.count, isPlainWord(tokens[k].core), isPlainWord(tokens[k + 1].core) else { return nil }
+            let between = straightened(tokens[k].trail + tokens[k + 1].lead)
+            return between.isEmpty || between == "'" ? straightened(tokens[k].core) + between + straightened(tokens[k + 1].core) : nil
+        }
+        guard let typed = bothInOne(context.a, i) else { return false }
+        return typed == bothInOne(context.b, j)
+    }
+
+    private static func hasTheCapitalOfTheWordI(_ i: Int, _ j: Int, _ context: Context) -> Bool {
+        let a = context.a, b = context.b
+        guard isPlainWord(a[i].core), a[i].core.contains("I"), !b[j].lower.hasPrefix("i") else { return false }
+        return [(i - 1, j - 1), (i + 1, j + 1)].contains { a.indices.contains($0) && b.indices.contains($1) && b[$1].lower == "i" && a[$0].lower != "i" }
+    }
+
     /// "Where I can go" -> "where can I go": a helper verb may change its place, and is not put in or left out.
     private static func isASmallWord(_ word: String, isMoved: Bool) -> Bool {
         GrammarGuardData.smallGrammarWords.contains(word) || isMoved && GrammarGuardData.modals.contains(word)
     }
 
-    private static func leftOut(_ i: Int, first: Int, next: Int, isMoved: Bool, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
-        let a = context.a, b = context.b, token = a[i]
-        let twiceInFront = i > 0 && a[i - 1].lower == token.lower && a[i - 1].trail.isEmpty && context.partner[i - 1] != nil
-        let twiceBehind = i + 1 < a.count && a[i + 1].lower == token.lower && a[i + 1].lead.isEmpty && context.partner[i + 1] != nil
+    /// "I can go now" -> "can I go now": a verb and its subject that change places make a question of a statement. They may
+    /// where the writer asks: a question mark follows, or a question word stands just in front.
+    private static func makesAQuestion(_ i: Int, _ j: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self, a = context.a, b = context.b, word = a[i].lower
+        guard data.modals.contains(word) || data.beForms.contains(word) || data.subjectPronouns.contains(word) || data.pointingWords.contains(word)
+            || ["do", "does", "did", "have", "has", "had", "there"].contains(word), !a[context.sentenceEnd(of: i)].trail.contains("?")
+        else { return false }
+        let start = context.sentenceStart(of: i)
+        return !((max(start, i - 3)..<i).contains { data.questionWords.contains(a[$0].lower) } || j > 0 && data.questionWords.contains(b[j - 1].lower))
+    }
+
+    /// "She asked to leave" -> "she was asked to leave": the one who did it becomes the one it is done to. "I am tired" says how
+    /// somebody is.
+    private static func turnsWhoDoesIt(_ word: String, before next: String) -> Bool {
+        let data = GrammarGuardData.self
+        return data.beForms.contains(word) && !data.howAPersonIs.contains(next)
+            && Inflection.analyses(next).contains { $0.form == .pastOrParticiple }
+    }
+
+    /// In a command every word counts, and so it does next to a path or a flag: "mv a.txt b.txt", "kill -9 server".
+    private static func standsInACommand(between one: Int, and other: Int, _ context: Context) -> Bool {
+        let a = context.a
+        if a.indices.contains(one), a.indices.contains(other), context.commands.contains(one), context.commands.contains(other) { return true }
+        return [one, other].contains { a.indices.contains($0) && isACode(a[$0]) }
+    }
+
+    /// The same word, or a slip of it that was not wiped away: "teh the shop".
+    private static func isTheSameWord(_ i: Int, as other: Int, _ context: Context) -> Bool {
+        let word = context.a[i].lower, twin = context.a[other].lower
+        return word == twin || word.count >= 2 && twin.count >= 2 && isPlainWord(word) && !Lexicon.shared.isKnown(word)
+            && FastTypoCorrector.damerauLevenshteinDistance(word, twin) == 1
+    }
+
+    private static func leftOut(_ i: Int, first: Int, next: Int, movedTo: Int?, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
+        let a = context.a, b = context.b, token = a[i], isMoved = movedTo != nil
+        let twiceInFront = i > 0 && isTheSameWord(i, as: i - 1, context) && a[i - 1].trail.isEmpty && context.partner[i - 1] != nil
+        let twiceBehind = i + 1 < a.count && isTheSameWord(i, as: i + 1, context) && a[i + 1].lead.isEmpty && context.partner[i + 1] != nil
+        // "more easy" -> "easier"
+        let isInTheNextWord = ["more", "most"].contains(token.lower) && context.partner[i + 1].map {
+            b[$0].lower != a[i + 1].lower && b[$0].lower.prefix(2) == a[i + 1].lower.prefix(2) && isComparative(b[$0].lower)
+        } == true
         // Where the reply shows that something was left out. "to the the shop" -> "to the shop": not at the "the" that
         // stands there either way, but at "shop", where a second "the" could have stood
         var shown = next
@@ -311,11 +406,16 @@ extension GrammarGuard {
         )
         if token.core.isEmpty {
             wish.refused = .punctuation
-        } else if context.isProtected(token) {
+        } else if context.isProtected(token) || context.commands.contains(i)
+                    || !twiceInFront && !twiceBehind && standsInACommand(between: i - 1, and: i + 1, context)
+        {
             wish.refused = .protected
-        } else if !(twiceInFront || twiceBehind || isASmallWord(token.lower, isMoved: isMoved) || removalIsCalledFor(i, context) != nil) {
+        } else if !(twiceInFront || twiceBehind || isInTheNextWord || isASmallWord(token.lower, isMoved: isMoved) || removalIsCalledFor(i, context) != nil) {
             // (the last one: "more taller")
             wish.refused = isMoved ? .moved : .wordRemoved
+        } else if let movedTo, makesAQuestion(i, movedTo, context) {
+            // (and the same word at its new place with it)
+            wish.refused = .moved
         } else if !token.lead.isEmpty || !token.trail.isEmpty {
             // The marks would go with it
             wish.refused = .punctuation
@@ -323,6 +423,7 @@ extension GrammarGuard {
             // It stands alone on its line. (A word at the start of a line leaves the line break to the next one.)
             wish.refused = .lineBreak
         }
+        if !isMoved, i + 1 < a.count, turnsWhoDoesIt(token.lower, before: a[i + 1].lower) { wish.changeClass = .meaningTurner }
         return wish
     }
 
@@ -341,17 +442,31 @@ extension GrammarGuard {
         let closesTheText = j == b.count - 1 && before == a.count
         if token.core.isEmpty {
             wish.refused = .punctuation
+        } else if standsInACommand(between: before - 1, and: before, context) {
+            wish.refused = .protected
         } else if !isASmallWord(token.lower, isMoved: isMoved) {
             wish.refused = isMoved ? .moved : .wordAdded
         } else if !token.lead.isEmpty || !token.trail.isEmpty && !closesTheText || !markStays {
             wish.refused = .punctuation
-        } else if before > 0, before < a.count, a[before].gap.contains(where: \.isNewline), !token.gap.contains(where: \.isNewline),
-                  !(j + 1 < b.count && b[j + 1].gap.contains(where: \.isNewline))
-        {
+        } else if before > 0, before < a.count, a[before].gap.contains(where: \.isNewline), !hasALineBreak(around: j, context) {
             // The reply has lost the line break: on which line would the word stand?
             wish.refused = .lineBreak
         }
+        // "will call him later" -> "you will call him later": who? ("am late" can only be I, and "thank" takes "you")
+        let previous = j > 0 ? b[j - 1].lower : "", next = j + 1 < b.count ? b[j + 1].lower : ""
+        if !isMoved, turnsWhoDoesIt(token.lower, before: next) || token.lower == "you" && previous != "thank" || token.lower == "i" && next != "am" {
+            wish.changeClass = .meaningTurner
+        }
         return wish
+    }
+
+    /// The reply has a line break in front of word `j`, behind it, or beside the other words it put in there.
+    private static func hasALineBreak(around j: Int, _ context: Context) -> Bool {
+        let b = context.b, kept = Set(context.partner.values)
+        var first = j, last = j + 1
+        while first > 0, !kept.contains(first - 1) { first -= 1 }
+        while last < b.count, !kept.contains(last) { last += 1 }
+        return b[first..<min(last + 1, b.count)].contains { $0.gap.contains(where: \.isNewline) }
     }
 
     private static func joined(_ i: Int, _ j: Int, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
@@ -360,8 +475,11 @@ extension GrammarGuard {
         var wish = Wish(
             from: first.text + second.gap + second.text, to: word, word: word, changeClass: .joined, confidence: confidence.ofWords(j...j), reason: .joined
         )
-        if isShielded(i, becoming: to.lower, context) || isShielded(i + 1, becoming: to.lower, context) {
+        if [i, i + 1].contains(where: { belongsToAName($0, becoming: [to.lower], asTyped: first.lower + second.lower, context) }) {
             wish.refused = .protected
+        } else if !first.trail.isEmpty || !second.lead.isEmpty {
+            // "all. ready": the mark would go with it
+            wish.refused = .punctuation
         } else if isMadeAContraction(i, j, context) {
             wish.changeClass = .apostrophe
             wish.refused = .differentWord
@@ -385,8 +503,8 @@ extension GrammarGuard {
             from: from.core, to: words, word: words, changeClass: contraction.map { changeClass(from: from, to: $0) } ?? .split,
             confidence: confidence.ofWords(j...(j + 1)), reason: contraction == nil ? .split : .writtenOut
         )
-        if isShielded(i, becoming: contraction ?? first.lower + second.lower, context) {
-            wish.refused = .protected
+        if !isGluedToACapital(i, j, context), let reason = shield(i, becoming: [first.lower, second.lower], contraction: contraction, context) {
+            wish.refused = reason
         } else if from.lower == contraction {
             // A contraction that was right is not written out for the writer
             wish.changeClass = .apostrophe
@@ -398,6 +516,15 @@ extension GrammarGuard {
             wish.refused = .notAWord
         }
         return wish
+    }
+
+    /// "butI", "Ihad", "onMonday": the word I or a day that lost its space, and no identifier.
+    private static func isGluedToACapital(_ i: Int, _ j: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self, typed = straightened(context.a[i].core), first = context.b[j], second = context.b[j + 1]
+        guard typed == straightened(first.core) + straightened(second.core) else { return false }
+        // ("Iran" is no "I ran")
+        if ["I", "I'm", "I've", "I'll", "I'd"].contains(straightened(first.core)), !Lexicon.shared.inDictionary(typed) { return true }
+        return second.core == "I" || straightened(second.core).hasPrefix("I'") || data.weekdays.contains(second.lower) || data.months.contains(second.lower)
     }
 
     /// "dont" -> "do not", "your" -> "you are", "she don't" -> "she does not": the contraction that was meant,
@@ -416,16 +543,7 @@ extension GrammarGuard {
         return contraction
     }
 
-    // MARK: The shield
-
-    /// What stands there stays: a code, a number, a word of the personal dictionary, or a name. ("and Im late" is
-    /// the word I without its apostrophe, and nobody's name.)
-    private static func isShielded(_ i: Int, becoming proposed: String, _ context: Context) -> Bool {
-        let token = context.a[i]
-        if context.isProtected(token) { return true }
-        return token.core.first?.isUppercase == true && !context.isSentenceStart(i) && !Lexicon.shared.inDictionary(token.lower)
-            && GrammarGuardData.contractionsWithoutApostrophe[token.lower] != proposed
-    }
+    // MARK: The word that comes in
 
     /// Plain letters, and in a dictionary: in small letters, or as a name where the model wrote it as one. A day and a
     /// month may come in small letters. One letter is a word only when it is "a" or "I".
@@ -435,11 +553,16 @@ extension GrammarGuard {
         if lower.count == 1 { return lower == "a" || lower == "i" }
         if context.protectedWords.contains(lower) { return true }
         // "iPhone", or a text in capitals
-        if word.dropFirst().contains(where: \.isUppercase), !isInCapitals(typed) {
-            return !Lexicon.shared.inDictionary(lower) && Lexicon.shared.inDictionary(word)
-        }
+        if word.dropFirst().contains(where: \.isUppercase), !isInCapitals(typed) { return hasCapitalsOfItsOwn(word) }
         return Lexicon.shared.isKnown(lower) || Lexicon.shared.isKnown(word)
             || GrammarGuardData.weekdays.contains(lower) || GrammarGuardData.months.contains(lower)
+    }
+
+    /// "Saturday", "iPhone", "YouTube": the dictionary knows it only so. (It takes some of them in small letters as well, and "tHe"
+    /// too.)
+    private static func hasCapitalsOfItsOwn(_ word: String) -> Bool {
+        let lower = word.lowercased()
+        return Lexicon.shared.inDictionary(word) && (!Lexicon.shared.inDictionary(lower) || GrammarGuardData.namesWithCapitalsInside.contains(word))
     }
 
     private static func isInCapitals(_ word: String) -> Bool {
@@ -453,15 +576,19 @@ extension GrammarGuard {
         let word = straightened(core), lower = word.lowercased()
         guard word != lower else { return matchingCapitals(of: typed, in: lower) }
         if lower == "i" || lower.hasPrefix("i'") { return capitalisingFirstLetter(lower) }
-        if !isInCapitals(typed), !Lexicon.shared.inDictionary(lower), Lexicon.shared.inDictionary(word) { return word }
+        if !isInCapitals(typed), hasCapitalsOfItsOwn(word) { return word }
         return matchingCapitals(of: typed, in: lower)
     }
 
     // MARK: Which class
 
     static func changeClass(from token: Token, to proposed: String) -> ChangeClass {
-        let typed = token.lower
-        if without("'", in: typed) == without("'", in: proposed) { return .apostrophe }
+        let data = GrammarGuardData.self, typed = token.lower
+        if without("'", in: typed) == without("'", in: proposed) {
+            // "well" and "we'll", "were" and "we're": two words, and not one without its apostrophe
+            let bare = without("'", in: typed)
+            return data.contractionsThatAreWords.contains(bare) && !data.apostropheLessContractions.contains(bare) ? .otherWord : .apostrophe
+        }
         // "well known" and "well-known", "e-mail" and "email"
         if without("'-", in: typed) == without("'-", in: proposed) || proposed.contains("-") && !typed.contains("-") { return .punctuation }
         let isKnown = isAWordOfItsOwn(token)
@@ -472,7 +599,7 @@ extension GrammarGuard {
     }
 
     /// In a dictionary, also as a name typed small ("marta"), or a short form people type on purpose ("thx").
-    private static func isAWordOfItsOwn(_ token: Token) -> Bool {
+    static func isAWordOfItsOwn(_ token: Token) -> Bool {
         Lexicon.shared.isKnown(token.lower) || Lexicon.shared.isKnown(straightened(token.core))
             || GrammarGuardData.shortForms.contains(token.lower) || GrammarGuardData.technicalWords.contains(token.lower)
             || Lexicon.shared.inDictionary(capitalisingFirstLetter(token.lower))
@@ -480,16 +607,17 @@ extension GrammarGuard {
 
     static func turnsTheMeaning(_ word: String) -> Bool {
         let data = GrammarGuardData.self
-        // "she's" says who as well
+        // "she's" says who as well, and "couldnt" says no without its apostrophe
         let stem = String(word.prefix { $0 != "'" })
-        return word.hasSuffix("n't") || [word, stem].contains { data.meaningTurners.contains($0) || data.meaningTurnersToo.contains($0) }
+        return saysNo(word) || [word, stem].contains { data.meaningTurners.contains($0) || data.meaningTurnersToo.contains($0) }
     }
 
     // MARK: What is kept
 
     /// The changes that lean on each other, as numbers: the same number, the same group. Two changes lean on each
-    /// other when they stand side by side with no mark and no line break between them, and when one word was
-    /// taken from one place to another ("what it is" -> "what is it").
+    /// other when they stand side by side with no mark and no line break between them, when a word is left out
+    /// beside a changed one, whatever stands between ("some, thing" -> "something"), and when one word was taken from
+    /// one place to another ("what it is" -> "what is it").
     private static func tieTogether(_ items: [Item], _ moves: [Int: Int], _ context: Context) -> [Int] {
         var group = Array(items.indices)
         func tie(_ x: Int, _ y: Int) {
@@ -497,8 +625,18 @@ extension GrammarGuard {
             for k in group.indices where group[k] == old { group[k] = new }
         }
         func leans(_ k: Int) -> Bool { items[k].wish?.leans == true }
-        for k in items.indices.dropLast() where leans(k) && leans(k + 1) && !somethingStandsBetween(items[k], items[k + 1], context) { tie(k, k + 1) }
+        func isLeftOut(_ k: Int) -> Bool { items[k].words.isEmpty && items[k].wish?.reason != .doubledWord }
+        for k in items.indices.dropLast() where leans(k) && leans(k + 1) {
+            let isTheSpaceMoved = items[k].tokens.count == 1 && items[k].words.count == 1
+                && isTheSpaceMoved(behind: items[k].tokens.lowerBound, items[k].words.lowerBound, context)
+            if isLeftOut(k) != isLeftOut(k + 1) || isTheSpaceMoved || !somethingStandsBetween(items[k], items[k + 1], context) { tie(k, k + 1) }
+        }
 
+        // "ih it time" -> "it is time": every word moved up by one
+        for k in items.indices.dropLast(2) where items[k + 1].wish == nil && leans(k) && leans(k + 2) {
+            let isAddedBehind = items[k].words.isEmpty && items[k + 2].tokens.isEmpty, isAddedInFront = items[k].tokens.isEmpty && items[k + 2].words.isEmpty
+            if isAddedBehind || isAddedInFront, items[k + 1].tokens.allSatisfy({ context.a[$0].lead.isEmpty && context.a[$0].trail.isEmpty }) { tie(k, k + 2) }
+        }
         for (i, j) in moves {
             guard let gone = items.firstIndex(where: { $0.tokens == i..<(i + 1) }), let come = items.firstIndex(where: { $0.words == j..<(j + 1) }) else { continue }
             tie(gone, come)
@@ -513,20 +651,25 @@ extension GrammarGuard {
         return !one.tokens.isEmpty && !other.tokens.isEmpty && a[border].gap.contains(where: \.isNewline)
     }
 
-    private static func decide(_ items: inout [Item], _ moves: [Int: Int], _ context: Context, _ thresholds: Thresholds) {
-        let groups = tieTogether(items, moves, context)
+    /// `asAWhole`: no word of the text was right, and nothing tells which language it is. Then every change leans on every
+    /// other, no word may be left that nobody can read, and the model has to be as sure as of a word that is right.
+    private static func decide(_ items: inout [Item], _ moves: [Int: Int], _ context: Context, _ thresholds: Thresholds, asAWhole: Bool) {
+        let groups = asAWhole ? items.map { _ in 0 } : tieTogether(items, moves, context)
+        let isLeftUnread = asAWhole && items.contains { item in
+            item.wish == nil && item.tokens.contains { context.a[$0].core.count >= 2 && !context.isProtected(context.a[$0]) }
+        }
         for (number, places) in Dictionary(grouping: items.indices.filter { items[$0].wish != nil }, by: { groups[$0] }) {
             let wishes = places.compactMap { items[$0].wish }
             let lowest = wishes.map(\.confidence).min() ?? 0
-            let asked = wishes.map { thresholds[$0.changeClass] }.max() ?? Thresholds.never
-            let isKept = wishes.allSatisfy { $0.refused == nil } && lowest >= asked
+            let asked = (wishes.map { thresholds[$0.changeClass] } + (asAWhole ? [thresholds[.otherWord]] : [])).max() ?? Thresholds.never
+            let isKept = wishes.allSatisfy { $0.refused == nil } && lowest >= asked && !isLeftUnread
             for (place, wish) in zip(places, wishes) {
                 let reason: Reason
                 if isKept {
                     reason = wish.reason
                 } else {
                     // (which one of them it was that the others go down with)
-                    let isAtFault = wishes.allSatisfy { $0.refused == nil } ? wish.confidence < asked : wish.confidence < thresholds[wish.changeClass]
+                    let isAtFault = wishes.allSatisfy { $0.refused == nil } && !isLeftUnread ? wish.confidence < asked : wish.confidence < thresholds[wish.changeClass]
                     reason = wish.refused ?? (isAtFault ? .notSure : .partOfARefusedChange)
                 }
                 items[place].isKept = isKept
@@ -587,17 +730,26 @@ extension GrammarGuard {
             }
         }
 
-        // The marks: where a comma goes is the writer's choice
+        // The marks: where a comma goes is the writer's choice. An apostrophe the new word brings along may stand at the edge
+        // of the typed one: "today' sbuild" -> "today's build"
         let closesTheText = item.words.upperBound == context.b.count
-        if typed.lead != to.lead || context.a[last].trail != closing.trail && !closesTheText {
-            note(typed.lead + first + context.a[last].trail, to.lead + first + closing.trail, .punctuation,
+        var lead = typed.lead, trail = context.a[last].trail
+        if straightened(word).filter({ $0 == "'" }).count > item.tokens.reduce(0, { $0 + straightened(context.a[$1].core).filter { $0 == "'" }.count }) {
+            if straightened(trail).hasPrefix("'"), !straightened(closing.trail).hasPrefix("'") {
+                trail.removeFirst()
+            } else if straightened(lead).hasSuffix("'"), !straightened(to.lead).hasSuffix("'") {
+                lead.removeLast()
+            }
+        }
+        if lead != to.lead || trail != closing.trail && !closesTheText {
+            note(lead + first + trail, to.lead + first + closing.trail, .punctuation,
                  confidence.ofMarks(behind: item.words.upperBound - 1), context.isProtected(typed) ? .protected : .punctuation, kept: false)
         }
 
         // A typographic apostrophe the user typed stays one
-        if item.tokens.contains(where: { context.a[$0].core.contains("\u{2019}") }) { word = word.replacingOccurrences(of: "'", with: "\u{2019}") }
+        if item.tokens.contains(where: { context.a[$0].text.contains("\u{2019}") }) { word = word.replacingOccurrences(of: "'", with: "\u{2019}") }
         guard item.isKept || item.piece.isRepair || word != typed.core else { return }
-        item.piece.repaired = typed.lead + word + context.a[last].trail
+        item.piece.repaired = lead + word + trail
     }
 
     /// `judgeCapitals`, for the place the word has in the text that is offered.
@@ -605,16 +757,26 @@ extension GrammarGuard {
         from word: String, to wanted: String, at i: Int, addedInFrontOf added: Set<Int>, _ context: Context
     ) -> CapitalVerdict {
         let data = GrammarGuardData.self
-        guard !context.isProtected(context.a[i]) else { return .refused }
+        // "THe" -> "The" and "the"
+        if isShiftHeldTooLong(context.a[i]), word == context.a[i].core {
+            return [word.lowercased(), capitalisingFirstLetter(word.lowercased())].contains(wanted) ? .capital : .refused
+        }
+        guard !context.isProtected(context.a[i]) || isShiftHeldTooLong(context.a[i]) else { return .refused }
         let start = context.sentenceStart(of: i)
         let opens = (start..<i).allSatisfy(context.gone.contains) && !(start...i).contains(where: added.contains)
-        if start == i, !opens, wanted == wanted.lowercased(), word == capitalisingFirstLetter(wanted), Lexicon.shared.isKnown(wanted) { return .sentenceCapital }
+        // (a name keeps its own: "Mark is late" -> "So Mark is late")
+        let isSomebody = data.givenNamesThatAreWords.contains(word.lowercased()) && standsLikeAName(i, context)
+        if start == i, !opens, !isSomebody, wanted == wanted.lowercased(), word == capitalisingFirstLetter(wanted), Lexicon.shared.isKnown(wanted) {
+            return .sentenceCapital
+        }
 
         let verdict = judgeCapitals(from: word, to: wanted, atSentenceStart: opens)
         if verdict == .capital { return isAVariable(i, context) ? .refused : .capital }
+        // A command is not written with a capital because it opens a line
+        if verdict == .sentenceCapital, context.commands.contains(i) { return .refused }
         guard verdict == .refused, word == word.lowercased() else { return verdict }
         // "iphone" -> "iPhone": the dictionary knows it only so
-        if !Lexicon.shared.inDictionary(word), Lexicon.shared.inDictionary(wanted) { return .capital }
+        if hasCapitalsOfItsOwn(wanted) { return .capital }
         // "i met mark in may": names, days, months and languages that are a word in small letters as well
         let isAName = data.givenNamesThatAreWords.contains(word) || data.months.contains(word) || data.capitalisedWordsThatAreNotNames.contains(word)
         return isAName && wanted == capitalisingFirstLetter(word) ? .capital : .refused

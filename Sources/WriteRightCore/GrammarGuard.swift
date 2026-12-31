@@ -140,6 +140,7 @@ public enum GrammarGuard {
         case tooManyLookups = "too many unknown words to check"
         case notSure = "the model was not sure enough"
         case lineBreak = "a line break would be lost"
+        case turnedRound = "it would say something else: yes for no, another number, day or person"
     }
 
     /// One change the proposal makes to the text, and what was decided about it.
@@ -721,6 +722,9 @@ public enum GrammarGuard {
         /// The same, but the repaired word where the check has already kept a repair: what will
         /// stand there in the text that is offered.
         func wordNow(_ index: Int) -> String { repaired[index] ?? word(index) }
+
+        /// The tokens of the original that are meant for a machine (`commands(in:)`). Only filled for `Latitude.byConfidence`.
+        var commands: Set<Int> = []
 
         /// Tokens of the original that will not stand in the offered text: a word removed, the
         /// first of two words that became one.
@@ -2667,7 +2671,7 @@ public enum GrammarGuard {
         return nil
     }
 
-    private static func isComparative(_ word: String) -> Bool {
+    static func isComparative(_ word: String) -> Bool {
         if GrammarGuardData.irregularComparatives.contains(word) { return true }
         for ending in ["er", "est"] where word.hasSuffix(ending) && word.count >= ending.count + 3 {
             let stem = String(word.dropLast(ending.count))

@@ -56,7 +56,7 @@ public final class LocalGrammarLLM {
         // A tracking number, an address, a path: nothing in it is a word to proofread, and a model
         // asked about it anyway only damages it. It is not sent at all.
         guard GrammarGuard.hasSomethingToProofread(trimmed, personalDictionary: []) else { return nil }
-        let answer = try await reply(to: trimmed, port: port, apiKey: apiKey, includeFewShot: includeFewShot)
+        let answer = try await reply(to: trimmed, port: port, apiKey: apiKey, includeFewShot: includeFewShot, plainly: false)
         guard let usable = GrammarProofreader.usableText(of: answer, sent: trimmed) else { return nil }
         return GrammarCheckResult(original: trimmed, corrected: usable, latencyMs: answer.latencyMs)
     }
@@ -65,13 +65,14 @@ public final class LocalGrammarLLM {
     /// Whether the text is worth sending, and what may be offered for the answer, is decided by
     /// the caller (`GrammarProofreader.suggestion`).
     /// `plainly`: the text is all that is sent, and the answer brings its pieces with their
-    /// probabilities (`GrammarProofreader.Engine.asksPlainly`).
+    /// probabilities (`GrammarProofreader.Engine.asksPlainly`). It has no value of its own: whoever
+    /// asks has to say how the model wants to be asked.
     public func reply(
         to text: String,
         port: Int = AppSettings.defaultServerPort,
         apiKey: String? = nil,
         includeFewShot: Bool = true,
-        plainly: Bool = false
+        plainly: Bool
     ) async throws -> GrammarProofreader.Answer {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: "http://127.0.0.1:\(port)/v1/chat/completions") else {
@@ -171,16 +172,19 @@ public final class LocalGrammarLLM {
         max(64, min(512, text.count * 2))
     }
 
-    public static func sanitizeModelOutput(_ raw: String, original: String) -> String? {
+    /// `keepingFences`: the three backticks around a block of code stay where the user typed some. (Otherwise the check
+    /// puts them back. It cannot where the reply has to stay as the model wrote it, letter by letter.)
+    public static func sanitizeModelOutput(_ raw: String, original: String, keepingFences: Bool = false) -> String? {
         var cleaned = raw
 
         // Strip reasoning tags if any model emits them
-        let tagPatterns = [
+        var tagPatterns = [
             "<\\|thought\\|>[\\s\\S]*?<\\|/thought\\|>",
-            "<think>[\\s\\S]*?</think>",
-            "```[a-zA-Z]*\\n?",
-            "```"
+            "<think>[\\s\\S]*?</think>"
         ]
+        if !(keepingFences && original.contains("```")) {
+            tagPatterns += ["```[a-zA-Z]*\\n?", "```"]
+        }
         for pattern in tagPatterns {
             if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
                 let range = NSRange(location: 0, length: (cleaned as NSString).length)

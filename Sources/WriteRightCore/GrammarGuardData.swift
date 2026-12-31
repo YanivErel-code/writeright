@@ -630,7 +630,9 @@ enum GrammarGuardData {
     static let meaningTurnersToo: Set<String> = [
         "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
         "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "million", "billion", "dozen", "half", "double",
-        "zero", "once", "twice", "both", "first", "second", "third", "last", "next",
+        "zero", "once", "twice", "both", "last", "next", "trillion", "quarter",
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth",
+        "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "thirtieth",
         "nor", "neither", "nobody", "nothing", "nowhere", "hardly", "barely",
         "its", "mine", "who", "whom", "whose", "myself", "yourself", "himself", "herself", "itself", "ourselves", "yourselves", "themselves",
     ]
@@ -641,6 +643,135 @@ enum GrammarGuardData {
     static let smallGrammarWords: Set<String> = [
         "a", "an", "the", "am", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had", "do", "does", "did", "will", "would",
         "to", "of", "in", "on", "at", "for", "with", "from", "by", "about", "as", "into", "than", "that", "and", "so", "there", "it", "i", "you",
+    ]
+
+    // MARK: The shield of the check by confidence (GrammarGuardShield.swift)
+
+    /// Short forms that stand in front of a name.
+    static let abbreviationsBeforeAName: Set<String> = [
+        "st", "ste", "mt", "ft", "pt", "capt", "cpt", "sgt", "lt", "col", "gen", "maj", "cpl", "cmdr", "cdr", "adm", "gov", "sen", "rep", "rev", "hon",
+        "pres", "fr", "sr", "sra", "srta", "messrs", "mme", "mlle", "mx", "supt", "insp", "det",
+    ]
+    /// How a message or its last line begins, beside the words sentences, greetings and asides open with.
+    static let opensAMessage: Set<String> = [
+        "hi", "hey", "hello", "dear", "guys", "folks", "friends", "team", "everybody", "regards", "best", "kind", "warm", "sincerely", "love", "good",
+        "congrats", "congratulations", "thank", "welcome", "bye",
+    ]
+
+    /// Names with a capital in the middle that the spell checker takes in small letters as well.
+    static let namesWithCapitalsInside: Set<String> = [
+        "YouTube", "PowerPoint", "GitHub", "LinkedIn", "WhatsApp", "FaceTime", "AirPods", "AirDrop", "MacBook", "JavaScript", "TypeScript", "PayPal", "PlayStation",
+        "WordPress", "OneDrive", "OneNote", "iPhone", "iPad", "iMac", "iCloud", "iTunes", "iMessage", "macOS", "iOS", "TikTok", "eBay", "FedEx",
+    ]
+
+    /// A sentence with one of these speaks of a thing with a name, beside `nameNamesFollow`.
+    static let thingsWithANameToo: Set<String> = [
+        "password", "passwords", "passcode", "passphrase", "connect", "connected", "connecting", "hostname", "network", "wifi", "ssid", "account", "profile",
+        "handle", "bucket", "vm", "nas",
+    ]
+    /// Behind "the ... is" stands the very thing that has to be typed.
+    static let secrets: Set<String> = ["password", "passcode", "passphrase", "pin", "username", "login", "hostname", "host", "ssid", "name"]
+    /// ...or how it is: "the password is wrong".
+    static let saysHowASecretIs: Set<String> = [
+        "correct", "incorrect", "right", "different", "expired", "same", "unknown", "long", "short", "secret", "valid", "invalid", "required", "stored", "saved",
+        "weak", "strong", "written", "changed", "easy", "hard", "simple", "called",
+    ]
+
+    /// Names of commands that are no word of a sentence.
+    static let commandsOnly: Set<String> = [
+        "rm", "cp", "mv", "ls", "cd", "mkdir", "rmdir", "chmod", "chown", "ln", "scp", "rsync", "awk", "xargs", "pkill", "killall", "systemctl", "launchctl",
+        "kubectl", "npx", "tar", "xcrun", "xcodebuild", "unzip", "gunzip", "ffmpeg", "psql",
+    ]
+    /// Names of tools that are spoken of as well ("git is great"), and what they are told to do.
+    static let commandsWithOrders: Set<String> = [
+        "git", "gh", "npm", "pnpm", "yarn", "bun", "pip", "pip3", "brew", "docker", "podman", "cargo", "helm", "terraform", "apt", "uv",
+    ]
+    static let ordersToACommand: Set<String> = [
+        "push", "pull", "add", "commit", "checkout", "clone", "status", "merge", "rebase", "log", "diff", "fetch", "stash", "reset", "branch", "init", "switch",
+        "restore", "tag", "remote", "config", "run", "install", "test", "build", "ps", "exec", "compose", "logs", "update", "upgrade", "uninstall",
+        "publish", "audit", "ci", "blame", "bisect", "revert", "apply", "describe", "clean", "start", "stop",
+    ]
+    /// Commands that are everyday words: only in front of a flag or a path, or of an order and one of these ("go build ./cmd").
+    static let commandsAndWords: Set<String> = [
+        "cat", "kill", "find", "echo", "touch", "tail", "head", "sort", "cut", "make", "open", "export", "source", "zip", "node", "python3", "vi", "nano", "go", "swift",
+        "top", "less", "more", "which", "man", "time", "watch", "date", "ping", "dig", "type", "say", "code", "sed", "sh", "du", "df", "su", "test", "diff",
+    ]
+    /// Where the sentence around a command goes on, beside the small words (`notANoun`).
+    static let endsACommand: Set<String> = [
+        "fails", "failed", "works", "worked", "breaks", "broke", "shows", "showed", "says", "said", "gives", "gave", "returns", "returned", "takes", "took",
+        "please", "first", "again", "instead", "later", "tomorrow", "yesterday", "before", "after", "until", "without", "seems", "looks", "runs", "hangs",
+    ]
+    /// Signs between commands and in programs.
+    static let operators: Set<String> = ["&&", "||", "|", ">", ">>", "<", "<<", "=", "==", "!=", "=>", "->", "+=", "-=", ":="]
+    static let opensAnOrderToADatabase: Set<String> = ["select", "insert", "update", "delete", "create", "alter", "drop"]
+    static let ordersToADatabase: Set<String> = opensAnOrderToADatabase.union(["from", "into", "set", "table", "where", "values", "join", "index", "database"])
+
+    /// What a number counts. (Not "in", "a" and "m", which are more often something else behind one.)
+    static let units: Set<String> = [
+        "am", "pm", "mg", "g", "kg", "km", "cm", "mm", "ml", "l", "cl", "oz", "lb", "lbs", "mi", "ft", "yd", "mph", "kph", "kmh", "kb", "mb", "gb", "tb",
+        "hz", "khz", "mhz", "ghz", "kw", "kwh", "mah", "degrees", "percent", "euro", "euros", "dollar", "dollars", "pound", "pounds", "cent", "cents", "pence",
+        "yen", "franc", "francs", "crowns", "bucks", "quid", "gram", "grams", "kilo", "kilos", "kilogram", "kilograms", "kilometer", "kilometers", "kilometre",
+        "kilometres", "meter", "meters", "metre", "metres", "centimeters", "centimetres", "millimeters", "millimetres", "mile", "miles", "foot", "feet", "inch",
+        "inches", "yard", "yards", "liter", "liters", "litre", "litres", "gallon", "gallons", "pint", "pints", "cup", "cups", "ounce", "ounces", "ton", "tons",
+        "tonnes", "spoons", "tablespoons", "teaspoons", "second", "seconds", "minute", "minutes", "hour", "hours", "day", "days", "night", "nights", "week", "weeks",
+        "month", "months", "year", "years", "decades", "hundred", "thousand", "million", "billion", "trillion", "secs", "mins", "hrs", "hr", "min", "sec",
+    ]
+    /// The number a word stands for.
+    static let valueOfANumber: [String: Int] = {
+        var values: [String: Int] = [
+            "zero": 0, "once": 1, "twice": 2, "dozen": 12, "hundred": 100, "thousand": 1000, "million": 1_000_000, "billion": 1_000_000_000,
+            "trillion": 1_000_000_000_000, "hundreds": 100, "thousands": 1000, "millions": 1_000_000, "billions": 1_000_000_000,
+        ]
+        let ones = [
+            ("one", "first"), ("two", "second"), ("three", "third"), ("four", "fourth"), ("five", "fifth"), ("six", "sixth"), ("seven", "seventh"),
+            ("eight", "eighth"), ("nine", "ninth"), ("ten", "tenth"), ("eleven", "eleventh"), ("twelve", "twelfth"), ("thirteen", "thirteenth"),
+            ("fourteen", "fourteenth"), ("fifteen", "fifteenth"), ("sixteen", "sixteenth"), ("seventeen", "seventeenth"), ("eighteen", "eighteenth"),
+            ("nineteen", "nineteenth"),
+        ]
+        let tens = [
+            ("twenty", "twentieth"), ("thirty", "thirtieth"), ("forty", "fortieth"), ("fifty", "fiftieth"), ("sixty", "sixtieth"), ("seventy", "seventieth"),
+            ("eighty", "eightieth"), ("ninety", "ninetieth"),
+        ]
+        for (k, words) in ones.enumerated() { (values[words.0], values[words.1]) = (k + 1, k + 1) }
+        for (k, words) in tens.enumerated() { (values[words.0], values[words.1]) = (10 * k + 20, 10 * k + 20) }
+        return values
+    }()
+    /// Of each of these groups one is meant, and no other.
+    static let oneOfAKind: [Set<String>] = [
+        weekdays, months, ["today", "tomorrow", "yesterday", "tonight"], ["morning", "noon", "afternoon", "evening", "night", "midnight"], ["am", "pm"],
+        ["left", "right"], ["north", "south", "east", "west"],
+    ]
+    /// Who is spoken of, as a number for each person. "Who" and "whose" ask, and are not in it.
+    static let whoItIs: [String: Int] = {
+        var who: [String: Int] = [:]
+        for (k, words) in [
+            ["i", "me", "my", "mine", "myself"], ["you", "your", "yours", "yourself", "yourselves"], ["he", "him", "his", "himself"], ["she", "her", "hers", "herself"],
+            ["it", "its", "itself"], ["we", "us", "our", "ours", "ourselves"], ["they", "them", "their", "theirs", "themselves"],
+        ].enumerated() {
+            for word in words { who[word] = k }
+        }
+        return who
+    }()
+
+    /// Words that say no, beside those with "n't".
+    static let wordsThatSayNo: Set<String> = ["not", "no", "never", "none", "nobody", "nothing", "nowhere", "neither", "nor", "cannot", "without"]
+    static let helpersWithANo: Set<String> = [
+        "do", "does", "did", "is", "are", "was", "were", "has", "have", "had", "can", "could", "will", "would", "should", "must", "need", "might",
+    ]
+    /// What makes the opposite of a word when it stands in front of it, and of which words. An empty list: of any.
+    static let opposites: [(front: String, of: Set<String>)] = [
+        ("un", []), ("ir", []), ("il", []),
+        ("im", ["possible", "possibly", "patient", "mature", "polite", "perfect", "probable", "practical", "mobile", "moral", "mortal", "balance", "proper", "partial"]),
+        ("in", [
+            "correct", "correctly", "visible", "complete", "direct", "directly", "active", "valid", "secure", "formal", "accurate", "appropriate", "capable",
+            "convenient", "dependent", "effective", "efficient", "experienced", "sane", "sufficient", "tolerant", "definite", "considerate", "consistent",
+            "decisive", "accessible", "eligible", "stable", "frequent", "significant", "sensitive", "equality",
+        ]),
+        ("dis", [
+            "agree", "agrees", "agreed", "agreement", "like", "likes", "liked", "connect", "connects", "connected", "appear", "appears", "appeared", "allow",
+            "allows", "allowed", "approve", "approves", "approved", "honest", "advantage", "advantages", "respect", "trust", "obey", "continue", "continued",
+            "satisfied", "loyal", "comfort", "able", "abled", "similar", "organized", "organised", "qualified",
+        ]),
     ]
 
     // MARK: Who does it, and what is asked or done

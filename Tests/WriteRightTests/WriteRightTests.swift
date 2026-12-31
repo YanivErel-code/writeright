@@ -324,7 +324,7 @@ final class WriteRightTests: XCTestCase {
                     GrammarProofreader.typoFixed($0, by: corrector, personalDictionary: AppSettings.defaultPersonalDictionary)
                 },
                 ask: { sent, withExamples in
-                    try await llm.reply(to: sent, port: serverPort, apiKey: serverKey, includeFewShot: withExamples)
+                    try await llm.reply(to: sent, port: serverPort, apiKey: serverKey, includeFewShot: withExamples, plainly: false)
                 }
             )
         }

@@ -4,8 +4,8 @@ import Foundation
 ///
 /// A model writes in pieces: a word, a part of one, a mark. The server says of each how likely the
 /// model held it at that place. A word is as likely as all the pieces it is made of together. A word
-/// that was left out has no piece: there the piece that follows counts, the one the model wrote where
-/// the word could have stood. `GrammarGuard` asks here about each change (`Latitude.byConfidence`).
+/// that was left out has no piece: there the pieces that follow count, up to the first letter or mark
+/// the model wrote where the word could have stood. `GrammarGuard` asks here about each change (`Latitude.byConfidence`).
 ///
 /// The pieces and the text are lined up letter by letter. The text that is judged has been trimmed
 /// (`LocalGrammarLLM.sanitizeModelOutput`): white space and quotation marks around it may be missing,
@@ -28,12 +28,14 @@ public struct ReplyConfidence: Equatable, Sendable {
     /// Where each piece ends, in Unicode scalars from the start of `text`, and its logarithm. Pieces that
     /// end before the text begins are left out.
     private let pieces: [(end: Int, logprob: Double)]
+    /// The places of the text where a letter or a mark stands, and no white space.
+    private let visible: [Int]
     /// Where each word begins and ends without the marks around it, and where the next white space begins.
     private let words: [(start: Int, end: Int, close: Int)]
 
     /// Nil when the pieces do not add up to `text`.
     public init?(pieces: [Piece], text: String) {
-        guard !text.isEmpty, pieces.allSatisfy({ !$0.logprob.isNaN }) else { return nil }
+        guard !text.isEmpty, pieces.allSatisfy({ Self.isALogarithm($0.logprob) }) else { return nil }
         let written = pieces.flatMap { Array($0.text.unicodeScalars) }, used = Array(text.unicodeScalars)
         // White space and quotation marks are all that may stand around it
         func isAround(_ scalar: Unicode.Scalar) -> Bool { scalar == "\"" || CharacterSet.whitespacesAndNewlines.contains(scalar) }
@@ -52,6 +54,7 @@ public struct ReplyConfidence: Equatable, Sendable {
             if end > 0 { placed.append((end, min(0, piece.logprob))) }
         }
         self.pieces = placed
+        visible = used.indices.filter { !CharacterSet.whitespacesAndNewlines.contains(used[$0]) }
         var place = 0
         words = GrammarGuard.tokenize(text).map { token in
             let start = place + (token.gap + token.lead).unicodeScalars.count
@@ -59,6 +62,10 @@ public struct ReplyConfidence: Equatable, Sendable {
             return (start, start + token.core.unicodeScalars.count, place)
         }
     }
+
+    /// The logarithm of a probability is never above 0, but for the last digits of a rounded one. Anything else is a
+    /// score of another kind, and says nothing here.
+    static func isALogarithm(_ value: Double) -> Bool { value <= 0.001 }
 
     /// A text the model is sure of from end to end: for comparing with a right one.
     static func certain(of text: String) -> ReplyConfidence? {
@@ -78,9 +85,10 @@ public struct ReplyConfidence: Equatable, Sendable {
         return likelihood(from: words[word].end, to: words[word].close)
     }
 
-    /// The probability of the piece that follows a word: of what stands there instead of something else. That
+    /// The probability of what follows a word: of what stands there instead of something else. That
     /// may be a mark ("lift it." -> "lift."), or with `behindItsMarks` what comes after the marks of the word.
-    /// -1 asks for the first piece of the text. At the very end it is the end of the text, and 0 when the server
+    /// A line break is a piece of its own and comes either way: the word behind it counts with it.
+    /// -1 asks for the start of the text. At the very end it is the end of the text, and 0 when the server
     /// did not say how likely that was.
     func ofWhatFollows(word: Int, behindItsMarks: Bool = false) -> Double {
         guard word < words.count else { return 0 }
@@ -88,7 +96,8 @@ public struct ReplyConfidence: Equatable, Sendable {
         // (the empty piece at the end of the text ends where the text does)
         let last = place >= (words.last?.close ?? 0)
         guard let next = pieces.indices.first(where: { pieces[$0].end > place || last && isTheEnd($0) }) else { return 0 }
-        return exp(pieces[next].logprob)
+        guard let letter = visible.first(where: { $0 >= place }), let end = pieces.indices.first(where: { pieces[$0].end > letter }) else { return exp(pieces[next].logprob) }
+        return exp(pieces[next...end].reduce(0) { $0 + $1.logprob })
     }
 
     private func isTheEnd(_ k: Int) -> Bool { k > 0 && k == pieces.count - 1 && pieces[k].end == pieces[k - 1].end }
@@ -137,6 +146,7 @@ extension ReplyConfidence {
         var pieces: [Piece] = []
         var bytes: [UInt8] = [], logprob = 0.0
         for token in tokens {
+            guard isALogarithm(token.logprob) else { return nil }
             bytes += token.bytes ?? Array((token.token ?? "").utf8)
             logprob += token.logprob
             guard let text = String(bytes: bytes, encoding: .utf8) else { continue }

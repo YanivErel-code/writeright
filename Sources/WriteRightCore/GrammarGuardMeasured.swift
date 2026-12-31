@@ -908,7 +908,7 @@ extension GrammarGuard {
 
     /// "wensday", "tommorow", "febuary": the day or the month with letters missing, doubled or in another
     /// order. "sundar" and "augusto" have a letter that Sunday and August have not: somebody's name.
-    private static func isADayMisspelt(_ typed: String, _ proposed: String) -> Bool {
+    static func isADayMisspelt(_ typed: String, _ proposed: String) -> Bool {
         let data = GrammarGuardData.self
         guard typed.count >= 5, typed.first == proposed.first,
               data.weekdays.contains(proposed) || data.months.contains(proposed) || ["today", "tomorrow", "tonight", "yesterday"].contains(proposed)
@@ -968,7 +968,7 @@ extension GrammarGuard {
         return standsLikeAName(i, context)
     }
 
-    private static func standsLikeAName(_ i: Int, _ context: Context) -> Bool {
+    static func standsLikeAName(_ i: Int, _ context: Context) -> Bool {
         let data = GrammarGuardData.self
         let token = context.a[i]
         if token.trail.hasPrefix(",") || token.lower.hasSuffix("'s") { return true }

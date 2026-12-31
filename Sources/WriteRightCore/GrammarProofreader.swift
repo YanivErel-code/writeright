@@ -133,7 +133,11 @@ public enum GrammarProofreader {
             _ original: String, _ proposal: String, _ personalDictionary: Set<String>, _ latitude: GrammarGuard.Latitude,
             _ typoFixes: [String: String]
         ) -> String
-        /// The same for a model that said how sure it was of every word of `proposal`.
+        /// The first question for a model that says how sure it was: a text in which every word is misspelt goes to it as well.
+        public var worthSendingByConfidence: @Sendable (_ text: String, _ personalDictionary: Set<String>) -> Bool = { text, personalDictionary in
+            GrammarGuard.hasSomethingToRead(text, personalDictionary: personalDictionary)
+        }
+        /// The second one for a model that said how sure it was of every word of `proposal`.
         public var offerByConfidence: @Sendable (
             _ original: String, _ proposal: String, _ personalDictionary: Set<String>, _ confidence: ReplyConfidence
         ) -> String = { original, proposal, personalDictionary, confidence in
@@ -268,9 +272,9 @@ public enum GrammarProofreader {
         isolation: isolated (any Actor)? = #isolation,
         ask: (_ text: String, _ withExamples: Bool) async throws -> Answer?
     ) async throws -> GrammarCheckResult? {
-        let worthSending = await offTheCallersActor { gate.worthSending(original, personalDictionary) }
+        let worthSending = await offTheCallersActor { gate.worthSendingByConfidence(original, personalDictionary) }
         guard worthSending, let answer = try await ask(original, engine.asksWithExamples),
-              let proposal = usableText(of: answer, sent: original),
+              let proposal = usableText(of: answer, sent: original, keepingFences: true),
               let pieces = answer.pieces, let confidence = ReplyConfidence(pieces: pieces, text: proposal)
         else { return nil }
         let offered = await offTheCallersActor { gate.offerByConfidence(original, proposal, personalDictionary, confidence) }
@@ -342,9 +346,9 @@ public enum GrammarProofreader {
     /// The reply as a text that can go on to the check, or nil: a reply that stopped at the token
     /// limit is the user's text with the end missing, and a reply that is an answer, a refusal or
     /// the unchanged text is no correction (`LocalGrammarLLM.sanitizeModelOutput`).
-    public static func usableText(of answer: Answer, sent: String) -> String? {
+    public static func usableText(of answer: Answer, sent: String, keepingFences: Bool = false) -> String? {
         if answer.finishReason == "length" { return nil }
-        return LocalGrammarLLM.sanitizeModelOutput(answer.content, original: sent)
+        return LocalGrammarLLM.sanitizeModelOutput(answer.content, original: sent, keepingFences: keepingFences)
     }
 
     /// What the instant typo fixer makes of a whole text. (It is built for words as they are

@@ -75,6 +75,7 @@ final class ReaderModelTests: XCTestCase {
                 )
             }
         )
+        if let result { XCTAssertEqual(result.latencyMs, 3) }
         return (sent, result?.corrected)
     }
 
@@ -112,5 +113,33 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertEqual(putBack.offered, "I like teh sound of the lake")
         let nothingToSay = try await run("KX4471 --dry-run", reply)
         XCTAssertNil(nothingToSay.sent, "a text without a word is not sent")
+    }
+
+    /// Not a single word of it is in a dictionary. The other engines do not ask about such a text.
+    func testATextInWhichEveryWordIsMisspeltIsSent() async throws {
+        let every = try await run("tahnk yuo", pieces([("thank", 0.98), (" you", 0.97)]))
+        XCTAssertEqual(every.sent, "tahnk yuo")
+        XCTAssertEqual(every.offered, "thank you")
+        for text in ["buildbox", "KX4471 zimtor"] {
+            let one = try await run(text, pieces([("building", 1)]))
+            XCTAssertNil(one.sent, "one such word is as likely a name")
+        }
+        XCTAssertFalse(GrammarGuard.hasSomethingToProofread("tahnk yuo", personalDictionary: []))
+    }
+
+    /// The three backticks around a block of code belong to the text. (For every other engine they are cut out of the reply, and
+    /// the check puts them back. Here the reply has to stay as the model wrote it.)
+    func testABlockOfCodeKeepsItsBackticks() async throws {
+        let inOneLine = try await run("run ```make``` on teh laptop", pieces([("run", 1), (" ```", 1), ("make", 1), ("```", 1), (" on the laptop", 0.95)]))
+        XCTAssertEqual(inOneLine.offered, "run ```make``` on the laptop")
+        let block = try await run(
+            "```sh\nmake test\n```\nteh test is brokn",
+            pieces([("```", 1), ("sh", 1), ("\n", 1), ("make test", 1), ("\n", 1), ("```", 1), ("\n", 1), ("the test is broken", 0.95)])
+        )
+        XCTAssertEqual(block.offered, "```sh\nmake test\n```\nthe test is broken")
+        // One the model put around the text is no part of it
+        let wrapped = GrammarProofreader.Answer(content: "```\nthe test is broken\n```", finishReason: "stop", latencyMs: 1, pieces: nil)
+        XCTAssertEqual(GrammarProofreader.usableText(of: wrapped, sent: "teh test is brokn", keepingFences: true), "the test is broken")
+        XCTAssertEqual(LocalGrammarLLM.sanitizeModelOutput("run ```make``` on the laptop", original: "run ```make``` on teh laptop"), "run  on the laptop")
     }
 }
