@@ -570,10 +570,31 @@ extension GrammarGuard {
         var result = "", place = fixed.startIndex
         for (was, isNow) in zip(typed, now) {
             result += fixed[place..<isNow.startIndex]
-            result += was.lowercased() != isNow.lowercased() && (mayBeTwoWords(core(of: was)) || isNow.contains("-") && isAMisspeltDay(core(of: was))) ? was : isNow
+            result += was.lowercased() != isNow.lowercased() && !FastTypoCorrector.isSettled(core(of: was), as: core(of: isNow)) && (mayBeTwoWords(core(of: was)) || isNow.contains("-") && isAMisspeltDay(core(of: was))) ? was : isNow
             place = isNow.endIndex
         }
         return result + fixed[place...]
+    }
+
+    /// The model's `reply` to `original` with the misspellings that have one meaning in every sentence put right the
+    /// one way they can be: "ofline" is "offline", and neither "online" nor "of line".
+    static func withSettledWords(in reply: String, for original: String) -> String {
+        let typed = original.split(whereSeparator: \.isWhitespace), now = reply.split(whereSeparator: \.isWhitespace)
+        guard typed.count == now.count else { return reply }
+        var result = "", place = reply.startIndex
+        for (was, isNow) in zip(typed, now) {
+            result += reply[place..<isNow.startIndex]
+            place = isNow.endIndex
+            let word = core(of: was)
+            guard let meant = FastTypoCorrector.settledMeaning(of: word), core(of: isNow) != meant,
+                  let first = isNow.firstIndex(where: \.isLetter), let last = isNow.lastIndex(where: \.isLetter)
+            else {
+                result += isNow
+                continue
+            }
+            result += isNow[..<first] + matchingCapitals(of: String(isNow[first...last]), in: meant) + isNow[isNow.index(after: last)...]
+        }
+        return result + reply[place...]
     }
 
     private static func core(of word: Substring) -> String {

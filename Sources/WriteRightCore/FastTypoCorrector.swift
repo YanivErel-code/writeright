@@ -476,9 +476,12 @@ public final class FastTypoCorrector {
 
     /// A word of the table above that has only this one meaning: neither a name nor a word of a
     /// trade that nobody here knows. Not "youre", which is "your" as often, nor "wheather" ("whether").
-    static func isSettled(_ typed: String, as meant: String) -> Bool {
-        typed.count >= 5 && safeSlips[typed] == meant && !meant.contains("'") && typed != "wheather"
+    static func settledMeaning(of typed: String) -> String? {
+        guard typed.count >= 5, typed != "wheather", let meant = safeSlips[typed], !meant.contains("'") else { return nil }
+        return meant
     }
+
+    static func isSettled(_ typed: String, as meant: String) -> Bool { settledMeaning(of: typed) == meant }
 
     public static let preservedAcronyms: Set<String> = [
         "AI", "UI", "UX", "OS", "IP", "ID", "OK", "PR", "QA", "CI", "CD", "DB", "VM", "IO", "TV", "PC",

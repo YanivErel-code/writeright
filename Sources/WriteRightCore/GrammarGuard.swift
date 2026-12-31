@@ -2300,6 +2300,7 @@ public enum GrammarGuard {
         return next.count >= 3 && isPlainWord(next) && !data.notANoun.contains(next) && !data.placeWords.contains(next) && !data.timeAdverbs.contains(next)
             && !data.clauseOpeners.contains(next) && !data.beForms.contains(next) && !data.modals.contains(next) && !data.adverbsBetween.contains(next)
             && !data.subjectPronouns.contains(next) && !data.objectPronouns.contains(next) && !next.hasSuffix("ly") && !next.contains("'")
+            && !data.numberWords.contains(next) && !data.pluralQuantifiers.contains(next)
             && !isPastForm(next) && (!couldBeABaseVerb(next) || isPluralLooking(next))
     }
 

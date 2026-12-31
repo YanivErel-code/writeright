@@ -53,6 +53,16 @@ final class GrammarGuardFreshTextsTests: XCTestCase {
         XCTAssertEqual(FastTypoCorrector().correctTrailingSpan(in: "she was ofline", allowFieldStartCapitalization: false, personalDictionary: [])?.replacement, "offline")
     }
 
+    /// "of" and "line" are two words, and the model may read it that way; it is told what was meant, or put right.
+    func testAModelThatReadsItOtherwiseIsPutRight() {
+        XCTAssertEqual(GrammarGuard.leavingRunTogetherWords(of: "is it ofline, or oftea", in: "is it offline, or often"), "is it offline, or oftea")
+        XCTAssertEqual(GrammarGuard.withSettledWords(in: "Is there an online version?", for: "is there an ofline version?"), "Is there an offline version?")
+        XCTAssertEqual(GrammarGuard.withSettledWords(in: "The docs, online too.", for: "The docs, ofline too."), "The docs, offline too.")
+        // Another number of words: nobody can tell which stands for which
+        XCTAssertEqual(GrammarGuard.withSettledWords(in: "it was of line", for: "it was ofline"), "it was of line")
+        XCTAssertEqual(GrammarGuard.withSettledWords(in: "I read the form", for: "I read the form"), "I read the form")
+    }
+
     /// A word of the fixer's own list is a misspelling, wherever a name could stand.
     func testAClearMisspellingIsNoName() {
         assertRepaired([
@@ -98,6 +108,7 @@ final class GrammarGuardFreshTextsTests: XCTestCase {
             ("this files need to be sorted", "these files need to be sorted"),
             ("this boxes contain the plates we bought", "these boxes contain the plates we bought"),
             ("this kids over there", "these kids over there"),
+            ("i bought this boots two weeks ago", "i bought these boots two weeks ago"),
         ], by: everyModel)
     }
 

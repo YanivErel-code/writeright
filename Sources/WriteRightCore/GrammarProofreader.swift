@@ -211,6 +211,10 @@ public enum GrammarProofreader {
             let reply = aboutToOffer, apostrophes = fixes
             aboutToOffer = await offTheCallersActor { GrammarGuard.withApostrophesLeftOut(of: reply, fixes: apostrophes) }
         }
+        if case .measuredModel = engine {
+            let reply = aboutToOffer
+            aboutToOffer = await offTheCallersActor { GrammarGuard.withSettledWords(in: reply, for: original) }
+        }
         let proposal = aboutToOffer
         guard proposal != original else { return nil }
 
