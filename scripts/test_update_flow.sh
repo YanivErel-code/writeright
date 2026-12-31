@@ -176,19 +176,22 @@ swift build -c release --disable-keychain >/dev/null
 TEST_PUBLIC_KEY="$("${SPARKLE_BIN}/generate_keys" --account "$KEY_ACCOUNT" -p | tr -d '\n')"
 [[ "$TEST_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { say "No test key."; exit 1; }
 
-package() { # <version> <build> <name>
+package() { # <version> <build> <name> <minimum macOS>
   say "==> Packaging test version $1"
   WRITERIGHT_BUNDLE_ID="$TEST_ID" WRITERIGHT_VERSION="$1" WRITERIGHT_BUILD="$2" \
   WRITERIGHT_FEED_BASE="http://127.0.0.1:${PORT}" WRITERIGHT_ALLOW_LOCAL_FEED=1 \
   WRITERIGHT_UPDATE_KEY="$TEST_PUBLIC_KEY" WRITERIGHT_SKIP_NOTARIZE=1 WRITERIGHT_LITE_ONLY=1 \
   WRITERIGHT_DIST_DIR="${WORK}/dist" WRITERIGHT_STAGE_DIR="${WORK}/stage" WRITERIGHT_INSTALL=0 \
+  WRITERIGHT_MIN_MACOS="$4" \
     bash "${ROOT_DIR}/scripts/package_dmg.sh" > "${WORK}/package-$3.log" 2>&1 \
     || { say "Packaging failed, see ${WORK}/package-$3.log"; exit 1; }
   cp -R "${WORK}/stage/Lite/WriteRight.app" "${WORK}/$3.app"
   cp "${WORK}/dist/WriteRight-Lite.dmg" "${WORK}/$3.dmg"
 }
-package "$OLD_VERSION" "$OLD_BUILD" old
-package "$NEW_VERSION" "$NEW_BUILD" new
+# Two different minimums: the feed must offer the new version alone also when a release asks for
+# another macOS than the one before.
+package "$OLD_VERSION" "$OLD_BUILD" old 26.1
+package "$NEW_VERSION" "$NEW_BUILD" new 26.0
 
 say "==> Feeds"
 export WRITERIGHT_UPDATE_KEY_ACCOUNT="$KEY_ACCOUNT"
@@ -204,6 +207,12 @@ bash "${ROOT_DIR}/scripts/make_update_feed.sh" --dmg "${WORK}/in-old/WriteRight-
   --url-prefix "http://127.0.0.1:${PORT}/" --out "${WORK}/serve-old" >> "${WORK}/feed.log" 2>&1
 cp "${WORK}/in-old/WriteRight-Lite.dmg" "${WORK}/serve-old/WriteRight-Lite.dmg"
 ls "${WORK}/good"/*.delta >/dev/null 2>&1 && pass "feed and delta written" || fail "no delta was made"
+if [[ "$(grep -c "<item>" "${WORK}/good/appcast-lite.xml")" == 1 ]] \
+  && grep -q "<sparkle:version>${NEW_BUILD}</sparkle:version>" "${WORK}/good/appcast-lite.xml"; then
+  pass "the feed offers the new version alone"
+else
+  fail "the feed offers more than the new version"
+fi
 
 serve() { # <folder>: what the feed address answers with from now on
   rm -rf "${WORK}/serve"

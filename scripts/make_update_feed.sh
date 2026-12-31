@@ -80,15 +80,35 @@ while IFS= read -r DELTA; do
   [[ -n "$DELTA" ]] && DELTAS+=("$DELTA")
 done < <(cd "$WORK" && ls *.delta 2>/dev/null || true)
 
+CHANGED=0
+# generate_appcast keeps the newest version for every minimum macOS it finds. When a release asks for
+# another macOS than the one before, the previous release would stay in the feed as an update of its
+# own. It was put in for the delta only, so its entry is taken out.
+if grep -q "previous-release.dmg" "${WORK}/${FEED}"; then
+  python3 -I - "${WORK}/${FEED}" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+kept = re.sub(r"[ \t]*<item>.*?</item>[ \t]*\n?",
+              lambda item: "" if "previous-release.dmg" in item.group(0) else item.group(0), text, flags=re.S)
+open(path, "w", encoding="utf-8").write(kept)
+PY
+  CHANGED=1
+fi
+
 if [[ ${#DELTAS[@]} -gt 0 && -n "$DELTA_NAME" ]]; then
   # Both apps are called WriteRight, so their delta files would get the same name. Give this one
-  # its own, in the feed too, and sign the feed again because it was changed.
+  # its own, in the feed too.
   for DELTA in "${DELTAS[@]}"; do
     NEW_NAME="${DELTA_NAME}-$(echo "$DELTA" | sed -E 's/^[^0-9]*//')"
     mv "${WORK}/${DELTA}" "${WORK}/${NEW_NAME}"
     DELTA_ESCAPED="$(printf '%s' "$DELTA" | sed -e 's/[.[\*^$/]/\\&/g')"
     sed -i '' -e "s/${DELTA_ESCAPED}/${NEW_NAME}/g" "${WORK}/${FEED}"
   done
+  CHANGED=1
+fi
+# A changed feed has to be signed again.
+if [[ "$CHANGED" == 1 ]]; then
   "${SPARKLE_BIN}/sign_update" --ed-key-file - "${WORK}/${FEED}" < "${KEY_DIR}/key" >/dev/null
 fi
 
@@ -97,7 +117,7 @@ grep -q "url=\"${URL_PREFIX}${DMG_NAME}\"" "${WORK}/${FEED}" || {
   echo "ERROR: the feed does not point at ${URL_PREFIX}${DMG_NAME}." >&2
   exit 1
 }
-if grep -q "previous-release.dmg" "${WORK}/${FEED}"; then
+if grep -q "previous-release.dmg" "${WORK}/${FEED}" || [[ "$(grep -c "<item>" "${WORK}/${FEED}")" != 1 ]]; then
   echo "ERROR: the feed names the previous release as an update." >&2
   exit 1
 fi
