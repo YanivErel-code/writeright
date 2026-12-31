@@ -27,6 +27,8 @@ final class Typist {
     var terminalShowsItsText = true
     /// False while an input method (Japanese, Chinese, Korean...) is active.
     var plainKeyboardLayout = true
+    /// True: the decision about the next fix takes longer than a key waits, and the word stays as typed.
+    var nextFixComesTooLate = false
     private(set) var now = Date(timeIntervalSinceReferenceDate: 820_000_000)
     private var lastFix: (original: String, corrected: String, delimiter: String, time: Date, app: String)?
 
@@ -210,6 +212,16 @@ final class Typist {
         }
 
         if Self.delimiters.contains(typed), settings.liveTypoAutoCorrect, let span = liveCorrection(afterDelimiter: typed) {
+            if nextFixComesTooLate {
+                // `EventTapController.correctionCameTooLate`, and then the key is reported once more.
+                nextFixComesTooLate = false
+                learner.forgetRecent()
+                learner.noteKey(key, buffer: buffer, now: now)
+                lastFix = nil
+                buffer.append(typed)
+                field += typed
+                return
+            }
             lastFix = (span.original, span.replacement, typed, now, app)
             fixes.append("\(span.original)>\(span.replacement)")
             if buffer.text.hasSuffix(span.original) {

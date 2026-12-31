@@ -232,6 +232,12 @@ public enum AccessibilityContext {
     /// The app that has switched secure keyboard entry on, when macOS names it. While it is on, no
     /// key press reaches any other app.
     public static func secureInputHolder() -> NSRunningApplication? {
+        secureInputProcess().flatMap { NSRunningApplication(processIdentifier: $0) }
+    }
+
+    /// The process that holds secure keyboard entry, nil while it is off. For any thread
+    /// (`IsSecureEventInputEnabled` is documented as not thread safe).
+    nonisolated static func secureInputProcess() -> pid_t? {
         let root = IORegistryGetRootEntry(kIOMainPortDefault)
         defer { IOObjectRelease(root) }
         guard let sessions = IORegistryEntryCreateCFProperty(
@@ -239,7 +245,7 @@ public enum AccessibilityContext {
         )?.takeRetainedValue() as? [[String: Any]] else { return nil }
         for session in sessions {
             if let pid = (session["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value, pid > 0 {
-                return NSRunningApplication(processIdentifier: pid)
+                return pid
             }
         }
         return nil

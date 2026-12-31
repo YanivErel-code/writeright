@@ -11,7 +11,7 @@ struct ModelNotRunning: LocalizedError {
 }
 
 @MainActor
-public final class EventTapController: ObservableObject {
+public final class EventTapController: ObservableObject, KeyTapClient {
     @Published public private(set) var isAccessibilityGranted: Bool = false
     @Published public private(set) var isTapActive: Bool = false
     /// Set while macOS hides the typing from WriteRight (see `HiddenTypingNotice`).
@@ -40,18 +40,20 @@ public final class EventTapController: ObservableObject {
     private let inputSource = InputSourceMonitor()
     private var lastAutoCorrection: LastAutoCorrection?
     private var dismissedOriginals: Set<String> = []
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    private var keyTap: KeyTap?
+    /// The app the last correction was sent to.
+    private var correctedBundleId: String?
     private var permissionTimer: Timer?
     private var grammarDebounceTask: Task<Void, Never>?
     private var appObserver: NSObjectProtocol?
+    private var pauseObserver: AnyCancellable?
     private var globalScrollMonitor: Any?
     private var localScrollMonitor: Any?
     private var lastStandingSkipNote: [SkipReason: Date] = [:]
     /// Whether the instant fixer may put its question to the grammar model right now (see `init`).
     private let judgeAccess = WordJudgeAccess()
 
-    private static let delimiterSet: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
+    nonisolated static let delimiterSet: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
     private static let maxOnDemandCharacters = 1500
     private static let navigationKeyCodes: Set<Int64> = [115, 116, 119, 121, 123, 124, 125, 126]
 
@@ -77,6 +79,11 @@ public final class EventTapController: ObservableObject {
         }))
 
         bindExternalPillCallbacks()
+        replacer.send = { [weak self] keys, pace in
+            guard let self, let keyTap = self.keyTap else { return false }
+            self.correctedBundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            return keyTap.send(keys, pace: pace)
+        }
 
         updateFrontmostApp(NSWorkspace.shared.frontmostApplication)
         // If that is a terminal, nothing is known about the line the person is on (WriteRight may
@@ -92,6 +99,10 @@ public final class EventTapController: ObservableObject {
                 self?.handleAppSwitch(app)
             }
         }
+
+        pauseObserver = settings.$isEnabled.combineLatest(settings.$ignoredApps)
+            .receive(on: DispatchQueue.main) // they are published before they are set
+            .sink { [weak self] _, _ in self?.tellListenerWhetherPaused() }
 
         globalScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -185,26 +196,34 @@ public final class EventTapController: ObservableObject {
     }
 
     public func refreshAccessibilityAndTap() {
-        let trusted = AccessibilityContext.isTrusted(prompt: false)
+        let trusted = AccessibilityContext.isTrusted(prompt: false) && KeyTap.isAllowed
         if trusted != isAccessibilityGranted {
             isAccessibilityGranted = trusted
         }
-        if trusted && eventTap == nil {
-            installEventTap()
-        } else if !trusted && eventTap != nil {
+        if trusted && keyTap == nil {
+            keyTap = KeyTap(client: self)
+            isTapActive = keyTap != nil
+        } else if !trusted && keyTap != nil {
+            grammarDebounceTask?.cancel()
+            floatingPill.hideAll()
             teardownTap()
-        } else if trusted, let tap = eventTap, !CGEvent.tapIsEnabled(tap: tap) {
+        } else if trusted, let keyTap, !keyTap.isEnabled {
             // macOS switches a listener off when it was slow to answer, and tells it so with an
             // event. That event can be missed. Without this check the listener would then stay
             // off, and nothing would be corrected in any app, until WriteRight is restarted.
-            forgetLineAfterMissedKeys()
-            lastAutoCorrection = nil
-            CGEvent.tapEnable(tap: tap, enable: true)
-            noteSkip(.listenerRestarted)
+            keyTap.enable()
+            listenerWasOff()
         }
+        tellListenerWhetherPaused()
         // The notification about a changed keyboard layout can be missed as well.
         inputSource.refresh()
         refreshHiddenTyping()
+    }
+
+    /// "Paused means off": the listener then lets every key go on without a look at it.
+    private func tellListenerWhetherPaused() {
+        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        keyTap?.setPaused(!settings.isEnabled || settings.isAppIgnored(front))
     }
 
     private var hiddenTypingWatch = HiddenTypingWatch()
@@ -295,13 +314,17 @@ public final class EventTapController: ObservableObject {
 
     private func handleAppSwitch(_ app: NSRunningApplication?) {
         guard let app else { return }
+        tellListenerWhetherPaused()
+        if app.bundleIdentifier != correctedBundleId {
+            keyTap?.dropOwnKeys()
+        }
         if app.bundleIdentifier == Bundle.main.bundleIdentifier {
             floatingPill.hideAll()
             return
         }
         frontmostBundleId = app.bundleIdentifier ?? ""
         frontmostAppName = app.localizedName ?? "App"
-        buffer.reset(appBundleId: frontmostBundleId)
+        buffer.startSomewhere(appBundleId: frontmostBundleId)
         lastAutoCorrection = nil
         grammarDebounceTask?.cancel()
         floatingPill.hideAll()
@@ -318,108 +341,60 @@ public final class EventTapController: ObservableObject {
         floatingPill.scrolled()
     }
 
-    private func installEventTap() {
-        let mask: CGEventMask =
-            (1 << CGEventType.keyDown.rawValue)
-            | (1 << CGEventType.leftMouseDown.rawValue)
-            | (1 << CGEventType.rightMouseDown.rawValue)
-
-        let callback: CGEventTapCallBack = { proxy, type, event, refcon in
-            guard let refcon else { return Unmanaged.passUnretained(event) }
-            let controller = Unmanaged<EventTapController>.fromOpaque(refcon).takeUnretainedValue()
-            return controller.handleEvent(proxy: proxy, type: type, event: event)
-        }
-
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: callback,
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ) else {
-            isTapActive = false
-            return
-        }
-
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
-
-        self.eventTap = tap
-        self.runLoopSource = source
-        self.isTapActive = true
-    }
-
     private func teardownTap() {
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-        }
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-        }
-        runLoopSource = nil
-        eventTap = nil
+        keyTap?.stop()
+        keyTap = nil
         isTapActive = false
     }
 
-    private func handleEvent(
-        proxy: CGEventTapProxy,
-        type: CGEventType,
-        event: CGEvent
-    ) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            // Keys typed while the tap was off never reached the buffer, so it no longer matches the
-            // text on screen. Start clean instead of counting Backspaces from stale text.
-            forgetLineAfterMissedKeys()
-            lastAutoCorrection = nil
-            if let tap = eventTap {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
-            noteSkip(.listenerRestarted)
-            return Unmanaged.passUnretained(event)
-        }
+    func listenerWasOff() {
+        // Keys typed while the listener was off never reached the buffer, so it no longer matches
+        // the text on screen. Start clean instead of counting Backspaces from stale text.
+        forgetLineAfterMissedKeys()
+        lastAutoCorrection = nil
+        noteSkip(.listenerRestarted)
+    }
 
-        // Ignore synthetic events posted by WriteRight itself
-        if event.getIntegerValueField(.eventSourceUserData) == kWriteRightEventTag {
-            return Unmanaged.passUnretained(event)
-        }
+    /// The word stays as typed. The learner has noted a fix that was never made, and it is about to
+    /// be told of this key a second time: what it remembers of the last minutes is no longer true.
+    func correctionCameTooLate() {
+        learner.forgetRecent()
+        noteSkip(.tookTooLong)
+    }
 
-        // Mouse clicks: keep clicks inside our hover card / compact badge intact;
-        // clicking into any external field re-inspects that field so underlines + badge appear right away!
-        if type == .leftMouseDown || type == .rightMouseDown {
-            if floatingPill.containsScreenPoint(NSEvent.mouseLocation) {
-                return Unmanaged.passUnretained(event)
-            }
-            let activeBundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? frontmostBundleId
-            if activeBundleId == Bundle.main.bundleIdentifier {
-                return Unmanaged.passUnretained(event)
-            }
-            buffer.reset(appBundleId: activeBundleId)
-            lastAutoCorrection = nil
-            grammarDebounceTask?.cancel()
-            floatingPill.hideAll()
-            if settings.isEnabled && settings.floatingGrammarPill && !settings.isAppIgnored(activeBundleId) {
-                inspectFocusedField(delayMs: 240, preferAXField: true)
-            }
-            return Unmanaged.passUnretained(event)
+    /// Mouse clicks: keep clicks inside our hover card / compact badge intact;
+    /// clicking into any external field re-inspects that field so underlines + badge appear right away!
+    func mouseWentDown() {
+        if floatingPill.containsScreenPoint(NSEvent.mouseLocation) {
+            return
         }
-
-        guard type == .keyDown else {
-            return Unmanaged.passUnretained(event)
+        let activeBundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? frontmostBundleId
+        if activeBundleId == Bundle.main.bundleIdentifier {
+            return
         }
+        buffer.startSomewhere(appBundleId: activeBundleId)
+        lastAutoCorrection = nil
+        grammarDebounceTask?.cancel()
+        floatingPill.hideAll()
+        if settings.isEnabled && settings.floatingGrammarPill && !settings.isAppIgnored(activeBundleId) {
+            inspectFocusedField(delayMs: 240, preferAXField: true)
+        }
+    }
 
+    /// Every key press, in the order the keys go on. While this runs, `KeyTap` keeps the key and
+    /// all later ones waiting if it asked for a decision; `mayAct` is false when it did not.
+    func decide(on event: CGEvent, mayAct: Bool) -> KeyDecision {
         guard settings.isEnabled else {
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         let activeBundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? frontmostBundleId
         if activeBundleId == Bundle.main.bundleIdentifier {
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         if settings.isAppIgnored(activeBundleId) {
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         if IsSecureEventInputEnabled() {
@@ -427,11 +402,11 @@ public final class EventTapController: ObservableObject {
             learner.forgetRecent()
             floatingPill.hideAll()
             noteStandingSkip(.secureInput)
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         if buffer.appBundleId != activeBundleId {
-            buffer.reset(appBundleId: activeBundleId)
+            buffer.startSomewhere(appBundleId: activeBundleId)
             frontmostBundleId = activeBundleId
             frontmostAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "App"
         }
@@ -451,19 +426,18 @@ public final class EventTapController: ObservableObject {
         )
 
         // 1. Global hotkey: Option+Shift+Space (Fix Now / Apply active suggestion)
-        if keyCode == 49 && hasAlt && hasShift && !hasCmd && !hasCtrl {
-            DispatchQueue.main.async { [weak self] in
+        if mayAct && keyCode == 49 && hasAlt && hasShift && !hasCmd && !hasCtrl {
+            if floatingPill.hasActiveSuggestion {
+                return acceptSuggestion()
+            }
+            return KeyDecision(answer: .swallow) { [weak self] in
                 self?.triggerOnDemandGrammarFix()
             }
-            return nil
         }
 
         // 2. Accept active suggestion: Option+Tab
-        if keyCode == 48 && hasAlt && !hasShift && !hasCmd && !hasCtrl && floatingPill.hasActiveSuggestion {
-            DispatchQueue.main.async { [weak self] in
-                self?.applyCurrentSuggestion()
-            }
-            return nil
+        if mayAct && keyCode == 48 && hasAlt && !hasShift && !hasCmd && !hasCtrl && floatingPill.hasActiveSuggestion {
+            return acceptSuggestion()
         }
 
         // 3. Escape dismisses popped card (keeping Escape passed through to vim/codex/agy)
@@ -471,7 +445,7 @@ public final class EventTapController: ObservableObject {
             if floatingPill.isCardPopped {
                 floatingPill.hideCardOnly()
             }
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         // Command or Control shortcuts alter editor/terminal state -> reset buffer & inspect after
@@ -494,7 +468,7 @@ public final class EventTapController: ObservableObject {
             if hasCmd && (keyCode == 9 || keyCode == 6) {
                 inspectFocusedField(delayMs: 350, preferAXField: true)
             }
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         // Arrow & navigation keys
@@ -504,7 +478,7 @@ public final class EventTapController: ObservableObject {
             if !buffer.isTerminalApp {
                 inspectFocusedField(delayMs: 350, preferAXField: true)
             }
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         // Return (36), Enter (76), or plain Tab (48)
@@ -526,26 +500,33 @@ public final class EventTapController: ObservableObject {
             } else {
                 floatingPill.lineEnded()
             }
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         // Backspace (51)
         if keyCode == 51 {
-            if let last = lastAutoCorrection,
+            if mayAct,
+               let last = lastAutoCorrection,
                last.appBundleId == activeBundleId,
-               Date().timeIntervalSince(last.timestamp) < 4.0
+               Date().timeIntervalSince(last.timestamp) < 4.0,
+               let keys = replacer.keys(
+                   replacing: last.correctedWord + last.delimiter,
+                   with: last.originalWord + last.delimiter,
+                   inTerminal: buffer.isTerminalApp
+               )
             {
-                lastAutoCorrection = nil
-                learner.noteUndo(original: last.originalWord, replacement: last.correctedWord, buffer: buffer)
-                let toDrop = last.correctedWord.count + last.delimiter.count
-                buffer.replaceTrailingWord(oldLength: toDrop, with: last.originalWord, delimiter: last.delimiter)
-                replacer.revertAutoCorrection(last)
-                // In place of the check that was scheduled with the fix. This one leaves the word
-                // alone that is being put back (`wordsJustPutBack`): what it is, the next key says.
-                // The signs of the sentence's other mistakes went with this key, and Option-Tab is
-                // held until a check has answered.
-                inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
-                return nil
+                return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: buffer.isTerminalApp), thenEvent: false)) { [self] in
+                    correctedBundleId = activeBundleId
+                    lastAutoCorrection = nil
+                    learner.noteUndo(original: last.originalWord, replacement: last.correctedWord, buffer: buffer)
+                    let toDrop = last.correctedWord.count + last.delimiter.count
+                    buffer.replaceTrailingWord(oldLength: toDrop, with: last.originalWord, delimiter: last.delimiter)
+                    // In place of the check that was scheduled with the fix. This one leaves the word
+                    // alone that is being put back (`wordsJustPutBack`): what it is, the next key says.
+                    // The signs of the sentence's other mistakes went with this key, and Option-Tab is
+                    // held until a check has answered.
+                    inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
+                }
             }
             lastAutoCorrection = nil
             if hasAlt {
@@ -555,7 +536,7 @@ public final class EventTapController: ObservableObject {
             }
             floatingPill.hideOverlaysOnly()
             inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         // With an input method active (Japanese, Chinese, Korean...) the keys pressed are not the text
@@ -568,58 +549,61 @@ public final class EventTapController: ObservableObject {
             if !buffer.isTerminalApp {
                 inspectFocusedField(delayMs: 350, preferAXField: true)
             }
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
-        guard let typed = unicodeString(from: event), !typed.isEmpty else {
-            return Unmanaged.passUnretained(event)
+        guard let typed = KeyTap.typedText(of: event) else {
+            return .pass
         }
 
         // Control characters and function keys (F-keys, Help, Clear... arrive as private-use code
         // points) are not text.
         if typed.unicodeScalars.allSatisfy({ $0.value < 32 || $0.value == 127 || (0xF700...0xF8FF).contains($0.value) }) {
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         // Word boundary delimiter -> Tier 1 live typo, Caps-Lock & sentence-start capitalization
         if Self.delimiterSet.contains(typed) {
             var liveSpan: (oldLength: Int, original: String, replacement: String)?
-            if settings.liveTypoAutoCorrect {
+            if mayAct && settings.liveTypoAutoCorrect {
                 switch liveCorrection(afterDelimiter: typed, in: activeBundleId) {
                 case .fix(let span): liveSpan = span
                 case .heldBack(let reason): noteSkip(reason)
                 case .nothingToFix: break
                 }
             }
-            if let span = liveSpan {
-                lastAutoCorrection = LastAutoCorrection(
-                    originalWord: span.original,
-                    correctedWord: span.replacement,
-                    delimiter: typed,
-                    timestamp: Date(),
-                    appBundleId: activeBundleId
-                )
-                if buffer.text.hasSuffix(span.original) {
-                    buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: typed)
-                } else {
-                    // The fix was computed from the text in the field, which reaches further back
-                    // than the keystroke log does
-                    buffer.reset(appBundleId: activeBundleId)
-                    buffer.append(span.replacement + typed)
+            let inTerminal = buffer.isTerminalApp
+            if let span = liveSpan,
+               let keys = replacer.keys(replacing: span.original, with: span.replacement, inTerminal: inTerminal)
+            {
+                // The delimiter is not typed again: the key itself goes on behind these.
+                return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: inTerminal), thenEvent: true)) { [self] in
+                    correctedBundleId = activeBundleId
+                    lastAutoCorrection = LastAutoCorrection(
+                        originalWord: span.original,
+                        correctedWord: span.replacement,
+                        delimiter: typed,
+                        timestamp: Date(),
+                        appBundleId: activeBundleId
+                    )
+                    if buffer.text.hasSuffix(span.original) {
+                        buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: typed)
+                    } else {
+                        // The fix was computed from the text in the field, which reaches further back
+                        // than the keystroke log does
+                        buffer.reset(appBundleId: activeBundleId)
+                        buffer.append(span.replacement + typed)
+                    }
+                    recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo, appName: frontmostAppName)
+                    let typingMs = Int(keys.reduce(0) { $0 + $1.pauseAfter } * 1000)
+                    inspectFocusedField(delayMs: 350 + typingMs, preferAXField: !inTerminal)
                 }
-                let appLabel = frontmostAppName
-                DispatchQueue.main.async { [weak self] in
-                    self?.recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo, appName: appLabel)
-                }
-                replacer.replaceWordInPlace(oldLength: span.oldLength, replacement: span.replacement, delimiter: typed)
-                inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
-                return nil
             }
 
             lastAutoCorrection = nil
             buffer.append(typed)
             inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
-            return Unmanaged.passUnretained(event)
+            return .pass
         }
 
         // Regular printable character
@@ -627,7 +611,15 @@ public final class EventTapController: ObservableObject {
         floatingPill.hideOverlaysOnly()
         buffer.append(typed)
         inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
-        return Unmanaged.passUnretained(event)
+        return .pass
+    }
+
+    /// The key is swallowed, and all later ones wait until the suggestion is in the text.
+    private func acceptSuggestion() -> KeyDecision {
+        KeyDecision(answer: .swallowAndHold(KeyTap.longestHold)) { [self] in
+            applySuggestionNow()
+            keyTap?.release()
+        }
     }
 
     /// The caret moved, or text was removed in a way a single Backspace does not describe: what was
@@ -726,6 +718,11 @@ public final class EventTapController: ObservableObject {
             corrector.resetCapsLockStreak()
             return .closed(.notOnScreen)
         }
+        if buffer.trailingWordMayBeCut,
+           !buffer.trailingWordStandsAlone(inVisibleTail: AccessibilityContext.focusedElementTextTail(maxUTF16Length: 6000))
+        {
+            return .closed(.editedLine)
+        }
         return .open((text: typedText, fieldStartCapital: false))
     }
 
@@ -756,14 +753,6 @@ public final class EventTapController: ObservableObject {
         // This terminal does not expose its text: fall back to what was just run.
         learner.noteLineNotSeenOnScreen(buffer: buffer)
         return !buffer.mayPromptForSecret
-    }
-
-    private func unicodeString(from event: CGEvent) -> String? {
-        var length = 0
-        var chars = [UniChar](repeating: 0, count: 8)
-        event.keyboardGetUnicodeString(maxStringLength: chars.count, actualStringLength: &length, unicodeString: &chars)
-        guard length > 0 else { return nil }
-        return String(utf16CodeUnits: chars, count: length)
     }
 
     /// Inspects the currently focused text field (via Accessibility AXValue/AXStringForRange,
@@ -806,7 +795,9 @@ public final class EventTapController: ObservableObject {
 
     public func inspectFocusedField(delayMs: Int, preferAXField: Bool) {
         grammarDebounceTask?.cancel()
-        guard settings.isEnabled, settings.floatingGrammarPill, llamaManager.state.isReady else { return }
+        // Without the permission nothing is read, even where macOS would still answer until WriteRight
+        // is quit.
+        guard isAccessibilityGranted, settings.isEnabled, settings.floatingGrammarPill, llamaManager.state.isReady else { return }
 
         let snapshotBufText = buffer.text
         let snapshotBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? buffer.appBundleId
@@ -963,6 +954,14 @@ public final class EventTapController: ObservableObject {
     }
 
     public func applyCurrentSuggestion() {
+        guard let keyTap else { return }
+        keyTap.whileKeysWait { [weak self] in
+            self?.applySuggestionNow()
+        }
+    }
+
+    /// To be called while `keyTap` holds the keys.
+    private func applySuggestionNow() {
         guard let suggestion = floatingPill.suggestionToApply() else { return }
         let context = AccessibilityContext.captureFocusedContext()
         if let source = suggestion.sourceAppBundleId, source != context.appBundleId {
@@ -980,7 +979,8 @@ public final class EventTapController: ObservableObject {
             suggestion,
             currentBufferText: currentBuf,
             cursorMoved: moved,
-            context: context
+            context: context,
+            brokenOff: { [weak self] in self?.suggestionWasBrokenOff(context) }
         )
 
         if applied {
@@ -1005,6 +1005,12 @@ public final class EventTapController: ObservableObject {
         } else {
             floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: context)
         }
+    }
+
+    /// Another app came to the front while the keys of a suggestion were being sent: the rest of them
+    /// was not meant for it. The corrected sentence is on the clipboard.
+    private func suggestionWasBrokenOff(_ context: FocusedContext) {
+        floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: context, duration: 3.0)
     }
 
     public func triggerOnDemandGrammarFix() {
@@ -1131,6 +1137,14 @@ public final class EventTapController: ObservableObject {
 
                 self.floatingPill.hideAll()
 
+                // Whatever is typed from now on waits until the correction is in the text, and what
+                // was typed before is noted first.
+                self.keyTap?.hold()
+                defer { self.keyTap?.release() }
+                await withCheckedContinuation { noted in
+                    DispatchQueue.main.async { noted.resume() }
+                }
+
                 // The model took a while. Apply against what is on screen NOW, not the snapshot taken
                 // before the request: the user may have kept typing or switched apps meanwhile.
                 let liveContext = AccessibilityContext.captureFocusedContext()
@@ -1147,7 +1161,8 @@ public final class EventTapController: ObservableObject {
                     suggestion,
                     currentBufferText: isBufferReplacement ? liveBuffer : "",
                     cursorMoved: isBufferReplacement ? self.buffer.cursorMoved : true,
-                    context: applyContext
+                    context: applyContext,
+                    brokenOff: { [weak self] in self?.suggestionWasBrokenOff(applyContext) }
                 )
 
                 if applied {

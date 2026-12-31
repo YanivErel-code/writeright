@@ -30,7 +30,7 @@ public final class LlamaServerManager: ObservableObject {
     /// from Retry and Start, and when the engine is switched back to the local model. Returns true
     /// when the user agrees. The default refuses, so a caller that forgets to set it can never start
     /// a download nobody agreed to.
-    public var confirmModelDownload: @MainActor () -> Bool = { false }
+    public var confirmModelDownload: @MainActor () async -> Bool = { false }
 
     nonisolated public static let noModelMessage = "No language model installed. Download one in Settings, or switch to Apple Intelligence."
 
@@ -223,7 +223,7 @@ public final class LlamaServerManager: ObservableObject {
         // 3. No local GGUF is installed yet (Lite DMG). Every caller ends up here (launch, Retry,
         //    Start, the engine picker), so this is where the user is asked: an app that promises to
         //    work locally must not open a network connection on its own.
-        guard let downloader, confirmModelDownload() else {
+        guard let downloader, await confirmModelDownload() else {
             state = .failed(Self.noModelMessage)
             return
         }

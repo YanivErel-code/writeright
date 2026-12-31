@@ -18,6 +18,8 @@ public enum SkipReason: String, CaseIterable, Sendable {
     case inputMethod
     /// macOS had switched the key listener off; it was switched back on.
     case listenerRestarted
+    /// The decision about a word took so long that the key that ended it had to go on.
+    case tookTooLong
 
     public var title: String {
         switch self {
@@ -29,6 +31,7 @@ public enum SkipReason: String, CaseIterable, Sendable {
         case .secureInput: return "Secure keyboard entry was on"
         case .inputMethod: return "Input method was active"
         case .listenerRestarted: return "Key listener was restarted"
+        case .tookTooLong: return "The check took too long"
         }
     }
 
@@ -55,6 +58,9 @@ public enum SkipReason: String, CaseIterable, Sendable {
             return "With an input method the keys pressed are not the text that is written, so nothing is corrected."
         case .listenerRestarted:
             return "macOS stopped sending key presses to WriteRight for a moment. Words typed in that time were not checked."
+        case .tookTooLong:
+            return "Your Mac was busy, and the check of a word was not ready after half a second. Typing does not wait "
+                + "longer than that, so the word stays as you typed it."
         }
     }
 }

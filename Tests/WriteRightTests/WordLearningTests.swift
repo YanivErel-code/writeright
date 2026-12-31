@@ -756,6 +756,23 @@ final class WordLearningTests: XCTestCase {
         assertNothingLearned(secure)
     }
 
+    /// The word was never changed, so typing it again rejects nothing.
+    ///
+    /// Fails without: `learner.forgetRecent()` in `EventTapController.correctionCameTooLate`, which
+    /// the typist stands in for.
+    func testAFixThatCameTooLateIsNotOneThatWasRejected() {
+        let typist = typist()
+        typist.type("We move to ")
+        typist.nextFixComesTooLate = true
+        typist.type("bnext ")
+        XCTAssertEqual(typist.field, "We move to bnext ")
+        XCTAssertEqual(typist.fixes, [])
+        typist.delete(6)
+        typist.type("bnext ")
+        XCTAssertEqual(typist.fixes, ["bnext>next"], "fixed like the first time")
+        assertNothingLearned(typist)
+    }
+
     /// Fails without: the bound in `RejectionMemory.review`; here seen from the typing side.
     func testTheMemoryIsBounded() {
         let typist = typist()
@@ -787,7 +804,7 @@ final class WordLearningTests: XCTestCase {
 
         // Every key is shown to the learner: after the check for secure input, which lets no key
         // through, and before any key is acted on.
-        let secureInput = try position(of: "learner.forgetRecent()")
+        let secureInput = try position(of: "learner.forgetRecent()\n            floatingPill.hideAll()")
         // The character of a key is not read while an input method is active.
         let everyKey = try position(
             of: "learner.noteKeyDown(event, buffer: buffer, plainLayout: inputSource.isPlainKeyboardLayout)"
@@ -815,11 +832,16 @@ final class WordLearningTests: XCTestCase {
         // held. The check does not flag the word that was put back. Which word that is, is read
         // when the check is asked for, before a further key can come in between.
         let code = try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift")
-        let undone = try XCTUnwrap(RepositoryFiles.part(of: code, from: "learner.noteUndo(", to: "return nil"))
+        let undone = try XCTUnwrap(RepositoryFiles.part(of: code, from: "learner.noteUndo(", to: "lastAutoCorrection = nil"))
         XCTAssertTrue(undone.contains("""
-                            replacer.revertAutoCorrection(last)
-                            inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
+                                buffer.replaceTrailingWord(oldLength: toDrop, with: last.originalWord, delimiter: last.delimiter)
+                                inspectFocusedField(delayMs: 350, preferAXField: !buffer.isTerminalApp)
             """), "no check follows Delete")
+
+        // A fix that was decided too late is never typed, and the learner is told of its key once
+        // more. It must not take the word that stayed for one that was put back.
+        let tooLate = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func correctionCameTooLate()", to: "noteSkip("))
+        XCTAssertTrue(tooLate.contains("learner.forgetRecent()"))
         let asked = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func inspectFocusedField(", to: "grammarDebounceTask = Task"))
         XCTAssertTrue(asked.contains("let justPutBack = learner.wordsJustPutBack(in: buffer)"))
         XCTAssertTrue(code.contains("try await self.proofreadText(draft, leavingAlone: justPutBack)"))

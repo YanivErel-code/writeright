@@ -102,6 +102,9 @@ public struct KeystrokeBuffer: Equatable, Sendable {
     /// and deleted from at its end, so a position in it still means the same place in the text.
     /// Nothing but `replaceText` may write `text` from outside for that to hold.
     public private(set) var typingRun: Int = 0
+    /// True after a mouse click or a switch of apps, with a terminal in front: what is typed first
+    /// may be the rest of a word that was begun before (see `startSomewhere`).
+    public private(set) var mayContinueAWord: Bool = false
 
     public init(text: String = "", cursorMoved: Bool = false, appBundleId: String = "") {
         self.text = text
@@ -149,6 +152,7 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         text = ""
         cursorMoved = false
         typingRun &+= 1
+        mayContinueAWord = false
         if let appBundleId {
             if appBundleId != self.appBundleId {
                 lastSubmittedLine = ""
@@ -158,6 +162,24 @@ public struct KeystrokeBuffer: Equatable, Sendable {
             }
             self.appBundleId = appBundleId
         }
+    }
+
+    /// Starts again after a mouse click or a switch of apps, at a place on the line nobody knows.
+    /// Outside terminals the text before the cursor is read back before a word is corrected.
+    public mutating func startSomewhere(appBundleId: String) {
+        reset(appBundleId: appBundleId)
+        mayContinueAWord = isTerminalApp
+    }
+
+    /// True when the word before the cursor may be only the end of one ("nce" of "once").
+    public var trailingWordMayBeCut: Bool {
+        mayContinueAWord && !text.contains(where: \.isWhitespace)
+    }
+
+    /// True when the terminal shows the word before the cursor as a word of its own.
+    public func trailingWordStandsAlone(inVisibleTail visibleTail: String?) -> Bool {
+        guard let word = trailingToken, let visibleTail else { return false }
+        return Self.containsWholeWords(word, in: visibleTail)
     }
 
     /// The line on screen no longer matches what was typed here (see `lineTainted`).
@@ -184,6 +206,7 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         lineTainted = false
         lineIsCommandForGood = false
         promptIsUnknown = false
+        mayContinueAWord = false
     }
 
     /// WriteRight has just started (after an update, say) and a terminal is in front. It has not
@@ -210,6 +233,7 @@ public struct KeystrokeBuffer: Equatable, Sendable {
         lineTainted = false
         lineIsCommandForGood = false
         promptIsUnknown = false
+        mayContinueAWord = false
     }
 
     /// Fallback for terminals whose text cannot be read through Accessibility: true when the line just

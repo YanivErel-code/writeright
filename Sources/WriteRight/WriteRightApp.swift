@@ -51,7 +51,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
         llamaManager.confirmModelDownload = { [weak self] in
             guard let self, !self.isQuietRelaunch, !self.staysHiddenForTest else { return false }
-            return self.confirmModelDownload()
+            return await self.confirmModelDownload()
         }
 
         controller.start()
@@ -99,7 +99,18 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
             && UserDefaults.standard.bool(forKey: "wr.test.staysHidden")
     }
 
-    private func confirmModelDownload() -> Bool {
+    /// The question is asked from the run loop. Inside a block of the main queue (which a task on
+    /// the main actor is) it would keep all other blocks of that queue waiting until it is answered,
+    /// and the key listener hands its work to the main thread through that queue.
+    private func confirmModelDownload() async -> Bool {
+        await withCheckedContinuation { answered in
+            RunLoop.main.perform {
+                MainActor.assumeIsolated { answered.resume(returning: self.askWhetherToDownloadModel()) }
+            }
+        }
+    }
+
+    private func askWhetherToDownloadModel() -> Bool {
         let spec = ModelDownloader.largerModel
         let alert = NSAlert()
         alert.messageText = "Download the language model?"

@@ -321,4 +321,34 @@ final class TerminalSentenceTests: XCTestCase {
         )
         XCTAssertEqual(AppSettings.appSupportFolderName(bundleIdentifier: "com.yaniverel.writeright./"), "WriteRight")
     }
+
+    // MARK: The first word after a click or a switch of apps
+
+    /// "once", with a click after the "o": only "nce" was seen, and was corrected to "nice" ("onice").
+    func testTheRestOfAWordIsNotTakenForAWord() {
+        var buffer = KeystrokeBuffer(appBundleId: "com.apple.Terminal")
+        buffer.append("we go there o")
+        buffer.startSomewhere(appBundleId: "com.apple.Terminal")
+        buffer.append("nce")
+        XCTAssertTrue(buffer.trailingWordMayBeCut)
+        XCTAssertFalse(buffer.trailingWordStandsAlone(inVisibleTail: "% we go there once"))
+        XCTAssertTrue(buffer.trailingWordStandsAlone(inVisibleTail: "% we go there nce"), "a word of its own, as the terminal shows it")
+        XCTAssertFalse(buffer.trailingWordStandsAlone(inVisibleTail: nil), "a terminal that cannot be read")
+        buffer.append(" tme")
+        XCTAssertFalse(buffer.trailingWordMayBeCut, "this word was seen from its first letter on")
+    }
+
+    func testAFreshLineBeginsWithAWholeWord() {
+        for begin: (inout KeystrokeBuffer) -> Void in [{ $0.submitLine() }, { $0.startFreshLine() }] {
+            var buffer = KeystrokeBuffer()
+            buffer.startSomewhere(appBundleId: "com.apple.Terminal")
+            begin(&buffer)
+            buffer.append("tme")
+            XCTAssertFalse(buffer.trailingWordMayBeCut)
+        }
+        var elsewhere = KeystrokeBuffer()
+        elsewhere.startSomewhere(appBundleId: "com.example.app")
+        elsewhere.append("tme")
+        XCTAssertFalse(elsewhere.trailingWordMayBeCut, "outside terminals the text before the cursor is read back")
+    }
 }

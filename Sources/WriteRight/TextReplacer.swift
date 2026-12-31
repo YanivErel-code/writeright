@@ -12,39 +12,110 @@ public struct LastAutoCorrection {
 }
 
 public final class TextReplacer {
-    private let queue = DispatchQueue(label: "com.yaniverel.writeright.replacer", qos: .userInteractive)
+    typealias OwnKey = KeyTap.Delivery.Own
+
+    /// Sends keys to the app in front, ahead of every key the person has pressed since
+    /// `KeyTap.hold()`. False when that is not possible (any more); then nothing was sent.
+    var send: (_ keys: [OwnKey], _ pace: TimeInterval) -> Bool = { _, _ in false }
+
+    private let copyQueue = DispatchQueue(label: "com.yaniverel.writeright.replacer", qos: .userInteractive)
+    private let source = CGEventSource(stateID: .privateState)
 
     public init() {}
 
-    /// Sends `oldLength` tagged Backspaces followed by `replacement + delimiter` via tagged UTF-16 CGEvents.
-    public func replaceWordInPlace(oldLength: Int, replacement: String, delimiter: String) {
-        let textToType = replacement + delimiter
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.sendBackspacesSync(count: oldLength)
-            self.sendUnicodeStringSync(textToType)
-        }
+    // MARK: Keys
+
+    /// The pause between two keys, WriteRight's own and those of the person that waited behind them.
+    func pace(inTerminal: Bool) -> TimeInterval {
+        inTerminal ? CorrectionKeys.terminalPace : 0
     }
 
-    /// Reverts a live auto-correction right after the user presses Backspace.
-    public func revertAutoCorrection(_ last: LastAutoCorrection) {
-        let charsToDelete = last.correctedWord.count + last.delimiter.count
-        let restore = last.originalWord + last.delimiter
-        queue.async { [weak self] in
-            guard let self else { return }
-            self.sendBackspacesSync(count: charsToDelete)
-            self.sendUnicodeStringSync(restore)
+    /// The keys that turn `old`, right before the cursor, into `new`; nil when macOS cannot make
+    /// every one of them.
+    func keys(replacing old: String, with new: String, inTerminal: Bool) -> [OwnKey]? {
+        ownKeys(CorrectionKeys.replacing(old, with: new, layout: layoutKeys), inTerminal: inTerminal)
+    }
+
+    /// Read again for every correction: the person may have switched to another keyboard layout.
+    private var layoutKeys: [Character: LayoutKey] { KeyboardLayoutKeyCodes.typingKeys() }
+
+    private func ownKeys(_ keys: [CorrectionKey], inTerminal: Bool) -> [OwnKey]? {
+        let own = keys.compactMap { key in
+            ownKey(
+                keyCode: key.keyCode,
+                flags: key.shift ? .maskShift : [],
+                text: key.text,
+                pauseAfter: pace(inTerminal: inTerminal)
+            )
         }
+        return own.count == keys.count ? own : nil
+    }
+
+    private func ownKey(
+        keyCode: CGKeyCode,
+        flags: CGEventFlags,
+        text: String? = nil,
+        pauseAfter: TimeInterval
+    ) -> OwnKey? {
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
+        else { return nil }
+        for event in [down, up] {
+            event.flags = flags
+            event.setIntegerValueField(.eventSourceUserData, value: kWriteRightEventTag)
+            if let text {
+                let units = Array(text.utf16)
+                event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            }
+        }
+        return OwnKey(KeyTap.OwnKey(down: down, up: up), pauseAfter: pauseAfter)
+    }
+
+    /// Sends the keys of a suggestion. `afterwards` is run with true when the last of them is sent,
+    /// with false when the rest was dropped because another app came to the front.
+    private func send(
+        suggestion keys: [OwnKey],
+        inTerminal: Bool,
+        afterwards: @escaping @MainActor (_ sent: Bool) -> Void
+    ) -> Bool {
+        var keys = keys
+        if let last = keys.popLast() {
+            var key = last.key
+            key.afterwards = afterwards
+            keys.append(OwnKey(key, pauseAfter: last.pauseAfter))
+        }
+        return send(keys, pace(inTerminal: inTerminal))
+    }
+
+    /// Applies a suggestion. To be called while the keys are held (`KeyTap.hold()`).
+    /// - Parameter brokenOff: run later if another app came to the front before all its keys were
+    ///   sent. Part of the old sentence is gone then; the suggestion is on the clipboard.
+    /// - Returns: false when it could not be applied; it is on the clipboard then, so nothing is lost.
+    public func applyFullSuggestion(
+        _ suggestion: GrammarSuggestion,
+        currentBufferText: String,
+        cursorMoved: Bool,
+        context: FocusedContext,
+        brokenOff: @escaping @MainActor () -> Void
+    ) -> Bool {
+        let applied = apply(suggestion, currentBufferText: currentBufferText, cursorMoved: cursorMoved, context: context) { [weak self] in
+            self?.copyToClipboard(suggestion.corrected)
+            brokenOff()
+        }
+        if applied { return true }
+        copyToClipboard(suggestion.corrected)
+        return false
     }
 
     /// Applies a full grammar suggestion using exact UTF-16 range selection/replacement
     /// (works in Gmail/Chrome contenteditable, Electron, native Cocoa apps) or minimal-suffix
     /// backspace + paste/type for Terminal / CLIs.
-    public func applyFullSuggestion(
+    private func apply(
         _ suggestion: GrammarSuggestion,
         currentBufferText: String,
         cursorMoved: Bool,
-        context: FocusedContext
+        context: FocusedContext,
+        brokenOff: @escaping @MainActor () -> Void
     ) -> Bool {
         // 1. If user has highlighted text matching the suggestion, replace selection directly
         if let sel = context.selectedText, !sel.isEmpty {
@@ -65,8 +136,7 @@ public final class TextReplacer {
                         return true
                     }
                 }
-                pasteViaClipboardPreservingContents(replacement)
-                return true
+                return pasteViaClipboardPreservingContents(replacement, inTerminal: context.isTerminalApp, brokenOff: brokenOff)
             }
         }
 
@@ -122,8 +192,7 @@ public final class TextReplacer {
                         }
                     }
 
-                    pasteViaClipboardPreservingContents(suggestion.corrected)
-                    return true
+                    return pasteViaClipboardPreservingContents(suggestion.corrected, brokenOff: brokenOff)
                 }
 
                 // Step C: Chrome/Gmail contenteditable where AXSelectedTextRange did not select multi-node text:
@@ -131,8 +200,7 @@ public final class TextReplacer {
                 if fullVal.trimmingCharacters(in: .whitespacesAndNewlines)
                     == suggestion.original.trimmingCharacters(in: .whitespacesAndNewlines)
                 {
-                    selectAllAndPastePreservingContents(suggestion.corrected)
-                    return true
+                    return selectAllAndPastePreservingContents(suggestion.corrected, brokenOff: brokenOff)
                 }
             }
         }
@@ -172,30 +240,26 @@ public final class TextReplacer {
                corrected: suggestion.corrected
            )
         {
-            let backspaces = plan.backspaces
             let suffix = plan.suffixToInsert
+            let deleting = Array(repeating: CorrectionKey.backspace, count: plan.backspaces)
             let usePaste = (context.isTerminalApp && suffix.count > 16) || suffix.count > 40
+            let typing = usePaste ? [] : CorrectionKeys.typing(suffix, layout: layoutKeys)
+            // All that is typed meanwhile waits for these keys. Not for longer than this.
+            guard let keys = ownKeys(deleting + typing, inTerminal: context.isTerminalApp),
+                  keys.reduce(0, { $0 + $1.pauseAfter }) <= Self.longestDelivery
+            else { return false }
             if usePaste {
-                queue.async { [weak self] in
-                    guard let self else { return }
-                    self.sendBackspacesSync(count: backspaces)
-                    Thread.sleep(forTimeInterval: 0.015)
-                    DispatchQueue.main.async {
-                        self.pasteViaClipboardPreservingContents(suffix)
-                    }
-                }
-            } else {
-                queue.async { [weak self] in
-                    guard let self else { return }
-                    self.sendBackspacesSync(count: backspaces)
-                    self.sendUnicodeStringSync(suffix)
-                }
+                return pasteViaClipboardPreservingContents(
+                    suffix,
+                    after: keys,
+                    inTerminal: context.isTerminalApp,
+                    brokenOff: brokenOff
+                )
             }
-            return true
+            return send(suggestion: keys, inTerminal: context.isTerminalApp) { sent in
+                if !sent { brokenOff() }
+            }
         }
-
-        // 5. Last-resort safe fallback: copy to clipboard so nothing is lost
-        copyToClipboard(suggestion.corrected)
         return false
     }
 
@@ -204,6 +268,15 @@ public final class TextReplacer {
     private static func shortcutKeyCode(_ letter: Character, us: UInt16) -> CGKeyCode {
         CGKeyCode(KeyboardLayoutKeyCodes.keyCode(forCommandShortcut: letter, usKeyCode: us))
     }
+
+    /// A suggestion that would take longer than this to type is copied to the clipboard instead: all
+    /// that is typed meanwhile waits. In a terminal that is one whose first change lies more than
+    /// about 75 characters before the cursor.
+    private static let longestDelivery: TimeInterval = 1.5
+
+    /// The app in front handles Command-V and Command-A in a round of its own: a browser asks the
+    /// page first. A key right behind them could be taken before the text is in.
+    private static let pauseAfterShortcut: TimeInterval = 0.05
 
     /// How long the corrected text stays on the clipboard before the user's own contents come back.
     /// Long enough for a busy app to handle Cmd+V first; restoring too early pastes the old clipboard.
@@ -238,8 +311,8 @@ public final class TextReplacer {
         let beforeCount = pb.changeCount
         let copyKey = Self.shortcutKeyCode("c", us: 8)
 
-        queue.async { [weak self] in
-            self?.sendKeySync(keyCode: copyKey, flags: .maskCommand) // Cmd+C
+        copyQueue.async { [weak self] in
+            self?.postCommandKey(copyKey) // Cmd+C
             Thread.sleep(forTimeInterval: 0.08)
             DispatchQueue.main.async {
                 let afterCount = pb.changeCount
@@ -252,94 +325,51 @@ public final class TextReplacer {
         }
     }
 
-    public func selectAllAndPastePreservingContents(_ text: String) {
+    private func selectAllAndPastePreservingContents(_ text: String, brokenOff: @escaping @MainActor () -> Void) -> Bool {
+        let selectAll = ownKey(
+            keyCode: Self.shortcutKeyCode("a", us: 0),
+            flags: .maskCommand,
+            pauseAfter: Self.pauseAfterShortcut
+        )
+        return pasteViaClipboardPreservingContents(text, after: selectAll.map { [$0] } ?? [], brokenOff: brokenOff)
+    }
+
+    /// Sends `keys`, then Command-V with `text` on the clipboard. The user's own clipboard comes back
+    /// some time after that; not after `brokenOff`, which has put something else there. False when
+    /// nothing could be sent.
+    private func pasteViaClipboardPreservingContents(
+        _ text: String,
+        after keys: [OwnKey] = [],
+        inTerminal: Bool = false,
+        brokenOff: @escaping @MainActor () -> Void
+    ) -> Bool {
         let pb = NSPasteboard.general
         let saved = snapshotPasteboard(pb)
         writeTransientString(text, to: pb)
         let injectedChangeCount = pb.changeCount
-        let selectAllKey = Self.shortcutKeyCode("a", us: 0)
-        let pasteKey = Self.shortcutKeyCode("v", us: 9)
-
-        queue.async { [weak self] in
-            self?.sendKeySync(keyCode: selectAllKey, flags: .maskCommand) // Cmd+A
-            Thread.sleep(forTimeInterval: 0.025)
-            self?.sendKeySync(keyCode: pasteKey, flags: .maskCommand) // Cmd+V
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteRestoreDelay) {
-                if pb.changeCount == injectedChangeCount {
-                    self?.restorePasteboard(saved, to: pb)
+        let paste = ownKey(
+            keyCode: Self.shortcutKeyCode("v", us: 9),
+            flags: .maskCommand,
+            pauseAfter: Self.pauseAfterShortcut
+        )
+        let taken = paste.map {
+            send(suggestion: keys + [$0], inTerminal: inTerminal) { [weak self] sent in
+                guard sent else { return brokenOff() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteRestoreDelay) {
+                    if pb.changeCount == injectedChangeCount {
+                        self?.restorePasteboard(saved, to: pb)
+                    }
                 }
             }
-        }
+        } ?? false
+        if !taken { restorePasteboard(saved, to: pb) }
+        return taken
     }
 
-    public func pasteViaClipboardPreservingContents(_ text: String) {
-        let pb = NSPasteboard.general
-        let saved = snapshotPasteboard(pb)
-        writeTransientString(text, to: pb)
-        let injectedChangeCount = pb.changeCount
-        let pasteKey = Self.shortcutKeyCode("v", us: 9)
-
-        queue.async { [weak self] in
-            Thread.sleep(forTimeInterval: 0.02)
-            self?.sendKeySync(keyCode: pasteKey, flags: .maskCommand) // Cmd+V
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.pasteRestoreDelay) {
-                if pb.changeCount == injectedChangeCount {
-                    self?.restorePasteboard(saved, to: pb)
-                }
-            }
-        }
-    }
-
-    private func sendBackspacesSync(count: Int) {
-        guard count > 0 else { return }
-        for _ in 0..<count {
-            sendKeySync(keyCode: 51, flags: [])
-            Thread.sleep(forTimeInterval: 0.0014)
-        }
-    }
-
-    private func sendUnicodeStringSync(_ text: String) {
-        guard !text.isEmpty else { return }
-        let utf16 = Array(text.utf16)
-        let chunkSize = 12
-        var idx = 0
-        let source = CGEventSource(stateID: .privateState)
-        while idx < utf16.count {
-            var end = min(idx + chunkSize, utf16.count)
-            // Never split a surrogate pair across two key events (it would type half an emoji)
-            if end < utf16.count, UTF16.isLeadSurrogate(utf16[end - 1]) {
-                end -= 1
-            }
-            var slice = Array(utf16[idx..<end])
-
-            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-               let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-            {
-                down.setIntegerValueField(.eventSourceUserData, value: kWriteRightEventTag)
-                up.setIntegerValueField(.eventSourceUserData, value: kWriteRightEventTag)
-                down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
-                up.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: &slice)
-                down.post(tap: .cgSessionEventTap)
-                up.post(tap: .cgSessionEventTap)
-            }
-            idx = end
-            Thread.sleep(forTimeInterval: 0.0016)
-        }
-    }
-
-    private func sendKeySync(keyCode: CGKeyCode, flags: CGEventFlags) {
-        let source = CGEventSource(stateID: .privateState)
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
-        else { return }
-
-        down.flags = flags
-        up.flags = flags
-        down.setIntegerValueField(.eventSourceUserData, value: kWriteRightEventTag)
-        up.setIntegerValueField(.eventSourceUserData, value: kWriteRightEventTag)
-
-        down.post(tap: .cgSessionEventTap)
-        up.post(tap: .cgSessionEventTap)
+    /// Command and a key, posted from outside the key listener.
+    private func postCommandKey(_ keyCode: CGKeyCode) {
+        guard let key = ownKey(keyCode: keyCode, flags: .maskCommand, pauseAfter: 0)?.key else { return }
+        key.post { $0.post(tap: .cgSessionEventTap) }
     }
 
     private func snapshotPasteboard(_ pb: NSPasteboard) -> [[(NSPasteboard.PasteboardType, Data)]] {
