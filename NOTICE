@@ -9,15 +9,59 @@ WriteRight source code is licensed under the MIT License (see LICENSE).
 The MIT License covers WriteRight's own source code only. It does not cover the
 model weights or the third-party libraries listed below, which keep their own
 terms. Full copies of those terms ship inside the app at
-WriteRight.app/Contents/Resources/licenses/ (and, for the Gemma Terms of Use,
-in this repository under licenses/).
+WriteRight.app/Contents/Resources/licenses/ (and, for the licences of the
+models, in this repository under licenses/).
+
+
+Qwen3 model weights
+-------------------
+WriteRight.dmg bundles `writeright-qwen3-0.6b-gec-Q4_K_M.gguf`.
+WriteRight-Lite.dmg bundles no model. On request it downloads the same file
+from the release `model-reader-1` of the WriteRight repository.
+
+  THIS FILE HAS BEEN MODIFIED. It is not the original model. It is a version of
+  `Qwen/Qwen3-0.6B` (https://huggingface.co/Qwen/Qwen3-0.6B) that the
+  WriteRight author trained further for correcting English and converted to
+  quantized GGUF format.
+
+Copyright 2024 Alibaba Cloud.
+Licensed under the Apache License, Version 2.0. Full text:
+licenses/QWEN3_LICENSE.txt. The original comes without a NOTICE file.
+WriteRight is not affiliated with, sponsored by, or endorsed by Alibaba Cloud.
+
+What it was trained on (MODEL.md says how much of each):
+
+  - Contains information from WildChat-4.8M (Allen Institute for AI,
+    https://huggingface.co/datasets/allenai/WildChat-4.8M), which is made
+    available under the Open Data Commons Attribution License (ODC-BY 1.0,
+    https://opendatacommons.org/licenses/by/1-0/).
+  - OpenAssistant Conversations, oasst2 (OpenAssistant contributors,
+    https://huggingface.co/datasets/OpenAssistant/oasst2), Apache License 2.0.
+    The lines taken from these two were corrected by two open models:
+    Qwen3.6-35B-A3B (Apache License 2.0) and a Gemma model with 26 billion
+    parameters (TO FILL IN: its exact name and licence).
+  - Sentences from Tatoeba (https://tatoeba.org), CC BY 2.0 FR, with slips put
+    in for this app.
+  - C4_200M, a synthetic dataset for grammatical error correction (F. Stahlberg
+    and S. Kumar, 2021), CC BY 4.0; its sentences come from C4 (Allen Institute
+    for AI), ODC-BY. A part was chosen, and punctuation was left as it was.
+  - The learner texts of the BEA-2019 shared task (C. Bryant, M. Felice,
+    O. Andersen and T. Briscoe, 2019): Write & Improve and LOCNESS, and the
+    First Certificate in English corpus (H. Yannakoudakis, T. Briscoe and
+    B. Medlock, 2011). THESE TEXTS ARE FOR NON-COMMERCIAL USE. WriteRight is
+    given away free of charge. Whoever wants to use these weights commercially
+    has to take that into account.
 
 
 Google Gemma model weights
 --------------------------
 Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
 
-WriteRight.dmg bundles `writeright-gemma3-270m-gec-Q4_K_M.gguf`.
+No release from version 1.3.7 on bundles or downloads a Gemma model. Copies
+updated from an earlier version can still hold and use one of these two.
+
+Up to version 1.3.6 WriteRight.dmg bundled
+`writeright-gemma3-270m-gec-Q4_K_M.gguf`.
 
   THIS FILE HAS BEEN MODIFIED. It is not Google's original model. It is a
   version of Google's `google/gemma-3-270m-it` that the WriteRight author
@@ -27,9 +71,9 @@ WriteRight.dmg bundles `writeright-gemma3-270m-gec-Q4_K_M.gguf`.
   own metadata names as its base.
   It is a "Model Derivative" under the Gemma Terms of Use.
 
-WriteRight-Lite.dmg bundles no model. On request it, and the full app, download
-`writeright-gemma3-1b-gec-Q4_K_M.gguf` from the release `model-1b-1` of the
-WriteRight repository.
+Up to version 1.3.6 WriteRight-Lite.dmg and, on request, the full app
+downloaded `writeright-gemma3-1b-gec-Q4_K_M.gguf` from the release `model-1b-1`
+of the WriteRight repository.
 
   THIS FILE HAS BEEN MODIFIED. It is not Google's original model. It is a
   version of Google's `google/gemma-3-1b-it` that the WriteRight author
