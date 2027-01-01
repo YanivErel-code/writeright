@@ -680,6 +680,8 @@ public final class FastTypoCorrector {
 
         // The same letters with a capital ("france" -> "France"), where no other word comes first
         if let name = close.caseFix, close.caseFixLeads || close.words.isEmpty { return name }
+        // "brex" and "klarna" are companies, and no slip of "bred" and "karma". (With a capital to get, nothing else comes in below)
+        if close.caseFix == nil, CompanyNames.isUnlikeAnyWord(word) { return nil }
         // No slip: the name of a tool, a word in use that only this spell checker lacks, or one of another English ("colour")
         guard let first = close.words.first, !GrammarGuardData.technicalWords.contains(lower), !WordLists.shared.isInUse(lower),
               !isSpelledRight(lower, language: "en_GB")
