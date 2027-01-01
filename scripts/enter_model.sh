@@ -39,7 +39,7 @@ case "$MODE" in
 esac
 
 python3 -I - "$MODE" "$SOURCE" "$MODEL" <<'PY'
-import hashlib, os, re, sys
+import hashlib, math, os, re, struct, sys
 
 mode, source, model = sys.argv[1:]
 
@@ -87,6 +87,43 @@ if mode in ("name", "checksum", "downloads"):
                 print(entered.name, entered.bytes, entered.sha256)
     sys.exit()
 
+class Header:
+    """What a GGUF says about itself at its beginning: its values, and where the last one of its tensors ends."""
+    NUMBERS = dict(enumerate("BbHhIif?")) | {10: "Q", 11: "q", 12: "d"}
+    # How many numbers of a tensor are kept together, and in how many bytes: what a Q4_K_M is made of, and its relatives
+    BLOCKS = {0: (1, 4), 1: (1, 2), 2: (32, 18), 6: (32, 22), 7: (32, 24), 8: (32, 34), 12: (256, 144), 13: (256, 176), 14: (256, 210)}
+
+    def __init__(self, file):
+        self.file = file
+        if file.read(4) != b"GGUF":
+            raise ValueError("it does not begin as one")
+        _, tensors, values = self.number("I"), self.number("Q"), self.number("Q")
+        self.values = {self.text(): self.value(self.number("I")) for _ in range(values)}
+        end = 0
+        for _ in range(tensors):
+            name, shape = self.text(), [self.number("Q") for _ in range(self.number("I"))]
+            kind, start = self.number("I"), self.number("Q")
+            if kind not in self.BLOCKS:
+                raise ValueError(f"{name} is of the kind {kind}, which no Q4_K_M has")
+            numbers, size = self.BLOCKS[kind]
+            end = max(end, start + math.prod(shape) // numbers * size)
+        step = self.values.get("general.alignment", 32)
+        self.end = (file.tell() + step - 1) // step * step + end
+
+    def number(self, kind):
+        return struct.unpack("<" + kind, self.file.read(struct.calcsize("<" + kind)))[0]
+
+    def text(self):
+        return self.file.read(self.number("Q")).decode("utf-8", "replace")
+
+    def value(self, kind):
+        if kind == 8:
+            return self.text()
+        if kind == 9:
+            kind, count = self.number("I"), self.number("Q")
+            return [self.value(kind) for _ in range(count)]
+        return self.number(self.NUMBERS[kind])
+
 if not os.path.isfile(model):
     stop(f"there is no file {model}.")
 size = os.path.getsize(model)
@@ -95,21 +132,22 @@ COUNT, PIECE = 64, 64 * 1024
 samples = hashlib.sha256(f"{size}\n".encode())
 last = max(0, size - PIECE)
 with open(model, "rb") as file:
-    head = file.read(1 << 16)
-    kind = re.search(rb"general\.architecture\x08\0{3}.{8}([a-z0-9_-]+)", head, re.S)
-    if head[:4] != b"GGUF" or not kind:
-        stop(f"{model} is no GGUF model.")
+    try:
+        header = Header(file)
+    except (ValueError, KeyError, struct.error) as problem:
+        stop(f"{model} is no whole GGUF model ({problem}).")
     # The app asks it in the format of Qwen3 (WordAsking.inReply)
-    if kind.group(1) != b"qwen3":
-        stop(f"{model} is a {kind.group(1).decode()} model and no Qwen3.")
+    kind = header.values.get("general.architecture")
+    if kind != "qwen3":
+        stop(f"{model} is a {kind} model and no Qwen3.")
     # Both have 28 layers. The numbers in each of them tell the two apart
-    def number(key):
-        found = re.search(rb"qwen3\." + key + rb"\x04\0{3}(.{4})", head, re.S)
-        return int.from_bytes(found.group(1), "little") if found else None
-    shape = number(b"block_count"), number(b"embedding_length")
+    shape = header.values.get("qwen3.block_count"), header.values.get("qwen3.embedding_length")
     case = {(28, 1024): "reader", (28, 2048): "largeReader"}.get(shape)
     if not case:
         stop(f"{model} is a Qwen3 of another size than 0.6B and 1.7B (layers, width: {shape[0]}, {shape[1]}).")
+    # A copy that is still on its way has the whole header too
+    if size < header.end:
+        stop(f"{model} is only a part of a model: it has {size:,} bytes, and its tensors need {header.end:,}.")
     for k in range(COUNT):
         file.seek(last // (COUNT - 1) * k + (last % (COUNT - 1) if k == COUNT - 1 else 0))
         samples.update(file.read(PIECE))

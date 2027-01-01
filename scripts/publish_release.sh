@@ -139,16 +139,22 @@ while read -r MODEL_NAME MODEL_BYTES _; do
   fi
 done <<< "$DOWNLOADS"
 
-# The model inside the full app, for the text of the release.
-read -r INSIDE_NAME INSIDE_BYTES _ <<< "$DOWNLOADS"
+# The model inside the full app, for the text of the release. It has to be the one that was packed: package_dmg.sh
+# takes another file when it is told to (WRITERIGHT_ANY_MODEL).
+read -r INSIDE_NAME INSIDE_BYTES INSIDE_SHA256 <<< "$DOWNLOADS"
+if ! grep -qxF "model: ${INSIDE_NAME} sha256 ${INSIDE_SHA256}" "$BUILD_INFO"; then
+  echo "ERROR: WriteRight.dmg does not have ${INSIDE_NAME} inside as it is entered (${INSIDE_SHA256:0:16}). It has:" >&2
+  grep '^model: ' "$BUILD_INFO" >&2 || echo "no model" >&2
+  echo "       Re-run ./scripts/package_dmg.sh." >&2
+  exit 1
+fi
 INSIDE_MB=$(( (INSIDE_BYTES + 524288) / 1048576 ))
+# With how long each of them takes for a line, as README.md says.
 case "$INSIDE_NAME" in
-  *-0.6b-*) INSIDE_SIZE="0.6B" ;;
-  *-1.7b-*) INSIDE_SIZE="1.7B" ;;
+  *-0.6b-*) INSIDE_SIZE="0.6B"; INSIDE_LINE_MS="TO FILL IN" ;;
+  *-1.7b-*) INSIDE_SIZE="1.7B"; INSIDE_LINE_MS="TO FILL IN" ;;
   *) echo "ERROR: ${INSIDE_NAME} is neither the 0.6B nor the 1.7B." >&2; exit 1 ;;
 esac
-# How long the model inside takes for a line, as README.md says.
-INSIDE_LINE_MS="TO FILL IN"
 
 # The release before this one. If it can update itself (it has a feed), its DMGs are fetched so that
 # its copies download only what changed, and its build number is checked: an installed copy takes

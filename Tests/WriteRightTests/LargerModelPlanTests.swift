@@ -306,21 +306,36 @@ final class LargerModelPlanTests: XCTestCase {
         for code in [settings, app, manager] { XCTAssertFalse(code.contains("ModelDownloader.largerModel")) }
     }
 
-    /// The papers say which of the two comes inside the app. When the switch is turned these sentences have to be turned with
-    /// it.
+    /// The papers say which of the two comes inside the app, what the other one is good for, how large they are and how long
+    /// the one inside takes. When the switch is turned these sentences have to be turned with it.
+    ///
+    /// A size or a time may still be to fill in. Once it is there it has to be the one of that model.
     func testThePapersNameTheModelInside() throws {
         let inside = LargerModelPlan.current.modelInside, other: MeasuredModel = inside == .reader ? .largeReader : .reader
         let name = ModelDownloader.readerName, file = ModelDownloader.readerFilename, base = { name($0).replacingOccurrences(of: "WriteRight Qwen3 ", with: "Qwen3-") }
+        func sizes(_ model: MeasuredModel) -> [String] {
+            ["TO FILL IN"] + (ModelDownloader.readerModel(model).map { ["\($0.approxSizeMB)", $0.approxSizeMB.formatted(.number.locale(Locale(identifier: "en_US")))] } ?? [])
+        }
+        let finds = other == .largeReader
         for (paper, sentences) in [
-            ("README.md", [
-                "bundles our own model, **\(name(inside))** (", "running our own model, **\(name(inside))** (", "offers a second one for download, **\(name(other))** (",
-                "a model made from **\(base(inside))**; the one for download is made from **\(base(other))** (",
-            ]),
-            ("MODEL.md", ["comes with one language model, `\(file(inside))` (", "offers a second one for download, `\(file(other))` ("]),
-            ("NOTICE", ["WriteRight.dmg bundles `\(file(inside))`.", "and both apps download `\(file(other))`, from"]),
+            ("README.md", sizes(inside).map { "running our own model, **\(name(inside))** (\($0) MB)" }),
+            ("README.md", sizes(inside).map { "asks before downloading the same model (\($0) MB," }),
+            ("README.md", sizes(other).map {
+                "offers a second one for download, **\(name(other))** (\($0) MB): "
+                    + (finds ? "it finds more mistakes and takes longer for each check." : "it is faster on an older Mac and finds fewer mistakes.")
+            }),
+            ("README.md", ["bundles our own model, **\(name(inside))** (about \(try RepositoryFiles.timeForALine(inside)) ms for a line of text"]),
+            ("README.md", ["a model made from **\(base(inside))**; the one for download is made from **\(base(other))** ("]),
+            ("MODEL.md", sizes(inside).map { "comes with one language model, `\(file(inside))` (\($0) MB)" }),
+            ("MODEL.md", sizes(other).map {
+                "offers a second one for download, `\(file(other))` (\($0) MB), "
+                    + (finds ? "which finds more mistakes and takes longer." : "which is faster on an older Mac and finds fewer mistakes.")
+            }),
+            ("NOTICE", ["WriteRight.dmg bundles `\(file(inside))`."]),
+            ("NOTICE", ["and both apps download `\(file(other))`, from"]),
         ] {
             let text = try RepositoryFiles.text(of: paper)
-            for sentence in sentences { XCTAssertTrue(text.contains(sentence), "\(paper): \(sentence)") }
+            XCTAssertTrue(sentences.contains { text.contains($0) }, "\(paper) has to say: \(sentences.last ?? "")")
         }
     }
 }

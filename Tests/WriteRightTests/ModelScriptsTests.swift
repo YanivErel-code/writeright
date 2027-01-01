@@ -42,14 +42,18 @@ final class ModelScriptsTests: XCTestCase {
             try turned.write(toFile: path + "/Sources/WriteRightCore/LargerModelPlan.swift", atomically: true, encoding: .utf8)
         }
 
-        /// A made-up file with a header as the two real ones have.
+        /// A made-up file with a header as the two real ones have, a list among its values, and one tensor of `bytes` (the
+        /// last one to three of them belong to nothing).
         func file(_ name: String, architecture: String = "qwen3", layers: UInt32 = 28, width: UInt32, bytes: Int) throws -> String {
             func littleEndian(_ value: some FixedWidthInteger) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
             func text(_ text: String) -> Data { littleEndian(UInt64(text.utf8.count)) + Data(text.utf8) }
             func number(_ key: String, _ value: UInt32) -> Data { text("\(architecture).\(key)") + littleEndian(UInt32(4)) + littleEndian(value) }
-            var data = Data("GGUF".utf8) + littleEndian(UInt32(3)) + littleEndian(UInt64(0)) + littleEndian(UInt64(3))
+            var data = Data("GGUF".utf8) + littleEndian(UInt32(3)) + littleEndian(UInt64(1)) + littleEndian(UInt64(4))
             data += text("general.architecture") + littleEndian(UInt32(8)) + text(architecture)
+            data += text("tokenizer.ggml.tokens") + littleEndian(UInt32(9)) + littleEndian(UInt32(8)) + littleEndian(UInt64(2)) + text("the") + text("a")
             data += number("block_count", layers) + number("embedding_length", width)
+            data += text("output_norm.weight") + littleEndian(UInt32(1)) + littleEndian(UInt64(bytes / 4)) + littleEndian(UInt32(0)) + littleEndian(UInt64(0))
+            data += Data(count: (32 - data.count % 32) % 32)
             data += Data((0..<bytes).map { UInt8(truncatingIfNeeded: $0 &* 31 ^ $0 >> 9) })
             try data.write(to: URL(fileURLWithPath: path + "/" + name))
             return path + "/" + name
@@ -98,6 +102,7 @@ final class ModelScriptsTests: XCTestCase {
             try scripts.file("writeright-qwen3-0.6b-gec-Q4_K_M.gguf", architecture: "gemma3", width: 1024, bytes: 9_000),
             try scripts.file("qwen3moe.gguf", architecture: "qwen3moe", width: 1024, bytes: 9_000),
             try scripts.file("4b.gguf", layers: 36, width: 2560, bytes: 9_000),
+            try scripts.file("other-layers.gguf", layers: 36, width: 1024, bytes: 9_000),
         ]
         for file in wrong { XCTAssertNotEqual(try scripts.enter(file).status, 0, file) }
 
@@ -133,9 +138,27 @@ final class ModelScriptsTests: XCTestCase {
         XCTAssertEqual(try scripts.enter("--downloads").output.split(separator: "\n").count, 2)
     }
 
-    /// What is packed and what has to be published follow from the one switch.
+    /// A large file that is still being copied, or whose copy broke off. Its header is there, and the app and the two other
+    /// scripts would take it for the model from then on.
     ///
-    /// Fails without: the scripts asking `enter_model.sh`, and that one reading the plan.
+    /// Fails without: the look at where the last tensor ends.
+    func testAPartOfAModelIsNotEntered() throws {
+        let scripts = try ScriptsFolder(folder), before = try String(contentsOfFile: scripts.marks, encoding: .utf8)
+        let whole = try scripts.file("whole.gguf", width: 2048, bytes: 400_000), data = try Data(contentsOf: URL(fileURLWithPath: whole))
+        for (name, length, says) in [("half", data.count / 2, "only a part"), ("almost", data.count - 1, "only a part"), ("header", 60, "no whole GGUF")] {
+            let part = scripts.path + "/\(name).gguf"
+            try data.prefix(length).write(to: URL(fileURLWithPath: part))
+            let answer = try scripts.enter(part)
+            XCTAssertNotEqual(answer.status, 0, name)
+            XCTAssertTrue(answer.output.contains(says), answer.output)
+        }
+        XCTAssertEqual(try String(contentsOfFile: scripts.marks, encoding: .utf8), before)
+        XCTAssertEqual(try scripts.enter(whole).status, 0)
+    }
+
+    /// What is packed and what has to be published follow from the one switch, and so does what the notes of a release say.
+    ///
+    /// Fails without: the scripts asking `enter_model.sh`, that one reading the plan, and a time for each of the two.
     func testTheScriptsFollowThePlan() throws {
         let scripts = try ScriptsFolder(folder)
         let files: [MeasuredModel: String] = [
@@ -153,9 +176,16 @@ final class ModelScriptsTests: XCTestCase {
                 .write(toFile: gh, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh)
         }
+        /// What `package_dmg.sh` wrote down about the app it made.
+        func build(with model: MeasuredModel, name: String? = nil) throws {
+            let sha256 = try XCTUnwrap(ModelDownloader.sha256Hex(ofFileAtPath: try XCTUnwrap(files[model])))
+            try "version: 1.0.0 (1)\nmodel: \(name ?? ModelDownloader.readerFilename(model)) sha256 \(sha256)\nruntime: none\n"
+                .write(toFile: scripts.path + "/BUILD_INFO.txt", atomically: true, encoding: .utf8)
+        }
         func check() throws -> (status: Int32, output: String) {
             try scripts.run(
-                [("DOWNLOADS=", "# The release before this one")], of: "scripts/publish_release.sh", then: #"echo "$INSIDE_SIZE $INSIDE_MB MB""#
+                [("DOWNLOADS=", "# The release before this one")], of: "scripts/publish_release.sh",
+                before: #"BUILD_INFO="$ROOT_DIR/BUILD_INFO.txt""#, then: #"echo "$INSIDE_SIZE $INSIDE_MB MB, $INSIDE_LINE_MS ms""#
             )
         }
         func pack(_ file: String) throws -> (status: Int32, output: String) {
@@ -166,7 +196,9 @@ final class ModelScriptsTests: XCTestCase {
         }
 
         for (plan, size) in [(LargerModelPlan.offered, "0.6B 2 MB"), (.inside, "1.7B 5 MB")] {
+            let size = "\(size), \(try RepositoryFiles.timeForALine(plan.modelInside)) ms"
             try scripts.choose(plan)
+            try build(with: plan.modelInside)
             XCTAssertEqual(try scripts.enter("--name").output, ModelDownloader.readerFilename(plan.modelInside))
             let other: MeasuredModel = plan == .offered ? .largeReader : .reader
             if plan == .offered {
@@ -191,6 +223,15 @@ final class ModelScriptsTests: XCTestCase {
                 let answer = try check()
                 XCTAssertNotEqual(answer.status, 0, "\(bad)")
                 XCTAssertTrue(answer.output.contains("does not hold"), answer.output)
+            }
+
+            // And the DMG has to have that one inside, as it is entered
+            try publish([offered, inside])
+            for (model, name) in [(other, nil), (other, ModelDownloader.readerFilename(plan.modelInside)), (plan.modelInside, "trial.gguf")] {
+                try build(with: model, name: name)
+                let answer = try check()
+                XCTAssertNotEqual(answer.status, 0, "\(model), \(name ?? "its own name")")
+                XCTAssertTrue(answer.output.contains("does not have \(ModelDownloader.readerFilename(plan.modelInside)) inside"), answer.output)
             }
 
             XCTAssertEqual(try pack(try XCTUnwrap(files[plan.modelInside])).output, ModelDownloader.readerFilename(plan.modelInside))
