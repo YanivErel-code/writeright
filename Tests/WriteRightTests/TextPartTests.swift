@@ -36,11 +36,36 @@ final class TextPartTests: XCTestCase {
         XCTAssertEqual(parts.map(\.isToRead), [true, false, false, false, true])
     }
 
+    /// Fails without: the sentences of another script as parts that are not asked about. The reply for the whole paragraph often had
+    /// no end, and then nothing in it was repaired.
+    func testSentencesInAnotherScriptAreNotAskedAbout() {
+        func read(_ text: String) -> [String] { TextPart.parts(of: text).filter(\.isToRead).map(\.text) }
+        let between = "Meet me at the brige. Не опаздывай, пожалуйста! Bring teh kee."
+        XCTAssertEqual(
+            TextPart.parts(of: between),
+            [
+                TextPart(gap: "", text: "Meet me at the brige.", isToRead: true), TextPart(gap: " ", text: "Не опаздывай, пожалуйста!", isToRead: false),
+                TextPart(gap: " ", text: "Bring teh kee.", isToRead: true),
+            ]
+        )
+        for other in ["הסירה מאחרת היום.", "الجسر مبلل اليوم.", "η γέφυρα είναι βρεγμένη", "橋は濡れています。", "다리가 젖었어요.", "पुल गीला है"] { XCTAssertEqual(read(other), [], other) }
+        XCTAssertEqual(read("橋は濡れています。船は遅い！the boat is late"), ["the boat is late"], "no white space behind those marks")
+        for end in ["الجسر مبلل؟", "پل گیلا ہے۔", "पुल गीला है।"] { XCTAssertEqual(read(end + " the boat is late"), ["the boat is late"], end) }
+        XCTAssertEqual(read("הסירה מאחרת. הגשר רטוב.\nthe boat is late"), ["the boat is late"])
+        // English sentences that stand together stay together, and so does one with a word of another script in it
+        XCTAssertEqual(read("It is late. Come now. Пора домой."), ["It is late. Come now."])
+        for whole in [
+            "She said спасибо and left. It was late.", "He wrote שלום on the card", "ok, v1.2 of app.py (x) is out. Now what?", "the cafe\u{301} is déjà vu, Łódź, Đặng",
+            "the \u{FB01}rst \u{1D5EF}\u{1D5FC}\u{1D5F9}\u{1D5F1} word", "50 \u{3BC}g is enough. Or 5 \u{2126}.", "nice 😀 one 🎉. It works → here",
+        ] { XCTAssertEqual(read(whole), [whole]) }
+    }
+
     /// Fails without: any of the white space.
     func testTogetherThePartsAreTheText() {
         for text in [
             "a\n\n\n b \t\n\tc", "x\r\n\r\n  y", "\u{A0}one \u{2028}\u{3000}two", "a \n \n b", "\nstarts late", "```\n  code\n```\n\nend",
             "The ferry leaves from the other side of the harbour and  \n   it does not wait",
+            "It is late.  Пора домой!\u{A0}\u{A0}Come now.  \n  橋は濡れています。船は遅い！ok", "The ferry leaves from the other side and \u{5D0}\u{5D1}. \n it does not wait. \u{5D0}\u{5D1}\u{5D2}.",
         ] { XCTAssertEqual(TextPart.parts(of: text).map { $0.gap + $0.text }.joined(), text) }
         XCTAssertEqual(texts(""), [])
     }
@@ -79,6 +104,17 @@ final class TextPartTests: XCTestCase {
         XCTAssertEqual(asked, ["run teh script", "then tell me"])
         XCTAssertEqual(result?.corrected, "run the script\n```\nmake teh thing\n```\n---\n42 %\nthen tell me")
         let nothing = try await run("teh boat is late\nwe wait", ["teh boat is late": nil, "we wait": nil])
+        XCTAssertNil(nothing.result)
+    }
+
+    func testWhatIsInAnotherScriptStaysAndTheEnglishAroundItIsRepaired() async throws {
+        let (asked, result) = try await run("teh boat is late. Мост мокрый. we had to wiat", [
+            "teh boat is late.": ("The boat is late.", 1), "we had to wiat": ("we had to wait", 1),
+        ])
+        XCTAssertEqual(asked, ["teh boat is late.", "we had to wiat"])
+        XCTAssertEqual(result?.corrected, "The boat is late. Мост мокрый. we had to wait")
+        let nothing = try await run("Мост мокрый. Лодка опаздывает.", [:])
+        XCTAssertEqual(nothing.asked, [])
         XCTAssertNil(nothing.result)
     }
 
