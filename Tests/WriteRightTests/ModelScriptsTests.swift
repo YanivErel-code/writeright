@@ -172,6 +172,23 @@ final class ModelScriptsTests: XCTestCase {
         XCTAssertEqual(try scripts.enter(whole).status, 0)
     }
 
+    /// A file brings more with it than its checksum: limits, margins, figures. `enter_model.sh` ends with a list of the places.
+    ///
+    /// Fails without: one of the marks, or the script looking for them.
+    func testThePlacesThatBelongToAFileAreListed() throws {
+        let script = try RepositoryFiles.text(of: "scripts/enter_model.sh"), mark = "WITH ANOTHER" + " FILE: "
+        XCTAssertTrue(script.contains("grep -rn \"\(mark)\" Sources Tests scripts/publish_release.sh"))
+        for (file, next) in [
+            ("Sources/WriteRightCore/GrammarGuardConfidence.swift", "static let compactReader ="),
+            ("Sources/WriteRightCore/WordChoiceJudge.swift", "static let inReplyOfTheCompactReader ="),
+            ("Sources/WriteRightCore/MeasuredModel.swift", "case .compactReader: return \"\(MeasuredModel.compactReader.memory)\""),
+            ("Tests/WriteRightTests/PaperFigures.swift", "static let of:"), ("scripts/publish_release.sh", "INSIDE_LINE_MS="),
+        ] {
+            let text = try XCTUnwrap(RepositoryFiles.part(of: RepositoryFiles.text(of: file), from: mark, to: next), file)
+            XCTAssertLessThan(text.split(separator: "\n").count, 6, "\(file): right above it")
+        }
+    }
+
     /// What is packed and what has to be published follow from the one switch, and so does what the notes of a release say.
     ///
     /// Fails without: the scripts asking `enter_model.sh`, that one reading the plan, and a time for each of the two.

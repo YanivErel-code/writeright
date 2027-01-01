@@ -150,6 +150,7 @@ if ! grep -qxF "model: ${INSIDE_NAME} sha256 ${INSIDE_SHA256}" "$BUILD_INFO"; th
 fi
 INSIDE_MB=$(( (INSIDE_BYTES + 524288) / 1048576 ))
 # With how long each of them takes for a line, as README.md says.
+# WITH ANOTHER FILE: its time for a line, here, in README.md and in CHANGELOG.md.
 case "$INSIDE_NAME" in
   *-0.6b-*) INSIDE_SIZE="0.6B"; INSIDE_LINE_MS="55" ;;
   *-1.7b-*) INSIDE_SIZE="1.7B"; INSIDE_LINE_MS="85" ;;

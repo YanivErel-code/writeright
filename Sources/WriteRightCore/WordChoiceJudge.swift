@@ -94,7 +94,8 @@ public struct WordAsking: Hashable, Sendable {
 
     /// The same for the small reader since 1.3.8 (`MeasuredModel.compactReader`). The spell checker's own first guess needs a little less
     /// of a lead from it: of the 460 words of TypoContextBenchmarkTests with several close ones it then settles 317 right and not 300,
-    /// with the same 5 wrong. (To be measured again with another file: `WRITERIGHT_TYPO_BENCH_MARGINS`.)
+    /// with the same 5 wrong.
+    // WITH ANOTHER FILE: its margins (WRITERIGHT_TYPO_BENCH_MARGINS tries others), and its answers recorded (testRecordJudgeAnswers).
     public static let inReplyOfTheCompactReader = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 2.5)
 
     private static let beginningOfAReply = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n"

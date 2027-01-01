@@ -11,6 +11,8 @@ struct PaperFigures {
     let repairedOfTheLastExam: Int
 
     static let wrongLines = 1_644, rightLines = 1_787
+    // WITH ANOTHER FILE: its figures. The tests name the papers that still have the old ones. By hand, in README.md and CHANGELOG.md: which
+    // kinds of mistakes it finds and misses, how many of the changed right lines do harm, and its memory in the column "Memory".
     static let of: [MeasuredModel: PaperFigures] = [
         .compactReader: PaperFigures(repaired: 916, changed: 29, repairedOfTheLastExam: 496),
         .largeReader: PaperFigures(repaired: 1_044, changed: 22, repairedOfTheLastExam: 565),

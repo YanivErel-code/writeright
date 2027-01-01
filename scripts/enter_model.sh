@@ -17,7 +17,8 @@
 #                                                   can download, that one first; fails without its numbers
 #
 # Only for a file that was measured: with its lines in place the app trusts it. Afterwards the tests must
-# pass (swift test --disable-keychain), and the live ones with the file (see "TO FILL IN" below).
+# pass (swift test --disable-keychain), and the live ones with the file. What else belongs to a file, the
+# script lists when it has entered one.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -198,5 +199,5 @@ PY
 [[ "$MODE" == "enter" || "$MODE" == "replace" || "$MODE" == "add" ]] || exit 0
 [[ -z "${WRITERIGHT_MARKS_FILE:-}" ]] || exit 0
 echo
-echo "Still to be written by hand, TO FILL IN:"
-(cd "$ROOT_DIR" && grep -n "TO FILL IN" README.md MODEL.md NOTICE SECURITY.md scripts/publish_release.sh | cut -c1-150) || echo "  nothing"
+echo "Measured with the file before, and to be looked at again:"
+(cd "$ROOT_DIR" && grep -rn "WITH ANOTHER FILE: " Sources Tests scripts/publish_release.sh 2>/dev/null | sed 's/WITH ANOTHER FILE: //') || true

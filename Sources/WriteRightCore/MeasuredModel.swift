@@ -58,6 +58,7 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
     /// Memory. Settings says it beside a model that is offered, and the papers have to say the same. Empty for one that is not offered.
     var memory: String {
         switch self {
+        // WITH ANOTHER FILE: its memory, here and in the papers.
         case .compactReader: return "510 MB"
         case .largeReader: return "1,340 MB"
         case .larger, .small, .reader: return ""

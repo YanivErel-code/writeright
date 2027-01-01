@@ -113,8 +113,8 @@ extension GrammarGuard {
         ])
 
         /// For the 0.6B model since version 1.3.8 (`MeasuredModel.compactReader`): the limits of the one before it, whose further training
-        /// it is. This is the one place that holds them. When they are fitted to its own answers, the table goes here in the form of the
-        /// two others.
+        /// it is.
+        // WITH ANOTHER FILE: its limits. This is the one place that holds them; fitted ones go here as a table, like the two others.
         public static let compactReader = standard
 
         /// For the larger model (Qwen3 1.7B), fitted in the same way to what it made of 4,035 lines people typed. It is right more often, so it is
