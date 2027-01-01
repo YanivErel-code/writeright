@@ -58,6 +58,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// Whether the instant fixer may put its question to the grammar model right now (see `init`).
     private let judgeAccess = WordJudgeAccess()
     private var rememberingJudge: RememberingWordJudge?
+    /// Asks the same model about a word that was left, when there are words behind it.
+    private var secondLook: SecondLook?
 
     nonisolated static let delimiterSet: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
     private static let maxOnDemandCharacters = 1500
@@ -83,7 +85,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 )
             }
         }
-        let judge = RememberingWordJudge(ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: whomToAsk)), server: whomToAsk)
+        let scorer = LlamaNextWordScorer(endpoint: whomToAsk)
+        let judge = RememberingWordJudge(ModelWordJudge(scorer: scorer), server: whomToAsk)
+        secondLook = SecondLook(reader: scorer)
         rememberingJudge = judge
         corrector.wordJudge = judge
 
@@ -604,7 +608,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
         // Word boundary delimiter -> Tier 1 live typo, Caps-Lock & sentence-start capitalization
         if Self.delimiterSet.contains(typed) {
-            var liveSpan: (oldLength: Int, original: String, replacement: String)?
+            var liveSpan: LiveFix?
             if mayAct && settings.liveTypoAutoCorrect {
                 switch liveCorrection(afterDelimiter: typed, in: activeBundleId) {
                 case .fix(let span): liveSpan = span
@@ -619,9 +623,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 // The delimiter is not typed again: the key itself goes on behind these.
                 return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: inTerminal), thenEvent: true)) { [self] in
                     lastAutoCorrection = LastAutoCorrection(
-                        originalWord: span.original,
-                        correctedWord: span.replacement,
-                        delimiter: typed,
+                        originalWord: span.word,
+                        correctedWord: span.meant,
+                        delimiter: span.behind + typed,
                         timestamp: Date(),
                         appBundleId: activeBundleId
                     )
@@ -648,17 +652,17 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     }
 
     /// The keys of an instant fix are on their way: the record of what was typed follows, and the history.
-    private func noteLiveFix(_ span: LiveSpan, delimiter: String, in bundleId: String) {
+    private func noteLiveFix(_ span: LiveFix, delimiter: String, in bundleId: String) {
         correctedBundleId = bundleId
         if buffer.text.hasSuffix(span.original) {
-            buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: delimiter)
+            buffer.replaceTrailingWord(oldLength: span.original.count, with: span.replacement, delimiter: delimiter)
         } else {
             // The fix was computed from the text in the field, which reaches further back
             // than the keystroke log does
             buffer.reset(appBundleId: bundleId)
             buffer.append(span.replacement + delimiter)
         }
-        recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo, appName: frontmostAppName)
+        recordCorrection(original: span.word, corrected: span.meant, kind: .liveTypo, appName: frontmostAppName)
     }
 
     /// Return or Enter goes on: a line was sent, or a new one begins. Delete behind it takes nothing back.
@@ -690,9 +694,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         corrector.resetCapsLockStreak()
     }
 
-    private typealias LiveSpan = (oldLength: Int, original: String, replacement: String)
     /// `.heldBack`: there was something to fix, and it was left alone for this reason.
-    private typealias LiveCorrection = LiveCorrectionSteps.Outcome<LiveSpan, SkipReason>
+    private typealias LiveCorrection = LiveCorrectionSteps.Outcome<LiveFix, SkipReason>
     /// Text that may be corrected, whether a capital at its very start is wanted, and `AccessibilityContext.CaretContext.offersAList`.
     private typealias CorrectableText = (text: String, fieldStartCapital: Bool, offersAList: Bool)
 
@@ -722,6 +725,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let inTerminal = buffer.isTerminalApp
         let typedText = buffer.text
         let streakBefore = corrector.capsLockStreakActive
+        let latest = DispatchTime.now() + SecondLook.longestHold
 
         return LiveCorrectionSteps.run(
             heldBackHere: heldBack,
@@ -738,7 +742,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     in: typedText,
                     allowFieldStartCapitalization: !inTerminal,
                     personalDictionary: dictionary
-                )
+                ) || mayTakeASecondLook(in: typedText)
             },
             gate: {
                 inTerminal ? terminalGate(typedText) : editableFieldGate()
@@ -753,7 +757,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                         personalDictionary: dictionary,
                         resumingCapsLockStreak: streakBefore
                     )
-                }
+                }.map(LiveFix.init) ?? secondLook(in: allowed.text, before: latest)
             }
         )
     }
@@ -778,11 +782,12 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         // There all that is known of the line is what was typed. Elsewhere the field says what stands in front of the word.
         if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return .nothingToFix }
         let mayFix = { [corrector] in corrector.mayFixBeforeReturn(in: typedText, personalDictionary: dictionary) }
+        let latest = DispatchTime.now() + SecondLook.longestHold
 
         return LiveCorrectionSteps.run(
             heldBackHere: placeLeftAlone(in: bundleId, guardsCommands: true),
             wouldFix: mayFix,
-            firstLook: mayFix,
+            firstLook: { mayFix() || mayTakeASecondLook(in: typedText) },
             gate: {
                 inTerminal ? terminalGate(typedText) : editableFieldGate(beforeReturn: true)
             },
@@ -790,9 +795,24 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 // Return may choose from the list, and every key changes what it offers
                 allowed.offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
                     corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
-                }
+                }.map(LiveFix.init) ?? secondLook(in: allowed.text, before: latest, beforeReturn: true)
             }
         )
+    }
+
+    /// Whether a word was left that the one just finished may explain (`SecondLook`). Nobody is asked.
+    private func mayTakeASecondLook(in typedText: String) -> Bool {
+        secondLook?.isReady == true && corrector.mayTakeASecondLook(in: typedText, personalDictionary: settings.personalDictionary)
+    }
+
+    /// The last of the steps, when the word just finished stays as it is.
+    private func secondLook(in text: String, before latest: DispatchTime, beforeReturn: Bool = false) -> LiveFix? {
+        secondLook.flatMap {
+            learner.secondLook(
+                in: text, buffer: buffer, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
+                before: latest, beforeReturn: beforeReturn
+            )
+        }
     }
 
     /// A line the terminal does not show may be a password: it is neither corrected nor shown to

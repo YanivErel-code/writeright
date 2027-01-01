@@ -4,6 +4,8 @@ import Foundation
 public final class FastTypoCorrector {
     public var sessionIgnoredWords: Set<String> = []
     private let spellDocumentTag: Int
+    /// What the spell checker said about the last words that were not in use (`SecondLook`).
+    var unknownWords: [String: Bool] = [:]
 
     /// Asked when several real words are close to what was typed ("peece": piece or peace?), and whether it was a
     /// slip at all. Without one, see `correctWord`. Only `correctTrailingSpan`, `correctWord` and
@@ -821,7 +823,7 @@ public final class FastTypoCorrector {
         return NSRange(location: (text as NSString).length - length, length: length)
     }
 
-    private func isMisspelt(_ word: String, endOf text: String) -> Bool {
+    func isMisspelt(_ word: String, endOf text: String) -> Bool {
         let range = Self.range(of: word, endOf: text)
         return NSSpellChecker.shared.check(
             text, range: range, types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: nil,
@@ -829,7 +831,7 @@ public final class FastTypoCorrector {
         ).contains { $0.resultType == .spelling && NSEqualRanges($0.range, range) }
     }
 
-    private func isSpelledRight(_ word: String, language: String = "en_US") -> Bool {
+    func isSpelledRight(_ word: String, language: String = "en_US") -> Bool {
         NSSpellChecker.shared.checkSpelling(
             of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: spellDocumentTag, wordCount: nil
         ).location == NSNotFound

@@ -84,6 +84,20 @@ public final class WordLearner {
         return span
     }
 
+    /// The same for a word behind which more was typed since (`SecondLook`). `text` and `buffer` are as they were at the end of that word.
+    func decideEarlier(
+        on text: String,
+        buffer: KeystrokeBuffer,
+        typedSince: Int,
+        now: Date,
+        fixer: () -> (oldLength: Int, original: String, replacement: String)?
+    ) -> (oldLength: Int, original: String, replacement: String)? {
+        // A line that could not be compared with the screen is the same line there
+        if let unseen = unseenLine { unseenLine = (unseen.app, unseen.run, unseen.length - typedSince) }
+        defer { if let unseen = unseenLine { unseenLine = (unseen.app, unseen.run, unseen.length + typedSince) } }
+        return decide(on: text, buffer: buffer, now: now, fixer: fixer)
+    }
+
     /// The same for the word in front of Return (`WordBeforeReturn`), after that key was noted. A word the person put back is left alone
     /// before the fixer is asked, and a fix that is made is not remembered: the line is gone, and nobody can reject it there.
     public func decideBeforeReturn(

@@ -16,6 +16,8 @@ final class Typist {
     let settings: AppSettings
     let corrector = FastTypoCorrector()
     let learner: WordLearner
+    /// Asked about words that were left, when there is one.
+    var secondLook: SecondLook?
     private(set) var buffer: KeystrokeBuffer
     /// The text in front of the caret.
     var field = ""
@@ -33,6 +35,8 @@ final class Typist {
     var nextFixComesTooLate = false
     private(set) var now = Date(timeIntervalSinceReferenceDate: 820_000_000)
     private var lastFix: (original: String, corrected: String, delimiter: String, time: Date, app: String)?
+    /// What the keys of the last fix took back and typed.
+    private(set) var lastKeys: (back: String, typed: String)?
 
     private static let delimiters: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
     private static let navigationKeys: Set<Int64> = [115, 116, 119, 121, 123, 124, 125, 126]
@@ -174,16 +178,8 @@ final class Typist {
             if keyCode == 48 {
                 if buffer.isTerminalApp { buffer.invalidateLine() } else { buffer.reset(appBundleId: app) }
             } else {
-                if settings.liveTypoAutoCorrect, let span = correctionBeforeReturn() {
-                    fixes.append("\(span.original)>\(span.replacement)")
-                    if buffer.text.hasSuffix(span.original) {
-                        buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: "")
-                    } else {
-                        buffer.reset(appBundleId: app)
-                        buffer.append(span.replacement)
-                    }
-                    field.removeLast(min(span.oldLength, field.count))
-                    field += span.replacement
+                if settings.liveTypoAutoCorrect, let fix = correctionBeforeReturn() {
+                    make(fix, delimiter: "")
                 }
                 buffer.submitLine()
             }
@@ -228,7 +224,7 @@ final class Typist {
             return
         }
 
-        if Self.delimiters.contains(typed), settings.liveTypoAutoCorrect, let span = liveCorrection(afterDelimiter: typed) {
+        if Self.delimiters.contains(typed), settings.liveTypoAutoCorrect, let fix = liveCorrection(afterDelimiter: typed) {
             if nextFixComesTooLate {
                 // `EventTapController.correctionCameTooLate`, and then the key is reported once more.
                 nextFixComesTooLate = false
@@ -239,21 +235,27 @@ final class Typist {
                 field += typed
                 return
             }
-            lastFix = (span.original, span.replacement, typed, now, app)
-            fixes.append("\(span.original)>\(span.replacement)")
-            if buffer.text.hasSuffix(span.original) {
-                buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: typed)
-            } else {
-                buffer.reset(appBundleId: app)
-                buffer.append(span.replacement + typed)
-            }
-            field.removeLast(min(span.oldLength, field.count))
-            field += span.replacement + typed
+            lastFix = (fix.word, fix.meant, fix.behind + typed, now, app)
+            make(fix, delimiter: typed)
             return
         }
         lastFix = nil
         buffer.append(typed)
         field += typed
+    }
+
+    /// `EventTapController.noteLiveFix`, and the keys of the fix.
+    private func make(_ fix: LiveFix, delimiter: String) {
+        fixes.append("\(fix.word)>\(fix.meant)")
+        if buffer.text.hasSuffix(fix.original) {
+            buffer.replaceTrailingWord(oldLength: fix.original.count, with: fix.replacement, delimiter: delimiter)
+        } else {
+            buffer.reset(appBundleId: app)
+            buffer.append(fix.replacement + delimiter)
+        }
+        lastKeys = (fix.original, fix.replacement)
+        field.removeLast(min(fix.original.count, field.count))
+        field += fix.replacement + delimiter
     }
 
     private func invalidateTypedText() {
@@ -268,7 +270,7 @@ final class Typist {
 
     /// `EventTapController.liveCorrection`, without its Accessibility read: the same steps in the
     /// same order.
-    private func liveCorrection(afterDelimiter delimiter: String) -> (oldLength: Int, original: String, replacement: String)? {
+    private func liveCorrection(afterDelimiter delimiter: String) -> LiveFix? {
         if buffer.isTerminalApp && delimiter != " " { return nil }
         if delimiter == ".", (buffer.trailingToken?.count ?? 0) <= 1 { return nil }
         let dictionary = settings.personalDictionary
@@ -276,7 +278,7 @@ final class Typist {
         let typedText = buffer.text
         let streakBefore = corrector.capsLockStreakActive
 
-        let outcome: LiveCorrectionSteps.Outcome<(oldLength: Int, original: String, replacement: String), String> =
+        let outcome: LiveCorrectionSteps.Outcome<LiveFix, String> =
             LiveCorrectionSteps.run(
                 heldBackHere: buffer.commandGuardReason(guardEnabled: settings.smartTerminalCommandGuard).map { "\($0)" },
                 wouldFix: {
@@ -287,7 +289,7 @@ final class Typist {
                 firstLook: {
                     corrector.mayCorrectTrailingSpan(
                         in: typedText, allowFieldStartCapitalization: !inTerminal, personalDictionary: dictionary
-                    )
+                    ) || mayTakeASecondLook(in: typedText)
                 },
                 gate: {
                     inTerminal ? terminalGate(typedText) : editableFieldGate()
@@ -300,33 +302,46 @@ final class Typist {
                             personalDictionary: dictionary,
                             resumingCapsLockStreak: streakBefore
                         )
-                    }
+                    }.map(LiveFix.init) ?? secondLook(in: allowed.text)
                 }
             )
-        guard case .fix(let span) = outcome else { return nil }
-        return span
+        guard case .fix(let fix) = outcome else { return nil }
+        return fix
     }
 
     /// `EventTapController.correctionBeforeReturn`, in the same way.
-    private func correctionBeforeReturn() -> (oldLength: Int, original: String, replacement: String)? {
+    private func correctionBeforeReturn() -> LiveFix? {
         guard plainKeyboardLayout else { return nil }
         let dictionary = settings.personalDictionary, typedText = buffer.text, inTerminal = buffer.isTerminalApp
         if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return nil }
         let mayFix = { [corrector] in corrector.mayFixBeforeReturn(in: typedText, personalDictionary: dictionary) }
-        let outcome: LiveCorrectionSteps.Outcome<(oldLength: Int, original: String, replacement: String), String> =
+        let outcome: LiveCorrectionSteps.Outcome<LiveFix, String> =
             LiveCorrectionSteps.run(
                 heldBackHere: buffer.commandGuardReason(guardEnabled: true).map { "\($0)" },
                 wouldFix: mayFix,
-                firstLook: mayFix,
+                firstLook: { mayFix() || mayTakeASecondLook(in: typedText) },
                 gate: { inTerminal ? terminalGate(typedText) : editableFieldGate() },
                 decide: { (allowed: (text: String, fieldStartCapital: Bool)) in
                     offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
                         corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
-                    }
+                    }.map(LiveFix.init) ?? secondLook(in: allowed.text, beforeReturn: true)
                 }
             )
-        guard case .fix(let span) = outcome else { return nil }
-        return span
+        guard case .fix(let fix) = outcome else { return nil }
+        return fix
+    }
+
+    private func mayTakeASecondLook(in typedText: String) -> Bool {
+        secondLook?.isReady == true && corrector.mayTakeASecondLook(in: typedText, personalDictionary: settings.personalDictionary)
+    }
+
+    private func secondLook(in text: String, beforeReturn: Bool = false) -> LiveFix? {
+        secondLook.flatMap {
+            learner.secondLook(
+                in: text, buffer: buffer, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
+                before: .now() + 60, beforeReturn: beforeReturn, now: now
+            )
+        }
     }
 
     /// `terminalDisplaysTypedLine`: without the terminal's text, it goes by the last command.

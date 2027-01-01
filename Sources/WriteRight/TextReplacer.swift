@@ -6,6 +6,7 @@ import WriteRightCore
 public struct LastAutoCorrection {
     public let originalWord: String
     public let correctedWord: String
+    /// What stands behind the word, up to the key that came after the fix.
     public let delimiter: String
     public let timestamp: Date
     public let appBundleId: String

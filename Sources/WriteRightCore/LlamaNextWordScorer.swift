@@ -40,7 +40,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
         ], server: server)
     }
 
-    private let endpoint: () -> Endpoint?
+    let endpoint: () -> Endpoint?
     /// Not private, so that a test can read its settings.
     let session: URLSession
 
@@ -193,7 +193,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
     }
 
     /// The model's tokens for the word as it stands after a space.
-    private func tokenIDs(of word: String, server: Endpoint, deadline: DispatchTime) -> [Int]? {
+    func tokenIDs(of word: String, server: Endpoint, deadline: DispatchTime) -> [Int]? {
         if tokensBelongTo != server {
             tokensByWord.removeAll()
             tokensBelongTo = server
@@ -231,7 +231,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
     }
 
     /// One request, answered before `deadline` or not at all.
-    private func post(_ path: String, body: [String: Any], server: Endpoint, deadline: DispatchTime) -> [String: Any]? {
+    func post(_ path: String, body: [String: Any], server: Endpoint, deadline: DispatchTime) -> [String: Any]? {
         guard DispatchTime.now() < deadline, let request = Self.request(path, body: body, server: server) else { return nil }
 
         let answer = Answer()

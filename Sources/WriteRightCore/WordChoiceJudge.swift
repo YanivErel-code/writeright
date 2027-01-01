@@ -70,8 +70,11 @@ public struct WordAsking: Hashable, Sendable {
     /// Natural-log units: 7 is about 1,100 times as probable as every other word, 4 about 55 times.
     public let sureMargin: Double
     public let likelyMargin: Double
+    /// From when on it is believed about a word it looks at a second time. Nil for a model that is not asked.
+    public let secondLook: SecondLook.Limits?
 
-    public init(opening: String, sureMargin: Double, likelyMargin: Double) {
+    public init(opening: String, sureMargin: Double, likelyMargin: Double, secondLook: SecondLook.Limits? = nil) {
+        self.secondLook = secondLook
         self.opening = opening
         self.sureMargin = sureMargin
         self.likelyMargin = likelyMargin
@@ -90,13 +93,17 @@ public struct WordAsking: Hashable, Sendable {
 
     /// The larger reader (`MeasuredModel.largeReader`) is asked in the same way, and the margins above do for it: of the 430
     /// choices between close words it settles 331 right and none wrong.
-    public static let inReplyOfTheLargeReader = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3)
+    public static let inReplyOfTheLargeReader = WordAsking(
+        opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3, secondLook: SecondLook.Limits(none: 0.6, some: 0.6, much: 0.9, split: 0.95)
+    )
 
     /// The same for the small reader since 1.3.8 (`MeasuredModel.compactReader`). The spell checker's own first guess needs a little less
     /// of a lead from it: of the 460 words of TypoContextBenchmarkTests with several close ones it then settles 317 right and not 300,
     /// with the same 5 wrong.
     // WITH ANOTHER FILE: its margins (WRITERIGHT_TYPO_BENCH_MARGINS tries others), and its answers recorded (testRecordJudgeAnswers).
-    public static let inReplyOfTheCompactReader = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 2.5)
+    public static let inReplyOfTheCompactReader = WordAsking(
+        opening: beginningOfAReply, sureMargin: 5, likelyMargin: 2.5, secondLook: SecondLook.Limits(none: 0.6, some: 0.8, much: 0.98, split: 0.7)
+    )
 
     private static let beginningOfAReply = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n"
 }
