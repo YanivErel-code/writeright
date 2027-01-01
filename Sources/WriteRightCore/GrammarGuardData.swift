@@ -107,6 +107,11 @@ enum GrammarGuardData {
         "str", "int", "len", "num", "idx", "ptr", "lib", "bin", "dev", "svc", "mgr", "mgmt", "qty", "amt", "avg",
         "min", "max", "col", "tbl", "val", "var", "arg", "cmd", "dir", "doc", "ext", "gen", "hrs", "mos", "wks",
     ]
+    /// Written as they are spoken, on purpose. No other word comes in for them, however sure the model is: "thank yall" -> "thank all".
+    static let writtenAsSpoken: Set<String> = [
+        "yall", "dyou", "dya", "twas", "tis", "coupla", "rando", "coulda", "woulda", "shoulda", "mighta", "oughta", "hafta", "gonna", "wanna", "gotta", "kinda", "sorta", "lemme",
+        "gimme", "dunno", "innit", "cos", "dnd",
+    ]
 
     /// Short forms written with a full stop that does not end the sentence.
     static let abbreviationsWithAStop: Set<String> = [
@@ -1297,5 +1302,32 @@ enum GrammarGuardData {
         ["round", "around"], ["loos", "loose"], ["amoxycillin", "amoxicillin"],
     ]
     /// ...of which a model that reads the sentence knows which one was meant.
-    static let alikeAndTwoWords: Set<Set<String>> = [["gaol", "goal"], ["loos", "loose"], ["ensure", "insure"], ["storey", "story"]]
+    static let alikeAndTwoWords: Set<Set<String>> = [["gaol", "goal"], ["loos", "loose"], ["ensure", "insure"], ["storey", "story"],
+        ["prise", "prize"], ["prised", "prized"], ["prises", "prizes"], ["prising", "prizing"], ["refilled", "refiled"], ["refilling", "refiling"],
+    ]
+    /// Said twice on purpose: "so so good", "knock knock", "well well well", "a win win". Of any other word the second one is a slip.
+    static let saidTwice: Set<String> = [
+        "so", "very", "really", "way", "far", "much", "many", "big", "long", "no", "yes", "now", "there", "well", "knock", "hush", "bye", "night", "ha", "hey", "ok", "okay",
+        "please", "wait", "chop", "hear", "come", "win",
+    ]
+    /// Countries, their peoples and languages, and some states and towns: what the check may give its capital when it was typed small and
+    /// misspelt ("gemrany" -> "Germany"). No given names: one more or less letter makes another person of it.
+    static let placesAndPeoples: Set<String> = {
+        let english = Locale(identifier: "en_US")
+        let countries = Locale.Region.isoRegions.compactMap { english.localizedString(forRegionCode: $0.identifier) }
+        let languages = Locale.LanguageCode.isoLanguageCodes.filter { $0.identifier.count == 2 }.compactMap { english.localizedString(forLanguageCode: $0.identifier) }
+        let named = (countries + languages).map { $0.lowercased() }.filter { name in name.count >= 4 && name.allSatisfy { ("a"..."z").contains($0) } }
+        return Set(named).union([
+            "africa", "europe", "asia", "antarctica", "england", "scotland", "wales", "britain", "holland", "america", "korea", "palestine", "czechia", "african", "european",
+            "asian", "american", "mexican", "canadian", "brazilian", "argentinian", "colombian", "chilean", "peruvian", "cuban", "egyptian", "moroccan", "nigerian", "kenyan",
+            "ethiopian", "israeli", "lebanese", "syrian", "iraqi", "iranian", "indian", "pakistani", "australian", "austrian", "belgian", "swiss", "scottish", "british", "roman",
+            "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "hawaii", "idaho", "illinois", "indiana", "iowa", "kansas",
+            "kentucky", "louisiana", "maryland", "massachusetts", "michigan", "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "ohio", "oklahoma",
+            "oregon", "pennsylvania", "tennessee", "texas", "utah", "vermont", "wisconsin", "wyoming", "amsterdam", "athens", "atlanta", "bangkok", "barcelona", "beijing",
+            "berlin", "boston", "brussels", "budapest", "chicago", "copenhagen", "dallas", "denver", "dublin", "edinburgh", "frankfurt", "geneva", "hamburg", "helsinki",
+            "houston", "istanbul", "jerusalem", "johannesburg", "lisbon", "london", "manchester", "melbourne", "miami", "milan", "montreal", "moscow", "munich", "oslo",
+            "paris", "philadelphia", "phoenix", "prague", "rome", "seattle", "seoul", "shanghai", "singapore", "stockholm", "sydney", "tokyo", "toronto", "vancouver",
+            "venice", "vienna", "warsaw", "zurich",
+        ])
+    }()
 }

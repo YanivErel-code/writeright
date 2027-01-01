@@ -292,6 +292,8 @@ extension GrammarGuard {
         guard !saysNo(typed), isAWordOfItsOwn(context.a[i]) else { return false }
         if isTheOppositeOf(proposed, typed) { return true }
         guard proposed.split(separator: " ").contains(where: { saysNo(String($0)) }), typed != "know" else { return false }
+        // ("dint" is in the dictionary, and nobody types it who did not mean "didn't")
+        if typed == "dint", proposed == "didn't" { return false }
         return proposed == typed + "n't" || proposed == typed + "'t" || FastTypoCorrector.damerauLevenshteinDistance(typed, proposed) > 1
     }
 

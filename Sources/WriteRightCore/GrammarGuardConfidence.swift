@@ -18,8 +18,8 @@ import Foundation
 ///   NEARNESS     A word put for another one has a reach as well (`Reach`, in GrammarGuardReach.swift), and the
 ///                further it is from what was typed the more is asked. Where the model's word for one that is in
 ///                no dictionary is far off and the spell checker knows a near one, that one is offered.
-///   TOGETHER     Changes that lean on each other are kept together or not at all, by the lowest
-///                confidence among them: "fi xthe" -> "fix the", "thanks" -> "thank you". See `tieTogether`.
+///   TOGETHER     Changes that lean on each other are kept together or not at all, and each has to
+///                reach its own limit: "fi xthe" -> "fix the", "thanks" -> "thank you". See `tieTogether`.
 ///                Only a misspelt word, and a repair beyond doubt, may stand without the rest: `standsByItself`.
 ///   STYLE        As for every other model, a capital at the start of a sentence and a mark at the very end
 ///                come along with a repair and are not offered by themselves. No other mark is touched.
@@ -114,7 +114,7 @@ extension GrammarGuard {
 
         /// For the larger model (Qwen3 1.7B), fitted in the same way to what it made of 4,035 lines people typed. It is right more often, so it is
         /// believed sooner. The fit gave a strict and a loose table, and for each limit the step was taken above which right changes clearly
-        /// outnumber wrong ones. On 3,336 lines the fit had not seen: 901 of 1,378 wrong lines fully repaired (65 %), and 23 of 1,958 right ones
+        /// outnumber wrong ones. On 3,336 lines the fit had not seen: 903 of 1,378 wrong lines fully repaired (66 %), and 23 of 1,958 right ones
         /// changed (1.2 %). By hand, about two in five of such changes do harm, and the others repair what the right text had missed.
         public static let largeReader = Thresholds(table: [
             // (two slips and more by hand: in 86 sentences with medicines that look alike, this model was at most 0.82 sure of another name)
@@ -125,7 +125,7 @@ extension GrammarGuard {
             .wordAdded: Limits(0.85),
             .wordRemoved: Limits(0.75),
             .joined: Limits(0.9),
-            .split: Limits(0.9),
+            .split: Limits(0.85),
             .apostrophe: Limits(0.5),
             .capital: Limits(0.95),
             .punctuation: Limits(never),
@@ -368,8 +368,8 @@ extension GrammarGuard {
         // "but I" the capital belongs to the word I
         let isOnlyMoved = isTheSpaceMoved(i, j, context), isOfTheWordI = hasTheCapitalOfTheWordI(i, j, context)
         // "gemrany" -> "germany": the dictionary knows it with a capital only. (The spell checker's own word comes with its capital.)
-        let isANameWithItsCapital = !isAContraction && changeClass == .unknownToKnown && context.reaches[i] != .nearest && isPlainWord(to.core)
-            && !isAWord(to.core, for: from.core, context) && isKnownAsANameOnly(to.lower)
+        let isANameWithItsCapital = !isAContraction && changeClass == .unknownToKnown && context.reaches[i] != .nearest
+            && !isAWord(to.core, for: from.core, context) && GrammarGuardData.placesAndPeoples.contains(to.lower)
         let word = isOnlyMoved ? straightened(to.core) : isANameWithItsCapital ? capitalisingFirstLetter(to.lower) : written(to.core, for: isOfTheWordI ? "" : from.core)
         let reasons: [ChangeClass: Reason] = [.unknownToKnown: .spelling, .wordForm: .wordForm, .apostrophe: .apostrophe]
         // (a sign that is no word at all, "&" or an emoji, is named as it stands)
@@ -386,19 +386,39 @@ extension GrammarGuard {
             wish.refused = .punctuation
         } else if isTheOtherWayOfWriting(from.lower, to.lower) {
             wish.refused = .differentWord
-        } else if changeClass == .wordForm, isWrongInFrontOfItsSubject(i, becoming: to.lower, context) {
+        } else if GrammarGuardData.writtenAsSpoken.contains(from.lower) || [.twoSlips, .threeSlips, .further].contains(context.reaches[i]) && isANameTypedSmall(from) {
+            // (the second: "send it to mehmet" -> "to me". One slip away it may be a slip: "my brian hurts")
+            wish.refused = .protected
+        } else if changeClass == .wordForm,
+                  isWrongInFrontOfItsSubject(i, becoming: to.lower, context) || context.isSentenceStart(i) && Inflection.relations(from: from.lower, to: to.lower).contains(.toBase)
+        {
+            // (the second: "drove through the hills", "Checked the tyres" in a diary or a log. "Drive" would be right as well, and say something else)
             wish.refused = .formNotCalledFor
         } else if isANameWithItsCapital {
-            // It may be a name of its own ("kaylin"), so the model has to be as sure as of a word that is right
+            // (not a person: "barbora" is no misspelt "Barbara".) It may be a name of its own, so the model has to be as sure as of a word that is
+            // right, and it has to be near: "latvija" is not "Latvian"
             wish.changeClass = .otherWord
-            wish.refused = context.reaches[i] == .further ? .notClose : nil
+            wish.refused = [.oneSlip, .listed].contains(context.reaches[i]) ? nil : .notClose
         } else if !isAWord(to.core, for: from.core, context) {
             wish.refused = .notAWord
-        } else if changeClass == .otherWord, context.reaches[i] == .further, !isAWordOfItsOwn(from) {
-            // "Tarnow is late" -> "Tomorrow is late": what may be a name is not given a far word however sure the model was
+        } else if [.otherWord, .meaningTurner].contains(changeClass), context.reaches[i] == .further, !isAWordOfItsOwn(from) {
+            // "Tarnow is late" -> "Tomorrow is late", "send it to marnek" -> "to me": what may be a name is not given a far word however sure
+            // the model was
+            wish.refused = .notClose
+        } else if !isOnlyMoved, losesAFirstLetterThatSaysSomething(from.lower, to.lower) {
             wish.refused = .notClose
         }
         return wish
+    }
+
+    /// The dictionary has it with a capital only.
+    private static func isANameTypedSmall(_ token: Token) -> Bool {
+        token.core == token.lower && !Lexicon.shared.isKnown(token.lower) && Lexicon.shared.inDictionary(capitalisingFirstLetter(token.lower))
+    }
+
+    /// "efile", "epaper": things done or read on a computer. And "isaw" is "I saw", so without the i somebody is missing.
+    private static func losesAFirstLetterThatSaysSomething(_ typed: String, _ proposed: String) -> Bool {
+        typed == "i" + proposed && !proposed.hasPrefix("i") || typed == "e" + proposed && !proposed.hasPrefix("e") && proposed.count >= 4
     }
 
     /// "the lamp are you sure it works?": the model made "is" of it, for the lamp. Nobody writes "is you" or "are he".
@@ -415,6 +435,9 @@ extension GrammarGuard {
     /// British or the American way: "advice" and "advise", "four" and "for" are in both dictionaries, and two words.
     static func isTheOtherWayOfWriting(_ typed: String, _ proposed: String) -> Bool {
         let lexicon = Lexicon.shared
+        // "enrol" and "enroll", and not "bal" and "ball": a syllable stands in front of it
+        let isABareL = typed + "l" == proposed && typed.hasSuffix("l") || proposed + "l" == typed && proposed.hasSuffix("l")
+        if isABareL, typed.range(of: "[aeiouy][^aeiouy]+[aeiouy]ll?$", options: .regularExpression) == nil { return false }
         guard areTwoWaysOfWriting(typed, proposed), lexicon.inDictionary(typed), !GrammarGuardData.alikeAndTwoWords.contains([typed, proposed]) else { return false }
         // (both dictionaries take "travelled" and "traveled". "filled" and "filed" are two words: there the l closes the first syllable)
         let isADoubledL = typed.range(of: "[aeiou][^aeiou]+[aeiou]ll?(ed|ing|ers?)$", options: .regularExpression) != nil
@@ -514,6 +537,9 @@ extension GrammarGuard {
                     || !twiceInFront && !twiceBehind && standsInACommand(between: i - 1, and: i + 1, context)
         {
             wish.refused = .protected
+        } else if twiceInFront || twiceBehind, GrammarGuardData.saidTwice.contains(token.lower) {
+            // "so so good", "knock knock"
+            wish.refused = .wordRemoved
         } else if !(twiceInFront || twiceBehind || isInTheNextWord || isASmallWord(token.lower, isMoved: isMoved) || removalIsCalledFor(i, context) != nil) {
             // (the last one: "more taller")
             wish.refused = isMoved ? .moved : .wordRemoved
@@ -748,9 +774,10 @@ extension GrammarGuard {
     /// other when they stand side by side with no mark and no line break between them, when a word is left out
     /// beside a changed one, whatever stands between ("some, thing" -> "something"), and when one word was taken from
     /// one place to another ("what it is" -> "what is it"). `asOne`: those that are one change in two places, a letter or a word
-    /// that only moved. Of them none is right without the other, whatever `standsByItself` says.
-    private static func tieTogether(_ items: [Item], _ moves: [Int: Int], _ context: Context) -> (groups: [Int], asOne: Set<Int>) {
-        var group = Array(items.indices), asOne: Set<Int> = []
+    /// that only moved. Of them none is right without the other, whatever `standsByItself` says. `pairs`: the first of each two words
+    /// between which a letter moved.
+    private static func tieTogether(_ items: [Item], _ moves: [Int: Int], _ context: Context) -> (groups: [Int], asOne: Set<Int>, pairs: [Int]) {
+        var group = Array(items.indices), asOne: Set<Int> = [], pairs: [Int] = []
         func tie(_ x: Int, _ y: Int) {
             let old = group[y], new = group[x]
             for k in group.indices where group[k] == old { group[k] = new }
@@ -760,7 +787,10 @@ extension GrammarGuard {
         for k in items.indices.dropLast() where leans(k) && leans(k + 1) {
             let isTheSpaceMoved = items[k].tokens.count == 1 && items[k].words.count == 1
                 && isTheSpaceMoved(behind: items[k].tokens.lowerBound, items[k].words.lowerBound, context)
-            if isTheSpaceMoved { asOne.formUnion([k, k + 1]) }
+            if isTheSpaceMoved {
+                asOne.formUnion([k, k + 1])
+                pairs.append(k)
+            }
             if isLeftOut(k) != isLeftOut(k + 1) || isTheSpaceMoved || !somethingStandsBetween(items[k], items[k + 1], context) { tie(k, k + 1) }
         }
 
@@ -777,7 +807,7 @@ extension GrammarGuard {
             tie(gone, come)
             asOne.formUnion([gone, come])
         }
-        return (group, asOne)
+        return (group, asOne, pairs)
     }
 
     /// The model had more in mind than is offered, and this much of it is right without the rest: "traning on" -> "training in",
@@ -788,14 +818,19 @@ extension GrammarGuard {
     /// Malay), and of the others 17 repairs and 3 mistakes.
     private static func standsByItself(_ wish: Wish, among wishes: [Wish], _ thresholds: Thresholds) -> Bool {
         guard wish.refused == nil, wish.confidence >= thresholds[wish.changeClass, wish.reach], wish.reach != .further, wish.reach != .nearest else { return false }
-        // "inthe" -> "in the", seen as an "in" that comes and a "the" in the place of "inthe": half of it is no repair
+        let typed = wish.from.lowercased(), word = wish.word.lowercased()
+        // "sisterbuy" -> "sister", "yall" -> "all": the letters that go were half of it
+        if typed.count > word.count, typed.hasPrefix(word) || typed.hasSuffix(word) { return false }
+        // "inthe" -> "in the", seen as an "in" that comes and a "the" in the place of "inthe"
         let isAPartOfIt = wishes.contains { other in
-            let whole = other.from.isEmpty ? wish.from : wish.to, part = other.from.isEmpty ? other.to : other.to.isEmpty ? other.from : nil
-            return part.map { whole.lowercased().hasPrefix($0.lowercased()) || whole.lowercased().hasSuffix($0.lowercased()) } == true
+            let whole = other.from.isEmpty ? typed : word, part = (other.from.isEmpty ? other.to : other.to.isEmpty ? other.from : "").lowercased()
+            return !part.isEmpty && (other.from.isEmpty || part.count > 1) && (whole.hasPrefix(part) || whole.hasSuffix(part))
         }
         if isAPartOfIt { return false }
+        // Beside another word nobody knows it may be a phrase of another language: "frikandel speciaal"
+        let isBesideAnUnknownWord = wishes.contains { $0.from != wish.from && !$0.from.isEmpty && $0.changeClass == .unknownToKnown && ($0.refused != nil || $0.confidence < thresholds[.unknownToKnown, $0.reach]) }
         switch wish.changeClass {
-        case .unknownToKnown: return true
+        case .unknownToKnown: return !isBesideAnUnknownWord || wish.confidence >= beyondDoubt
         case .wordForm, .otherWord, .apostrophe: return wish.confidence >= beyondDoubt && wishes.allSatisfy { $0.reach != nil }
         default: return false
         }
@@ -812,31 +847,34 @@ extension GrammarGuard {
     /// `asAWhole`: no word of the text was right, and nothing tells which language it is. Then every change leans on every
     /// other, no word may be left that nobody can read, and the model has to be as sure as of a word that is right.
     private static func decide(_ items: inout [Item], _ moves: [Int: Int], _ context: Context, _ thresholds: Thresholds, asAWhole: Bool) {
-        let (groups, asOne) = asAWhole ? (items.map { _ in 0 }, Set(items.indices)) : tieTogether(items, moves, context)
+        let (groups, asOne, pairs) = asAWhole ? (items.map { _ in 0 }, Set(items.indices), []) : tieTogether(items, moves, context)
         let isLeftUnread = asAWhole && items.contains { item in
             item.wish == nil && item.tokens.contains { context.a[$0].core.count >= 2 && !context.isProtected(context.a[$0]) }
         }
-        /// Whether these are kept: all of them, or none.
-        func areKept(_ wishes: [Wish]) -> Bool {
-            !isLeftUnread && wishes.allSatisfy { $0.refused == nil } && (wishes.map(\.confidence).min() ?? 0) >= asked(wishes)
-        }
-        func asked(_ wishes: [Wish]) -> Double {
-            (wishes.map { thresholds[$0.changeClass, $0.reach] } + (asAWhole ? [thresholds[.otherWord]] : [])).max() ?? Thresholds.never
+        func limit(_ wish: Wish) -> Double { max(thresholds[wish.changeClass, wish.reach], asAWhole ? thresholds[.otherWord] : 0) }
+        /// Whether these are kept: all of them, or none. Each needs the confidence its own kind asks for.
+        func areKept(_ places: [Int]) -> Bool {
+            !isLeftUnread && places.compactMap { items[$0].wish }.allSatisfy { $0.refused == nil && $0.confidence >= limit($0) }
         }
         for (number, places) in Dictionary(grouping: items.indices.filter { items[$0].wish != nil }, by: { groups[$0] }) {
-            let all = places.compactMap { items[$0].wish }
-            let alone = areKept(all) ? [] : zip(places, all).filter { place, wish in !asOne.contains(place) && standsByItself(wish, among: all, thresholds) }.map(\.0)
-            for part in alone.map({ [$0] }) + [places.filter { !alone.contains($0) }] {
-                let wishes = part.compactMap { items[$0].wish }, isKept = areKept(wishes), asked = asked(wishes)
+            var parts: [[Int]] = []
+            if !areKept(places) {
+                let wishes = places.compactMap { items[$0].wish }
+                parts = places.filter { !asOne.contains($0) && standsByItself(items[$0].wish!, among: wishes, thresholds) }.map { [$0] }
+                // "no tfair": the letters are the writer's own, and need nobody beside them
+                for k in pairs where places.contains(k) && !parts.contains(where: { $0.contains(k) }) && areKept([k, k + 1]) { parts.append([k, k + 1]) }
+            }
+            parts.append(places.filter { place in !parts.contains { $0.contains(place) } })
+            for part in parts {
+                let wishes = part.compactMap { items[$0].wish }, isKept = areKept(part)
                 for (place, wish) in zip(part, wishes) {
                     let reason: Reason
                     if isKept {
                         reason = wish.reason
                     } else {
                         // (which one of them it was that the others go down with)
-                        let limit = thresholds[wish.changeClass, wish.reach]
-                        let isAtFault = wishes.allSatisfy { $0.refused == nil } && !isLeftUnread && asked < Thresholds.never ? wish.confidence < asked : wish.confidence < limit
-                        reason = wish.refused ?? (limit == Thresholds.never ? .notClose : isAtFault ? .notSure : .partOfARefusedChange)
+                        let isNever = thresholds[wish.changeClass, wish.reach] == Thresholds.never
+                        reason = wish.refused ?? (isNever ? .notClose : wish.confidence < limit(wish) ? .notSure : .partOfARefusedChange)
                     }
                     items[place].isKept = isKept
                     items[place].piece.changes = [Change(

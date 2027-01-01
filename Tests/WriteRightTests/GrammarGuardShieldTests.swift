@@ -207,7 +207,7 @@ final class GrammarGuardShieldTests: XCTestCase {
             ("I don' tbuy the idea", "I don't buy the idea"), ("in today' sbuild it is back", "in today's build it is back"), ("I' dlike to go", "I'd like to go"),
             ("we were at home butI 'll call", "we were at home but I'll call"), ("he said 'dont' to me", "he said 'don't' to me"),
         ])
-        XCTAssertEqual(offer("I don' tbuy the idea", "I don't buy the idea", ["buy": 0.5]), "I don' tbuy the idea")
+        XCTAssertEqual(offer("I don' tbuy the idea", "I don't buy the idea", ["buy": 0.3]), "I don' tbuy the idea")
         XCTAssertEqual(offer("I don\u{2019} tbuy the idea", "I don't buy the idea"), "I don\u{2019}t buy the idea")
     }
 

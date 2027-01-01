@@ -45,7 +45,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
             (.wordAdded, "I want go home", "I want to go home", "to"),
             (.wordRemoved, "we discuss about the plan", "we discuss the plan", "the"),
             (.wordRemoved, "we went to the the shop", "we went to the shop", "shop"),
-            (.wordRemoved, "it was very very cold", "it was very cold", "cold"),
+            (.wordRemoved, "it was cold cold today", "it was cold today", "today"),
             (.joined, "the air port is closed", "the airport is closed", "airport"),
             (.joined, "we can lift it tog ehter", "we can lift it together", "together"),
             (.joined, "I don t know her", "I don't know her", "don't"),
@@ -211,14 +211,14 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         XCTAssertEqual(result.changes.map(\.reason), [.notSure, .partOfARefusedChange])
     }
 
-    /// The lowest confidence has to be enough for every one of them.
-    func testTheLowestConfidenceDecidesForAll() {
+    /// Every one of them has to be sure enough for its own kind.
+    func testOneThatIsNotSureEnoughHoldsAll() {
         let typed = "she want goes home", right = "she wants to go home"
-        XCTAssertEqual(offer(typed, right), right)
+        XCTAssertEqual(offer(typed, right, ["wants": 0.91, "to": 0.96, "go": 0.91]), right, "each by its own limit, and not all by the highest")
         for (word, sure) in [("wants", 0.89), ("to", 0.94), ("go", 0.89)] { XCTAssertEqual(offer(typed, right, [word: sure]), typed) }
-        // A misspelt word is none of them: it is wrong beside any other, and the others are right without it
+        XCTAssertEqual(offer("plz dont sea it", "plz don't see it", ["don't": 0.6, "see": 0.9]), "plz don't see it")
+        // A misspelt word is wrong beside any other, and the others are right without it
         XCTAssertEqual(offer("it was codl nto warm", "it was cold not warm", ["cold": 0.9, "not": 0.8]), "it was cold nto warm")
-        XCTAssertEqual(offer("it was codl nto warm", "it was cold not warm", ["cold": 0.6, "not": 0.9]), "it was cold not warm")
         XCTAssertEqual(offer("it was codl nto warm", "it was cold not warm", ["cold": 0.3, "not": 0.9]), "it was codl nto warm")
     }
 
@@ -246,6 +246,10 @@ final class GrammarGuardConfidenceTests: XCTestCase {
             // a word that comes or goes beside it was part of it
             ("we sat inthe box", "we sat in, the box", [:]), ("we sat inhte box", "we sat in the box", ["in": 0.2]), ("thanks for coming", "thank you for coming", ["you": 0.4]),
             ("it is more easy now", "it is easier now", ["easier": 0.3]),
+            // the letters that would go were half of it, whatever the model wrote for them: a verb, somebody, "you"
+            ("my sisterbuy a new coat", "my sister bought a new coat", [:]), ("then icame home", "then I came home", ["I": 0.1]), ("thank yall for coming", "thank you all for coming", ["you": 0.5]),
+            // two words nobody knows may be another language
+            ("one frikandel speciaal please", "one frankfurter special please", ["special": 0.96]),
         ] as [(String, String, [String: Double])] {
             XCTAssertEqual(offer(typed, reply, doubts), typed)
         }
@@ -261,10 +265,60 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         }
     }
 
+    /// The letters are the writer's own. An unsure word beside them holds nobody back.
+    ///
+    /// Fails without: the `pairs` of `tieTogether`.
+    func testALetterThatMovedNeedsNobodyBesideIt() {
+        XCTAssertEqual(offer("we painted fenc ewhite today", "we painted the fence white today", ["the": 0.3]), "we painted fence white today")
+        XCTAssertEqual(offer("we painted fenc ewhite today", "we painted the fence white today", ["the": 0.3, "white": 0.2]), "we painted fenc ewhite today")
+    }
+
+    /// Fails without: `GrammarGuardData.saidTwice`.
+    func testWordsSaidTwiceOnPurposeStay() {
+        for (typed, reply) in [("knock knock, anyone home", "knock, anyone home"), ("the soup is so so good", "the soup is so good"), ("well well well", "well well"), ("a win win for us", "a win for us")] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        XCTAssertEqual(offer("we sat in the the garden", "we sat in the garden"), "we sat in the garden")
+    }
+
+    /// "Drive through the hills" would be right as well, and say something else.
+    func testAPastThatOpensASentenceStays() {
+        for (typed, reply) in [("drove through the hills", "drive through the hills"), ("Checked the tyres. Changed the filter.", "Check the tyres. Change the filter.")] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        XCTAssertEqual(offer("did you saw the lamp", "did you see the lamp"), "did you see the lamp")
+    }
+
+    func testAFirstLetterThatSaysSomethingStays() {
+        for (typed, reply) in [("efile your taxes", "file your taxes"), ("read it on epaper", "read it on paper"), ("and isaw it there", "and saw it there")] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        XCTAssertEqual(offer("and isaw it there", "and I saw it there"), "and I saw it there")
+        XCTAssertEqual(offer("we iinclude the lamp", "we include the lamp"), "we include the lamp")
+    }
+
+    /// Fails without: `GrammarGuardData.writtenAsSpoken` and `isANameTypedSmall`.
+    func testWhatIsWrittenAsSpokenAndANameTypedSmallStay() {
+        for (typed, reply) in [
+            ("thank yall for coming", "thank all for coming"), ("do yall deliver", "do you all deliver"), ("twas late", "was late"), ("send it to mehmet today", "send it to me today"),
+            ("dnd on the table", "and on the table"),
+        ] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        XCTAssertEqual(offer("my brian hurts", "my brain hurts"), "my brain hurts")
+    }
+
+    /// Fails without: the case of `bringsANo`.
+    func testDintIsDidnt() {
+        XCTAssertEqual(offer("he dint came to work", "he didn't come to work"), "he didn't come to work")
+        XCTAssertEqual(offer("by dint of hard work", "by dint of hard work"), "by dint of hard work")
+    }
+
     /// "rumours" and "rumors": one word. What stands beside it is repaired by itself.
     ///
     /// Fails without: `isTheOtherWayOfWriting`.
     func testBritishAndAmericanSpellingsStay() {
+        XCTAssertEqual(offer("they will enrol", "they will enroll"), "they will enrol")
         for (typed, reply) in [
             ("the rumours are old", "the rumors are old"), ("they are legalising it", "they are legalizing it"), ("the color is nice", "the colour is nice"),
             ("we travelled far", "we traveled far"), ("the theatre is closed", "the theater is closed"), ("a grey coat", "a gray coat"), ("she takes amoxycillin", "she takes amoxicillin"),
@@ -274,7 +328,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         XCTAssertEqual(offer("teh rumours are old", "the rumors are old"), "the rumours are old")
         XCTAssertEqual(offer("the favourte colour", "the favorite colour"), "the favorite colour", "a misspelt one is repaired")
         // two words that only look like it
-        for (typed, right) in [("can you advice me", "can you advise me"), ("this is four you", "this is for you"), ("the screw is loos", "the screw is loose"), ("we filled the papers away", "we filed the papers away")] {
+        for (typed, right) in [("can you advice me", "can you advise me"), ("this is four you", "this is for you"), ("the screw is loos", "the screw is loose"), ("we filled the papers away", "we filed the papers away"), ("he kicked the bal", "he kicked the ball"), ("she won a prise", "she won a prize"), ("he refiled my glass", "he refilled my glass")] {
             XCTAssertEqual(offer(typed, right), right)
         }
     }
@@ -290,7 +344,9 @@ final class GrammarGuardConfidenceTests: XCTestCase {
             let word = GrammarGuard.tokenize(reply).first { !typed.contains($0.core) }!.core
             XCTAssertEqual(offer(typed, reply, [word: 0.7]), typed, "it may be a name of its own")
         }
-        XCTAssertEqual(offer("we met zorbelin there", "we met zorbelina there"), "we met zorbelin there", "a name in no dictionary")
+        for (typed, reply) in [("barbora has the car", "barbara has the car"), ("zsofia is late", "sofia is late"), ("flights to latvija are cheap", "flights to latvian are cheap"), ("we met zorbelin there", "we met zorbelina there"), ("send it to marnek today", "send it to me today")] {
+            XCTAssertEqual(offer(typed, reply), typed, "a person, a far one and a name in no dictionary")
+        }
         XCTAssertEqual(offer("we meet on mondya", "we meet on monday"), "we meet on monday", "the writer's way")
     }
 
