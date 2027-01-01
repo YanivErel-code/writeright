@@ -117,6 +117,9 @@ public protocol NextWordScoring: AnyObject {
     /// The way of the model that is asked now.
     var asking: WordAsking { get }
 
+    /// Another one after every start of the server, which may have been with another model.
+    var serverStart: String { get }
+
     /// One score for every candidate, in the order given, for the next word after `textBefore`.
     func firstTokenScores(
         of candidates: [String],
@@ -139,6 +142,7 @@ public protocol NextWordScoring: AnyObject {
 
 extension NextWordScoring {
     public var asking: WordAsking { .plain }
+    public var serverStart: String { "" }
 }
 
 /// Decides between equally close words with a local language model used as a plain next-word
@@ -169,10 +173,20 @@ public final class ModelWordJudge: WordChoiceJudge {
     /// busy server is not asked again with every word, and requests never pile up behind it.
     public static let defaultPauseAfterFailure: TimeInterval = 10
 
+    /// The pause after so many failures in a row: 10 seconds, one minute, and six minutes from the third on. On a Mac
+    /// that is too slow for the model each failure costs a wait and leaves a word as typed, and it would cost that
+    /// every 10 seconds. An answer in time begins anew, and so does another start of the server.
+    static func pause(afterFailuresInARow failures: Int, first: TimeInterval) -> TimeInterval {
+        first * pow(6, Double(min(failures, 3) - 1))
+    }
+
     private let scorer: NextWordScoring
     private let timeLimit: TimeInterval
     private let pauseAfterFailure: TimeInterval
     private var pausedUntil: DispatchTime?
+    /// Decisions without an answer since the last one that had one, and the start of the server they are about.
+    private var failuresInARow = 0
+    private var serverStart = ""
 
     public init(
         scorer: NextWordScoring,
@@ -230,6 +244,11 @@ public final class ModelWordJudge: WordChoiceJudge {
     private func ask(after textBefore: String, _ question: (_ deadline: DispatchTime) -> WordChoiceVerdict?) -> WordChoiceVerdict {
         guard Self.wordCount(textBefore) >= Self.minimumWordsInFront else { return .unavailable }
         guard scorer.isReady else { return .unavailable }
+        if scorer.serverStart != serverStart {
+            serverStart = scorer.serverStart
+            pausedUntil = nil
+            failuresInARow = 0
+        }
         if let pausedUntil {
             if DispatchTime.now() < pausedUntil { return .unavailable }
             self.pausedUntil = nil
@@ -238,9 +257,11 @@ public final class ModelWordJudge: WordChoiceJudge {
         let deadline = DispatchTime.now() + timeLimit
         // An answer that arrives after the limit is not used either: the key has waited long enough.
         guard let verdict = question(deadline), DispatchTime.now() <= deadline + 0.005 else {
-            pausedUntil = DispatchTime.now() + pauseAfterFailure
+            failuresInARow += 1
+            pausedUntil = DispatchTime.now() + Self.pause(afterFailuresInARow: failuresInARow, first: pauseAfterFailure)
             return .gaveUp
         }
+        failuresInARow = 0
         return verdict
     }
 

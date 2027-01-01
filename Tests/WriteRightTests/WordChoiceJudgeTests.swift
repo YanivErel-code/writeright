@@ -561,6 +561,45 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(scorer.calls, 2)
     }
 
+    /// A Mac that is too slow for the model: each question it does not answer in time costs a wait and leaves a word as typed.
+    ///
+    /// Fails without: the longer pause after a second failure in a row, its limit, and the end of the row with an answer.
+    func testThePauseGrowsWithEveryFailureInARow() {
+        let first = ModelWordJudge.defaultPauseAfterFailure
+        XCTAssertEqual([1, 2, 3, 4, 50].map { ModelWordJudge.pause(afterFailuresInARow: $0, first: first) }, [10, 60, 360, 360, 360])
+
+        let scorer = FixedScorer(), judge = ModelWordJudge(scorer: scorer, pauseAfterFailure: 0.05)
+        func verdict(after seconds: TimeInterval = 0, answers: Bool = false) -> WordChoiceVerdict {
+            Thread.sleep(forTimeInterval: seconds)
+            scorer.scores = answers ? [score("piece", 1, -0.0001), score("peace", 2, -11.5)] : nil
+            return judge.choose(among: ["piece", "peace"], after: "me the biggest", insteadOf: "peece")
+        }
+        XCTAssertEqual(verdict(), .gaveUp)
+        XCTAssertEqual(verdict(after: 0.06), .gaveUp, "asked again after the short pause")
+        XCTAssertEqual(verdict(after: 0.06, answers: true), .unavailable, "the second pause is longer")
+        XCTAssertEqual(verdict(after: 0.25, answers: true), .sure("piece"))
+        // That was in time: the next failure is a first one
+        XCTAssertEqual(verdict(), .gaveUp)
+        XCTAssertEqual(verdict(after: 0.06, answers: true), .sure("piece"))
+    }
+
+    /// Somebody takes the faster model because the other one is too slow here: it is asked at once.
+    ///
+    /// Fails without: the end of a pause with another start of the server.
+    func testAnotherStartOfTheServerEndsThePause() {
+        StubServer.reset { _ in .failure(.cannotConnectToHost) }
+        var key = "the first start"
+        let judge = ModelWordJudge(scorer: LlamaNextWordScorer(
+            endpoint: { LlamaNextWordScorer.Endpoint(port: 18999, apiKey: key) }, protocolClasses: [StubServer.self]
+        ), timeLimit: 5)
+        func ask() -> WordChoiceVerdict { judge.choose(among: fourWords, after: "she cut the cake and gave me the biggest", insteadOf: "peece") }
+        XCTAssertEqual(ask(), .gaveUp)
+        StubServer.reset(Self.friendlyServer)
+        XCTAssertEqual(ask(), .unavailable)
+        key = "another start"
+        XCTAssertEqual(ask(), .sure("piece"))
+    }
+
     func testAnswerThatComesAfterTheLimitIsNotUsed() {
         let scorer = FixedScorer()
         scorer.scores = [score("piece", 1, -0.0001), score("peace", 2, -11.5)]

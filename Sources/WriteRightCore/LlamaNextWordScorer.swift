@@ -70,6 +70,10 @@ public final class LlamaNextWordScorer: NextWordScoring {
         endpoint()?.asking ?? .plain
     }
 
+    public var serverStart: String {
+        endpoint()?.apiKey ?? ""
+    }
+
     public func firstTokenScores(
         of candidates: [String],
         after textBefore: String,
