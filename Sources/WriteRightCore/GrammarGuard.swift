@@ -262,7 +262,7 @@ public enum GrammarGuard {
                       // a capital anywhere but at the start makes it a name
                       token.core == word || place == 0,
                       !found.contains(word),
-                      !FastTypoCorrector.developerLexicon.contains(word), !GrammarGuardData.shortForms.contains(word),
+                      !FastTypoCorrector.developerLexicon.contains(word), !GrammarGuardData.shortForms.contains(word), !CompanyNames.isUnlikeAnyWord(word),
                       !Lexicon.shared.isKnown(word), !Lexicon.shared.isKnown(straighten(token.core)),
                       !Lexicon.shared.inDictionary(capitalisingFirstLetter(word))
                 else { continue }
@@ -1062,7 +1062,7 @@ public enum GrammarGuard {
             if isPlainWord(token.core), !context.isProtected(token), token.core.filter(\.isLetter).count >= 4,
                !(token.core.first?.isUppercase == true && !context.isSentenceStart(i))
             {
-                result = !Lexicon.shared.isKnown(token.lower) && !Lexicon.shared.isKnown(token.core)
+                result = !CompanyNames.isUnlikeAnyWord(token.lower) && !Lexicon.shared.isKnown(token.lower) && !Lexicon.shared.isKnown(token.core)
                     && !Lexicon.shared.inDictionary(capitalisingFirstLetter(token.lower))
             }
             unknown[i] = result
@@ -1320,6 +1320,7 @@ public enum GrammarGuard {
     private static func judgeWord(
         _ i: Int, proposing core: String, _ context: inout Context
     ) -> (kept: Bool, word: String, reason: Reason) {
+        if losesItsCompany(i, becoming: [straighten(core).lowercased()], context) { return (false, "", .protected) }
         let verdict = judgeWordByTheCommonRules(i, proposing: core, &context)
         if context.kinds.isEmpty { return verdict }
         if verdict.kept { return isBetterLeft(i, verdict.word, verdict.reason, context) ? (false, "", .ambiguous) : verdict }
@@ -2611,7 +2612,7 @@ public enum GrammarGuard {
 
     private static func joinIsARepair(_ i: Int, _ j: Int, _ context: Context) -> Reason {
         let first = context.a[i], second = context.a[i + 1], to = context.b[j]
-        if context.isProtected(first) || context.isProtected(second) { return .protected }
+        if context.isProtected(first) || context.isProtected(second) || isACompanyInTwoWords(i, becoming: to.lower, context) { return .protected }
         guard isPlainWord(to.core), !to.lower.contains("-"), first.trail.isEmpty, second.lead.isEmpty,
               to.lead == first.lead, Lexicon.shared.isKnown(to.lower)
         else { return .notAWord }
@@ -2637,7 +2638,7 @@ public enum GrammarGuard {
     /// user name or a code, however well it reads as two words ("buildbox", "webadmin").
     private static func splitIsARepair(_ i: Int, _ j: Int, _ context: Context) -> Reason {
         let from = context.a[i], first = context.b[j], second = context.b[j + 1]
-        if context.isProtected(from) { return .protected }
+        if context.isProtected(from) || losesItsCompany(i, becoming: [first.lower, second.lower], context) { return .protected }
         guard first.trail.isEmpty, second.lead.isEmpty,
               GrammarGuardData.writtenAsOne[from.lower] == [first.lower, second.lower],
               !Lexicon.shared.isKnown(from.lower)

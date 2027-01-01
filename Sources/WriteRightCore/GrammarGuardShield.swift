@@ -20,7 +20,8 @@ extension GrammarGuard {
     static func belongsToAName(_ i: Int, becoming proposed: [String], asTyped: String? = nil, _ context: Context) -> Bool {
         let token = context.a[i]
         if context.isProtected(token) && !isShiftHeldTooLong(token) || isAName(i, becoming: proposed, context) { return true }
-        if isATechnicalWord(token) || isWhatAThingIsCalled(i, becoming: proposed, asTyped: asTyped ?? token.lower, context) { return true }
+        if isATechnicalWord(token) || asTyped == nil && losesItsCompany(i, becoming: proposed, context) { return true }
+        if isWhatAThingIsCalled(i, becoming: proposed, asTyped: asTyped ?? token.lower, context) { return true }
         // In a command only a misspelt word is repaired: "rm -rf bulid"
         return context.commands.contains(i) && (proposed.count > 1 || isAWordOfItsOwn(token))
     }
