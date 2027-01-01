@@ -43,7 +43,7 @@ final class GrammarGuardReachTests: XCTestCase {
     func testHowFarTwoWordsAre() {
         let cases: [(Reach, [(String, String)])] = [
             // Another form of the word, also one with the wrong ending, and a contraction: whatever letters they share
-            (.sameWord, [("go", "went"), ("buyed", "bought"), ("dont", "don't"), ("well", "we'll"), ("is", "are"), ("five", "fifth")]),
+            (.sameWord, [("go", "went"), ("buyed", "bought"), ("dont", "don't"), ("well", "we'll"), ("is", "are"), ("five", "fifth"), ("smooth", "smoothly"), ("happily", "happy"), ("simple", "simply"), ("magic", "magically")]),
             (.oneSlip, [("gardn", "garden"), ("gadren", "garden"), ("lamb", "lamp"), ("your", "you're")]),
             // Two slips by their letters, and the mix-up everybody knows
             (.oneSlip, [("there", "their"), ("write", "right"), ("rain", "reign")]),

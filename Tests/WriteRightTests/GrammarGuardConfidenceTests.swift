@@ -251,6 +251,16 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         }
     }
 
+    /// Fails without: `isWrongInFrontOfItsSubject`.
+    func testAVerbInFrontOfItsSubjectAgreesWithIt() {
+        for (typed, reply) in [("the lamp are you sure it works?", "the lamp is you sure it works?"), ("the lamps is it ready now?", "the lamps are it ready now?")] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        for (typed, right) in [("where is you going", "where are you going"), ("the lamps is on", "the lamps are on"), ("the lamp are, you know, old", "the lamp is, you know, old")] {
+            XCTAssertEqual(offer(typed, right), right)
+        }
+    }
+
     /// "rumours" and "rumors": one word. What stands beside it is repaired by itself.
     ///
     /// Fails without: `isTheOtherWayOfWriting`.

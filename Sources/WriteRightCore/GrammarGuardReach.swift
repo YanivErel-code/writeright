@@ -16,7 +16,7 @@ import Foundation
 extension GrammarGuard {
     /// Counted in slips of the finger: a letter too many, one left out, a wrong one, two that changed places.
     public enum Reach: String, CaseIterable, Sendable {
-        /// Another form of the same word ("go" -> "went"), of a number too ("five" -> "fifth"), a contraction, the writer's own letters with the space in
+        /// Another form of the same word ("go" -> "went", "smooth" -> "smoothly"), of a number too ("five" -> "fifth"), a contraction, the writer's own letters with the space in
         /// its place ("fi xit" -> "fix it"): the letters say nothing about how far it is.
         case sameWord
         /// Or two words everybody mixes up: "there" -> "their".
@@ -52,6 +52,7 @@ extension GrammarGuard {
     static func reach(from typed: String, to proposed: String) -> Reach {
         let data = GrammarGuardData.self, x = without("'", in: typed), y = without("'", in: proposed)
         if x == y || !Inflection.relations(from: typed, to: proposed).isEmpty { return .sameWord }
+        if isTheSameWithLy(typed, proposed) || isTheSameWithLy(proposed, typed) { return .sameWord }
         if let value = data.valueOfANumber[typed], value == data.valueOfANumber[proposed] { return .sameWord }
         if data.confusablePartners[typed]?.contains(proposed) == true || data.soundAlike[typed]?.contains(proposed) == true { return .oneSlip }
         // (an apostrophe is no letter: "your" and "you're" are one slip apart)
@@ -64,6 +65,13 @@ extension GrammarGuard {
         case 3 where typed.count >= lettersOfALongWord: return .threeSlips
         default: return .further
         }
+    }
+
+    /// "smooth" and "smoothly", "happy" and "happily", "simple" and "simply", "magic" and "magically".
+    private static func isTheSameWithLy(_ word: String, _ adverb: String) -> Bool {
+        guard adverb.hasSuffix("y"), word.count >= 3 else { return false }
+        return adverb == word + "ly" || word.hasSuffix("y") && adverb == word.dropLast() + "ily" || word.hasSuffix("le") && adverb == word.dropLast() + "y"
+            || word.hasSuffix("ic") && adverb == word + "ally"
     }
 
     /// "xlamp" -> "lamp", "standups" -> "standup": the new word stands whole in the typed one.

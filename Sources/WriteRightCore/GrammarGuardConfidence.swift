@@ -386,6 +386,8 @@ extension GrammarGuard {
             wish.refused = .punctuation
         } else if isTheOtherWayOfWriting(from.lower, to.lower) {
             wish.refused = .differentWord
+        } else if changeClass == .wordForm, isWrongInFrontOfItsSubject(i, becoming: to.lower, context) {
+            wish.refused = .formNotCalledFor
         } else if isANameWithItsCapital {
             // It may be a name of its own ("kaylin"), so the model has to be as sure as of a word that is right
             wish.changeClass = .otherWord
@@ -397,6 +399,16 @@ extension GrammarGuard {
             wish.refused = .notClose
         }
         return wish
+    }
+
+    /// "the lamp are you sure it works?": the model made "is" of it, for the lamp. Nobody writes "is you" or "are he".
+    private static func isWrongInFrontOfItsSubject(_ i: Int, becoming proposed: String, _ context: Context) -> Bool {
+        let next = context.a[i].trail.isEmpty && context.partner[i + 1].map({ context.b[$0].lower }) == context.word(i + 1) ? context.word(i + 1) : ""
+        switch proposed {
+        case "is", "was", "has", "does": return ["you", "we", "they"].contains(next)
+        case "are", "have", "do": return ["he", "she", "it"].contains(next)
+        default: return false
+        }
     }
 
     /// "rumours" and "rumors", "legalising" and "legalizing": one word, and the writer's choice. Only where one of the two is the
