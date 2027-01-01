@@ -1,7 +1,8 @@
 import XCTest
 @testable import WriteRightCore
 
-// How far a word may be from the one that was typed (GrammarGuardReach.swift). All sentences, names and codes are made up.
+// How far a word may be from the one that was typed, and when the spell checker's word is offered in place of the model's
+// (GrammarGuardReach.swift). All sentences, names and codes are made up.
 
 final class GrammarGuardReachTests: XCTestCase {
     typealias Class = GrammarGuard.ChangeClass
@@ -55,6 +56,7 @@ final class GrammarGuardReachTests: XCTestCase {
             (.unknownToKnown, .oneSlip, "we sat in the gardn", "we sat in the garden", "garden"),
             (.unknownToKnown, .twoSlips, "the byicle is red", "the bicycle is red", "bicycle"),
             (.unknownToKnown, .threeSlips, "we saw a zebbrraa there", "we saw a zebra there", "zebra"),
+            (.unknownToKnown, .listed, "the rinosseros sleeps in the shade", "the rhinoceros sleeps in the shade", "rhinoceros"),
             (.unknownToKnown, .sameWord, "we buyed a lamp", "we bought a lamp", "bought"),
             (.otherWord, .oneSlip, "please writ a note", "please write a note", "write"),
             (.otherWord, .twoSlips, "we painted the fender", "we painted the fence", "fence"),
@@ -82,6 +84,7 @@ final class GrammarGuardReachTests: XCTestCase {
             XCTAssertEqual(limits, limits.sorted(), changeClass.rawValue)
             XCTAssertLessThan(limits[0], limits[1], changeClass.rawValue)
         }
+        XCTAssertLessThan(standard[.unknownToKnown, .listed], standard[.unknownToKnown, .twoSlips], "the spell checker thinks so too")
     }
 
     func testALimitForAReachAndForAWholeClass() {
@@ -129,5 +132,109 @@ final class GrammarGuardReachTests: XCTestCase {
         // One that no dictionary has, and the list points to several or to none
         assertStays([("we bought a mandoline for the kitchen", "we bought a mandate for the kitchen"), ("the glimbrel is on the shelf", "the glass is on the shelf")])
         XCTAssertEqual(review("the glimbrel is on the shelf", "the glass is on the shelf").changes.map(\.reason), [.notClose])
+    }
+
+    // MARK: The nearest spelling
+
+    func testTheNearestSpellingComesInForAWordThatIsFarOff() throws {
+        for (typed, reply, offered) in [
+            ("the cucumbre is in the box", "the cabbage is in the box", "the cucumber is in the box"),
+            ("we planted lavendar by the door", "we planted ladders by the door", "we planted lavender by the door"),
+            // the capitals of the typed word, of the start of a sentence, and of a town
+            ("we need bread. Marmalaed too", "we need bread. Mustard too", "we need bread. Marmalade too"),
+            ("marmalaed for me please", "Mustard for me please", "Marmalade for me please"),
+            ("we flew to singapoer in winter", "we flew to single in winter", "we flew to Singapore in winter"),
+            // the marks around it stay, and what stands beside it is repaired by itself
+            ("we ate (cucumbre), then left", "we ate (cabbage), then left", "we ate (cucumber), then left"),
+            ("teh cucumbre is in the box", "the cabbage is in the box", "the cucumber is in the box"),
+            // the model's word is no word at all
+            ("the cucumbre is in the box", "the cucabbrage is in the box", "the cucumber is in the box"),
+        ] {
+            // However sure the model was of its own word
+            for sure in [0.05, 0.6, 1] {
+                let word = try XCTUnwrap(GrammarGuard.tokenize(reply).first { !typed.contains($0.core) && $0.lower != "the" }).core
+                XCTAssertEqual(review(typed, reply, [word: sure]).text, offered)
+            }
+        }
+    }
+
+    /// The list of changes names what is offered, and not what the model wrote.
+    func testTheChangeNamesTheWordThatIsOffered() throws {
+        let result = review("the cucumbre is in the box", "the cabbage is in the box", ["cabbage": 0.25])
+        XCTAssertEqual(result.changes.count, 1)
+        let change = try XCTUnwrap(result.changes.first)
+        XCTAssertEqual([change.from, change.to], ["cucumbre", "cucumber"])
+        XCTAssertEqual(change.changeClass, .unknownToKnown)
+        XCTAssertEqual(change.reach, .nearest)
+        XCTAssertEqual(change.reason, .spelling)
+        XCTAssertEqual(try XCTUnwrap(change.confidence), 0.25, accuracy: 1e-9, "the model's, of its own word")
+        XCTAssertTrue(change.kept)
+    }
+
+    func testTheModelsWordStaysWhereItIsSureOrTheListHasItToo() {
+        // Two slips, and sure
+        XCTAssertEqual(review("the byicle is red", "the bicycle is red").text, "the bicycle is red")
+        XCTAssertEqual(review("the lanterrns is red", "the lantern is red", ["lantern": standard[.unknownToKnown, .twoSlips] + 0.001]).text, "the lantern is red")
+        XCTAssertEqual(review("the lanterrns is red", "the lantern is red", ["lantern": standard[.unknownToKnown, .twoSlips] - 0.001]).text, "the lanterns is red")
+        // In the front of the list
+        XCTAssertEqual(review("the rinosseros sleeps", "the rhinoceros sleeps", ["rhinoceros": standard[.unknownToKnown, .listed]]).text, "the rhinoceros sleeps")
+        // The list has "architect", and the sentence calls for more of it
+        let longer = review("the arhcitect of the house is old", "the architecture of the house is old")
+        XCTAssertEqual(longer.text, "the architecture of the house is old")
+        XCTAssertEqual(longer.changes.map(\.reach), [.listed])
+    }
+
+    func testOnlyOneWordThatIsClearlyNearIsTheNearest() {
+        XCTAssertEqual(GrammarGuard.theNearest(in: ["cucumber"], to: "cucumbre"), "cucumber")
+        XCTAssertEqual(GrammarGuard.theNearest(in: ["lanterns", "lantern's"], to: "lanterrns"), "lanterns", "a possessive makes no doubt")
+        for (list, typed, why) in [
+            ([], "cucumbre", "an empty list"), (["mandolin", "mandolins"], "mandoline", "two are as near"), (["cabbages"], "cucumbre", "none is near"),
+            (["lamp"], "lammp", "a short word may be anything"), (["cucumbber"], "cucumbre", "no word"),
+        ] as [([String], String, String)] {
+            XCTAssertNil(GrammarGuard.theNearest(in: list, to: typed), why)
+        }
+    }
+
+    /// Names, codes, commands and passwords are no misspelt words for the spell checker either.
+    func testNoNearestSpellingForWhatTheShieldKeeps() {
+        assertStays([
+            ("I asked Cucumbre about it", "I asked Cabbage about it"), ("Cucumbre is late again", "Cabbage is late again"), ("Hello,\nthe box is here.\nThanks,\nLavendar", "Hello,\nthe box is here.\nThanks,\nLadder"),
+            ("the password is cucumbre here", "the password is cabbage here"), ("log in to lanterrns now", "log in to lanes now"),
+            ("rm -rf cucumbre and tell me", "rm -rf cabbage and tell me"), ("run `mv cucumbre box` now", "run `mv cabbage box` now"),
+            ("open cucumbre.txt first", "open cabbage.txt first"), ("ask @cucumbre about it", "ask @cabbage about it"), ("the CUCUMBRE box is here", "the CABBAGE box is here"),
+        ])
+        // The model made two words of it, or one of two
+        assertStays([("the cucumbre is in the box", "the cold cabbage is in the box"), ("the cucumbre re is in the box", "the cabbage is in the box")])
+        XCTAssertEqual(
+            SureModel.review("the cucumbre is in the box", "the cabbage is in the box", words: ["cucumbre"]).text, "the cucumbre is in the box", "the user's own word"
+        )
+    }
+
+    /// The dictionary of this language has nothing to say to another one.
+    func testNoNearestSpellingInAnotherLanguage() {
+        assertStays([
+            ("el restaurante tiene mesas rojas", "el rest tiene mesas rojas"), ("la problema es importante para nosotros", "la program es imported para nosotros"),
+            ("das Problem ist wirklich interessant heute", "das Problem ist wirklich internal heute"),
+            // another word nobody knows, which the model changed or left alone
+            ("cucumbre marmalaed", "cabbage mustard"), ("the lavendar blooms by the old zorbelk", "the ladder blooms by the old zorbelk"),
+        ])
+    }
+
+    /// The list is the slow part: it is asked for when a word is not near, and a few times in one review at most.
+    func testTheListIsAskedForOnlyWhenItIsNeeded() {
+        func lists(_ typed: String, _ reply: String) -> Int {
+            Lexicon.shared.forgetEverything()
+            _ = review(typed, reply)
+            return Lexicon.shared.suggestionLists
+        }
+        XCTAssertEqual(lists("we sat in teh gardn by the lkae", "we sat in the garden by the lake"), 0)
+        XCTAssertEqual(lists("the minaret is old", "the minute is old"), 0, "a word of its own")
+        XCTAssertEqual(lists("the cucumbre is in the box", "the cabbage is in the box"), 1)
+        let words = (0..<26).map { k in "cucum" + String(Character(UnicodeScalar(97 + k)!)) + "brezz" }
+        let typed = words.map { "the \($0) is here." }.joined(separator: " "), reply = words.map { _ in "the cabbage is here." }.joined(separator: " ")
+        let most = GrammarGuard.suggestionListsForOneReview(words: words.count * 4)
+        XCTAssertLessThan(most, words.count)
+        XCTAssertEqual(lists(typed, reply), most)
+        XCTAssertEqual(review(typed, reply).text, typed, "what nobody was asked about stays")
     }
 }

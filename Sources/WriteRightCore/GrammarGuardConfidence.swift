@@ -16,7 +16,8 @@ import Foundation
 ///                as sure of it as the class asks for (`Thresholds`): little for a word that is in no
 ///                dictionary and so is wrong for certain, much for a word that turns the sentence round.
 ///   NEARNESS     A word put for another one has a reach as well (`Reach`, in GrammarGuardReach.swift), and the
-///                further it is from what was typed the more is asked.
+///                further it is from what was typed the more is asked. Where the model's word for one that is in
+///                no dictionary is far off and the spell checker knows a near one, that one is offered.
 ///   TOGETHER     Changes that lean on each other are kept together or not at all, by the lowest
 ///                confidence among them: "fi xthe" -> "fix the", "thanks" -> "thank you". See `tieTogether`.
 ///   STYLE        As for every other model, a capital at the start of a sentence and a mark at the very end
@@ -88,7 +89,8 @@ extension GrammarGuard {
         /// Set by hand from the changes the model made in some 6,400 lines people typed: below a limit it was wrong about
         /// as often as right.
         public static let standard = Thresholds(table: [
-            .unknownToKnown: Limits(0.5, [.twoSlips: 0.9, .threeSlips: 0.9, .further: never]),
+            // (the nearest spelling is the spell checker's word: how sure the model was of its own does not matter)
+            .unknownToKnown: Limits(0.5, [.twoSlips: 0.9, .threeSlips: 0.9, .further: never, .listed: 0.5, .nearest: 0]),
             .wordForm: Limits(0.9),
             .otherWord: Limits(0.9, [.twoSlips: 0.98, .threeSlips: 0.99, .further: 0.99]),
             .meaningTurner: Limits(0.9, [.twoSlips: 0.95, .threeSlips: 0.98, .further: 0.98]),
@@ -134,8 +136,8 @@ extension GrammarGuard {
         /// The reason when the shield refuses it, whatever the confidence.
         var refused: Reason?
         /// Nothing leans on a mark or a hyphen that comes or goes, or on a contraction written out or drawn together:
-        /// what stands beside it is right either way.
-        var leans: Bool { changeClass != .punctuation && refused != .differentWord }
+        /// what stands beside it is right either way. And the spell checker's word is no part of what the model had in mind.
+        var leans: Bool { changeClass != .punctuation && refused != .differentWord && reach != .nearest }
     }
 
     /// `confidence` nil, or one of another text: nothing is offered.
@@ -160,7 +162,8 @@ extension GrammarGuard {
             default: break
             }
         }
-        measureReaches(steps, &context)
+        context.suggestionListsLeft = suggestionListsForOneReview(words: a.count)
+        measureReaches(steps, &context, confidence, thresholds)
         let moves = movedWords(steps, context)
         var items = whatIsWished(steps, moves, context, confidence)
         decide(&items, moves, context, thresholds, asAWhole: !hasAWordThatIsRight)
@@ -577,7 +580,7 @@ extension GrammarGuard {
 
     /// Plain letters, and in a dictionary: in small letters, or as a name where the model wrote it as one. A day and a
     /// month may come in small letters. One letter is a word only when it is "a" or "I".
-    private static func isAWord(_ core: String, for typed: String, _ context: Context) -> Bool {
+    static func isAWord(_ core: String, for typed: String, _ context: Context) -> Bool {
         let word = straightened(core), lower = word.lowercased()
         guard isPlainWord(word) else { return false }
         if lower.count == 1 { return lower == "a" || lower == "i" }

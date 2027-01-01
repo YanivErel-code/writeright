@@ -697,7 +697,8 @@ public enum GrammarGuard {
 
     struct Context {
         let a: [Token]
-        let b: [Token]
+        /// (Only the check by confidence changes it: `measureReaches`.)
+        var b: [Token]
         let protectedWords: Set<String>
         let latitude: Latitude
         /// What the instant typo fixer had made of a word before the model was asked.

@@ -6,6 +6,12 @@ import Foundation
 /// A model that is sure of itself is nearly always right about a word one slip away, and as often wrong as right
 /// about one that shares three letters with what was typed: there it has put a word it knows in the place of one it
 /// does not. So a class of changes may have a limit for each reach (`Thresholds`).
+///
+/// The spell checker is the second opinion. It does not read the sentence, but its list for a misspelt word holds
+/// spellings and nothing else: a word of the model that stands in the front of it is a repair ("rinosseros" ->
+/// "rhinoceros"), and one that does not may be an invention ("cucumbre" -> "cabbage", where the list has "cucumber").
+/// The list takes about 10 ms. It is asked for only when a word nobody knows becomes one that is not near, and as
+/// often as one review may (`suggestionListsForOneReview`).
 extension GrammarGuard {
     /// Counted in slips of the finger: a letter too many, one left out, a wrong one, two that changed places.
     public enum Reach: String, CaseIterable, Sendable {
@@ -19,10 +25,16 @@ extension GrammarGuard {
         case threeSlips
         /// Further than that.
         case further
+        /// More than one slip, and the spell checker thinks of the same word.
+        case listed
+        /// The spell checker's word, in the place of the model's (`theNearest`).
+        case nearest
     }
 
-    /// Three slips leave enough of a word of so many letters.
+    /// Three slips leave enough of a word of so many letters, and one slip leaves no doubt which word it was.
     static let lettersOfALongWord = 8
+    /// How much dearer (`Slip.cost`) every other word of the list has to be than the nearest one.
+    static let clearlyDearer = 0.5
 
     /// By the letters alone.
     static func reach(from typed: String, to proposed: String) -> Reach {
@@ -65,9 +77,11 @@ extension GrammarGuard {
         return d[x.count + 1][y.count + 1]
     }
 
-    /// Notes the reach of every word that another one comes in for (`Context.reaches`).
-    static func measureReaches(_ steps: [Step], _ context: inout Context) {
-        for step in steps {
+    /// Notes the reach of every word that another one comes in for (`Context.reaches`), and asks the spell checker about
+    /// those that are not near. Where its word is the better one it takes the place of the model's in the proposal: from
+    /// there on it is treated like any other word that comes in, and named in the list of changes.
+    static func measureReaches(_ steps: [Step], _ context: inout Context, _ confidence: ReplyConfidence, _ thresholds: Thresholds) {
+        for (k, step) in steps.enumerated() {
             let i: Int, j: Int
             switch step {
             case .same(let x, let y), .change(let x, let y): (i, j) = (x, y)
@@ -76,7 +90,81 @@ extension GrammarGuard {
             let typed = context.a[i], proposed = context.b[j]
             guard typed.lower != proposed.lower else { continue }
             let isHisOwn = isTheSpaceMoved(i, j, context) || hasTheCapitalOfTheWordI(i, j, context)
-            context.reaches[i] = isHisOwn ? .sameWord : reach(from: typed.lower, to: proposed.lower)
+            let reach = isHisOwn ? .sameWord : reach(from: typed.lower, to: proposed.lower)
+            context.reaches[i] = reach
+            guard reach != .sameWord, reach != .oneSlip, isMisspelt(i, j, context), context.suggestionListsLeft > 0 else { continue }
+
+            context.suggestionListsLeft -= 1
+            let list = Lexicon.shared.suggestions(for: typed.lower), nearest = theNearest(in: list, to: typed.lower)
+            // "arhcitect" -> "architecture", where the list has "architect": the same word with an ending
+            if list.prefix(firstSuggestionsAModelMayChooseFrom).contains(proposed.lower) || nearest.map(proposed.lower.hasPrefix) == true {
+                context.reaches[i] = .listed
+                continue
+            }
+            let isSure = confidence.ofWords(j...j) >= thresholds[.unknownToKnown, reach] && isAWord(proposed.core, for: typed.core, context)
+            if let nearest, !isSure, !isOneOfSeveralWords(k, steps), !mayBeAnotherLanguage(around: i, context) {
+                context.reaches[i] = .nearest
+                let hasACapital = isKnownAsANameOnly(nearest) || context.isSentenceStart(i) && proposed.core.first?.isUppercase == true
+                context.b[j] = proposed.with(core: hasACapital ? capitalisingFirstLetter(nearest) : nearest)
+            }
         }
+    }
+
+    /// Token `i` is a word in no dictionary, and neither a name nor a code nor anything else the shield keeps. (In a command it
+    /// is as likely the name of a file.)
+    private static func isMisspelt(_ i: Int, _ j: Int, _ context: Context) -> Bool {
+        !isAWordOfItsOwn(context.a[i]) && !context.commands.contains(i) && changeClass(i, j, context) == .unknownToKnown
+            && shield(i, becoming: [context.b[j].lower], context) == nil
+    }
+
+    /// The one word of the spell checker's list that is a single likely slip away from a long word, when no other one comes
+    /// near it: "cucumbre" and "cucumber". Not for "mandoline", from which "mandolin" and "mandolins" are as near.
+    static func theNearest(in list: [String], to typed: String) -> String? {
+        guard typed.count >= lettersOfALongWord else { return nil }
+        let near = list.map { (word: $0, cost: Slip.cost(typed: typed, meant: $0)) }
+            .filter { $0.cost < Slip.oneSlip + clearlyDearer && !isAPossessive($0.word) && (Lexicon.shared.isKnown($0.word) || isKnownAsANameOnly($0.word)) }
+            .sorted { $0.cost < $1.cost }
+        guard let best = near.first, best.cost <= Slip.oneSlip, near.dropFirst().allSatisfy({ $0.cost >= best.cost + clearlyDearer }) else { return nil }
+        return best.word
+    }
+
+    /// "lantern's" stands beside "lanterns" in every list, and makes no doubt.
+    private static func isAPossessive(_ word: String) -> Bool { word.hasSuffix("'s") || word.hasSuffix("s'") }
+
+    /// The list comes in small letters, countries and towns too.
+    private static func isKnownAsANameOnly(_ word: String) -> Bool {
+        !Lexicon.shared.isKnown(word) && Lexicon.shared.inDictionary(capitalisingFirstLetter(word))
+    }
+
+    /// Another word nobody knows stands beside it, or further off in the sentence and the model left it as it was. What the
+    /// dictionary of this language finds near says nothing then. (Shorter words are abbreviations as often, and a capital
+    /// inside a sentence makes a name.)
+    private static func mayBeAnotherLanguage(around i: Int, _ context: Context) -> Bool {
+        (context.sentenceStart(of: i)...context.sentenceEnd(of: i)).contains { k in
+            let token = context.a[k]
+            guard k != i, token.core.count >= 4, isPlainWord(token.core), !context.isProtected(token), context.isSentenceStart(k) || token.core.first?.isUppercase != true,
+                  abs(k - i) == 1 || context.partner[k].map({ context.b[$0].lower }) == token.lower
+            else { return false }
+            return !isAWordOfItsOwn(token)
+        }
+    }
+
+    /// The model wrote another word beside it, or left one out there: "redsunflowwer" -> "red sunflower" and "sunflow wwer" ->
+    /// "sunflower" are not one word misspelt.
+    private static func isOneOfSeveralWords(_ k: Int, _ steps: [Step]) -> Bool {
+        [k - 1, k + 1].contains { next in
+            guard steps.indices.contains(next) else { return false }
+            switch steps[next] {
+            case .add, .remove: return true
+            default: return false
+            }
+        }
+    }
+}
+
+extension GrammarGuard.Token {
+    /// The same marks around another word.
+    func with(core word: String) -> Self {
+        Self(gap: gap, text: lead + word + trail, lead: lead, core: word, trail: trail, lower: GrammarGuard.straightened(word).lowercased())
     }
 }
