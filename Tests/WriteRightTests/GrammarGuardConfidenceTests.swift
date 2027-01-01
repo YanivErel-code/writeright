@@ -153,7 +153,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
     }
 
     func testWordsOfThePersonalDictionaryStay() {
-        XCTAssertEqual(offer("we met at the zorbel yesterady", "we met at the sorbet yesterday", words: ["zorbel"]), "we met at the zorbel yesterady", "they lean on each other")
+        XCTAssertEqual(offer("we met at the zorbel yesterady", "we met at the sorbet yesterday", words: ["zorbel"]), "we met at the zorbel yesterday", "what is misspelt is wrong beside any word")
         XCTAssertEqual(offer("the zorbel is closed yesterady", "the sorbet is closed yesterday", words: ["zorbel"]), "the zorbel is closed yesterday")
         XCTAssertEqual(offer("the zorbel is closed", "the is closed", words: ["zorbel"]), "the zorbel is closed")
         // Put back by the user a moment ago: the app hands such a word over as one of the dictionary
@@ -213,10 +213,75 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
     /// The lowest confidence has to be enough for every one of them.
     func testTheLowestConfidenceDecidesForAll() {
-        let typed = "it was codl nto warm", right = "it was cold not warm"
-        XCTAssertEqual(offer(typed, right, ["cold": 0.9, "not": 0.9]), right)
-        XCTAssertEqual(offer(typed, right, ["cold": 0.9, "not": 0.8]), typed)
-        XCTAssertEqual(offer(typed, right, ["cold": 0.6, "not": 0.9]), typed, "0.6 is enough for \"cold\", and not for \"not\"")
+        let typed = "she want goes home", right = "she wants to go home"
+        XCTAssertEqual(offer(typed, right), right)
+        for (word, sure) in [("wants", 0.89), ("to", 0.94), ("go", 0.89)] { XCTAssertEqual(offer(typed, right, [word: sure]), typed) }
+        // A misspelt word is none of them: it is wrong beside any other, and the others are right without it
+        XCTAssertEqual(offer("it was codl nto warm", "it was cold not warm", ["cold": 0.9, "not": 0.8]), "it was cold nto warm")
+        XCTAssertEqual(offer("it was codl nto warm", "it was cold not warm", ["cold": 0.6, "not": 0.9]), "it was cold not warm")
+        XCTAssertEqual(offer("it was codl nto warm", "it was cold not warm", ["cold": 0.3, "not": 0.9]), "it was codl nto warm")
+    }
+
+    /// "traning on" -> "training in": nobody is sure of the "in", and "traning" is wrong all the same.
+    ///
+    /// Fails without: `standsByItself`.
+    func testAMisspeltWordIsRepairedWithoutItsNeighbour() {
+        for (typed, reply, doubts, offered) in [
+            ("we are traning on the lake", "we are training in the lake", ["in": 0.5], "we are training on the lake"),
+            ("they wantd an earthquke drill", "they wanted a earthquake drill", ["a": 0.5], "they wanted an earthquake drill"),
+            ("a breif look at it", "take a brief look at it", ["take": 0.4, "a": 0.4], "a brief look at it"),
+            // a word of its own, and the model beyond doubt
+            ("he sat at the polices desk", "he sat in the policies disk", ["in": 0.5, "disk": 0.3], "he sat at the policies desk"),
+            ("she feels tried today", "she fells tired today", ["fells": 0.4], "she feels tired today"),
+        ] as [(String, String, [String: Double], String)] {
+            let result = review(typed, reply, doubts)
+            XCTAssertEqual(result.text, offered)
+            XCTAssertTrue(result.changes.filter(\.kept).allSatisfy { $0.group == nil }, "it stands by itself")
+        }
+        for (typed, reply, doubts) in [
+            // not sure enough of it either, or not beyond doubt
+            ("we are traning on the lake", "we are training in the lake", ["training": 0.3, "in": 0.5]), ("she feels tried today", "she fells tired today", ["fells": 0.4, "tired": 0.96]),
+            // one change in two places: "fi the", "it it time", "where can I can find it?"
+            ("fi xthe lamp", "fix the lamp", ["fix": 0.2]), ("ih it time to go", "it is time to go", ["is": 0.2]),
+            // a word that comes or goes beside it was part of it
+            ("we sat inthe box", "we sat in, the box", [:]), ("we sat inhte box", "we sat in the box", ["in": 0.2]), ("thanks for coming", "thank you for coming", ["you": 0.4]),
+            ("it is more easy now", "it is easier now", ["easier": 0.3]),
+        ] as [(String, String, [String: Double])] {
+            XCTAssertEqual(offer(typed, reply, doubts), typed)
+        }
+    }
+
+    /// "rumours" and "rumors": one word. What stands beside it is repaired by itself.
+    ///
+    /// Fails without: `isTheOtherWayOfWriting`.
+    func testBritishAndAmericanSpellingsStay() {
+        for (typed, reply) in [
+            ("the rumours are old", "the rumors are old"), ("they are legalising it", "they are legalizing it"), ("the color is nice", "the colour is nice"),
+            ("we travelled far", "we traveled far"), ("the theatre is closed", "the theater is closed"), ("a grey coat", "a gray coat"), ("she takes amoxycillin", "she takes amoxicillin"),
+        ] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        XCTAssertEqual(offer("teh rumours are old", "the rumors are old"), "the rumours are old")
+        XCTAssertEqual(offer("the favourte colour", "the favorite colour"), "the favorite colour", "a misspelt one is repaired")
+        // two words that only look like it
+        for (typed, right) in [("can you advice me", "can you advise me"), ("this is four you", "this is for you"), ("the screw is loos", "the screw is loose"), ("we filled the papers away", "we filed the papers away")] {
+            XCTAssertEqual(offer(typed, right), right)
+        }
+    }
+
+    /// The model writes countries and towns small where the writer did.
+    ///
+    /// Fails without: `isANameWithItsCapital`.
+    func testANameTheDictionaryKnowsWithACapitalOnly() {
+        for (typed, reply, right) in [
+            ("we went to gemrany", "we went to germany", "we went to Germany"), ("the egpytian king", "the egyptian king", "the Egyptian king"), ("we love africca", "we love africa", "we love Africa"),
+        ] {
+            XCTAssertEqual(offer(typed, reply), right)
+            let word = GrammarGuard.tokenize(reply).first { !typed.contains($0.core) }!.core
+            XCTAssertEqual(offer(typed, reply, [word: 0.7]), typed, "it may be a name of its own")
+        }
+        XCTAssertEqual(offer("we met zorbelin there", "we met zorbelina there"), "we met zorbelin there", "a name in no dictionary")
+        XCTAssertEqual(offer("we meet on mondya", "we meet on monday"), "we meet on monday", "the writer's way")
     }
 
     func testAWordAddedBesideAChangedOne() {

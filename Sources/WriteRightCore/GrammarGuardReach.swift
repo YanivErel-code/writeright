@@ -26,6 +26,10 @@ extension GrammarGuard {
         /// model takes it for the word it knows. Where it was 0.35 to 0.9 sure, in some 8,200 lines people typed, it was right 3 times and
         /// wrong 16 times about these, and nine times of ten about all other words one slip away. Only such a word has a limit of its own for it.
         case edgeSlip
+        /// One slip, in a word of up to four letters that is in no dictionary: "blx", "kep", and not "tehm", which has every letter of "them". With so few letters another word is always
+        /// near, and as often it is an abbreviation or a name. Less than 0.7 sure, in 7,371 lines people typed, the models were right 6
+        /// times and wrong 16 times about these. Only such a word has a limit of its own for it.
+        case shortWord
         case twoSlips
         /// In a long word (`lettersOfALongWord`). In a short one nothing would be left of it.
         case threeSlips
@@ -39,6 +43,8 @@ extension GrammarGuard {
 
     /// Three slips leave enough of a word of so many letters, and one slip leaves no doubt which word it was.
     static let lettersOfALongWord = 8
+    /// `Reach.shortWord`.
+    static let lettersOfAShortWord = 4
     /// How much dearer (`Slip.cost`) every other word of the list has to be than the nearest one.
     static let clearlyDearer = 0.5
 
@@ -107,6 +113,9 @@ extension GrammarGuard {
             let isHisOwn = isTheSpaceMoved(i, j, context) || hasTheCapitalOfTheWordI(i, j, context) || contractionMeant(by: typed) == proposed.lower
             let reach = isHisOwn ? .sameWord : reach(from: typed.lower, to: proposed.lower)
             context.reaches[i] = reach
+            // (not "omn", a slip of the hand-made table, and not "tehm", where all letters of "them" are there)
+            if reach == .oneSlip, typed.lower.count <= lettersOfAShortWord, FastTypoCorrector.curatedSlips[typed.lower] != proposed.lower,
+               typed.lower.sorted() != proposed.lower.sorted(), changeClass(i, j, context) == .unknownToKnown { context.reaches[i] = .shortWord }
             guard ![.sameWord, .oneSlip, .edgeSlip].contains(reach), isMisspelt(i, j, context), context.suggestionListsLeft > 0 else { continue }
 
             context.suggestionListsLeft -= 1
@@ -116,7 +125,8 @@ extension GrammarGuard {
                 context.reaches[i] = .listed
                 continue
             }
-            let isSure = confidence.ofWords(j...j) >= thresholds[.unknownToKnown, reach] && isAWord(proposed.core, for: typed.core, context)
+            let isSure = confidence.ofWords(j...j) >= thresholds[.unknownToKnown, reach] 
+                && (isAWord(proposed.core, for: typed.core, context) || isPlainWord(proposed.core) && isKnownAsANameOnly(proposed.lower))
             if let nearest, !isSure, !isOneOfSeveralWords(k, steps), !mayBeAnotherLanguage(around: i, context) {
                 context.reaches[i] = .nearest
                 let hasACapital = isKnownAsANameOnly(nearest) || context.isSentenceStart(i) && proposed.core.first?.isUppercase == true
@@ -160,7 +170,7 @@ extension GrammarGuard {
     private static func isAPossessive(_ word: String) -> Bool { word.hasSuffix("'s") || word.hasSuffix("s'") }
 
     /// The list comes in small letters, countries and towns too.
-    private static func isKnownAsANameOnly(_ word: String) -> Bool {
+    static func isKnownAsANameOnly(_ word: String) -> Bool {
         !Lexicon.shared.isKnown(word) && Lexicon.shared.inDictionary(capitalisingFirstLetter(word))
     }
 

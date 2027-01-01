@@ -1294,6 +1294,8 @@ enum GrammarGuardData {
         ["whisky", "whiskey"], ["omelette", "omelet"], ["enquiry", "inquiry"], ["enquire", "inquire"], ["ensure", "insure"],
         ["amongst", "among"], ["whilst", "while"], ["yoghurt", "yogurt"], ["cosy", "cozy"], ["plough", "plow"],
         ["gaol", "jail"], ["gaol", "goal"], ["whinge", "whine"], ["whinging", "whining"], ["whinges", "whines"], ["whinged", "whined"],
-        ["round", "around"], ["loos", "loose"],
+        ["round", "around"], ["loos", "loose"], ["amoxycillin", "amoxicillin"],
     ]
+    /// ...of which a model that reads the sentence knows which one was meant.
+    static let alikeAndTwoWords: Set<Set<String>> = [["gaol", "goal"], ["loos", "loose"], ["ensure", "insure"], ["storey", "story"]]
 }

@@ -134,6 +134,23 @@ final class GrammarGuardReachTests: XCTestCase {
         XCTAssertEqual(standard[.otherWord, .edgeSlip], standard[.otherWord])
     }
 
+    /// "blx" is as near to "box" as to three other words, and may be a name. Not so a slip of the hand-made table.
+    func testAShortWordInNoDictionaryIsDoubtful() {
+        for table in MeasuredModel.allCases.compactMap(\.thresholds) {
+            let plain = table[.unknownToKnown, .oneSlip], short = table[.unknownToKnown, .shortWord], between = (plain + short) / 2
+            XCTAssertLessThan(plain, short)
+            func offer(_ typed: String, _ right: String, _ word: String, _ sure: Double) -> GrammarGuard.Review { SureModel.review(typed, right, [word: sure], thresholds: table) }
+            for (typed, right, word) in [("put it in the blx now", "put it in the box now", "box"), ("we saw the mooj", "we saw the moon", "moon")] {
+                XCTAssertEqual(offer(typed, right, word, between).text, typed)
+                XCTAssertEqual(offer(typed, right, word, between).changes.map(\.reach), [.shortWord])
+                XCTAssertEqual(offer(typed, right, word, short + 0.001).text, right)
+            }
+            XCTAssertEqual(offer("put it on teh shelf", "put it on the shelf", "the", between).text, "put it on the shelf")
+            XCTAssertEqual(offer("we left tehm there", "we left them there", "them", between).text, "we left them there")
+            XCTAssertEqual(offer("we sat in the gardn", "we sat in the garden", "garden", between).text, "we sat in the garden")
+        }
+    }
+
     func testALimitForAReachAndForAWholeClass() {
         var table = GrammarGuard.Thresholds(table: [.otherWord: .init(0.5, [.further: 0.9])])
         XCTAssertEqual(table[.otherWord], 0.5)
@@ -364,7 +381,7 @@ final class GrammarGuardReachTests: XCTestCase {
             // whatever it is, it is the same person
             ("they gave it to mz aunt", "they gave it to my aunt", "my"),
         ] {
-            let result = Lexicon.$handedIn.withValue(Lexicon(lists: ["mz": []])) { review(typed, right, [word: standard[.unknownToKnown, .oneSlip] + 0.001]) }
+            let result = Lexicon.$handedIn.withValue(Lexicon(lists: ["mz": []])) { review(typed, right, [word: standard[.unknownToKnown, typed.contains("mz") ? .shortWord : .oneSlip] + 0.001]) }
             XCTAssertEqual(result.text, right)
             XCTAssertEqual(Set(result.changes.map(\.changeClass)), [.unknownToKnown], typed)
         }
