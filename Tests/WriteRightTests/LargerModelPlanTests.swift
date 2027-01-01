@@ -245,6 +245,24 @@ final class LargerModelPlanTests: XCTestCase {
         }
     }
 
+    /// The settings of a Lite copy name the file its download would create, before there is one. Whoever said "Not Now" to the
+    /// question at the start is sent to this row, and it has to be about the same model.
+    ///
+    /// Fails without: the look whether the chosen file is there.
+    func testBeforeItsFirstDownloadALiteCopyIsOfferedTheSameModel() throws {
+        let chosen = try settings(stored: nil).0.modelPath
+        XCTAssertEqual(chosen, models + "/" + LargerModelPlan.current.liteModel.filename)
+        let available = AppSettings.availableModels(inFolders: AppSettings.modelFolders(resources: resources, models: models))
+        XCTAssertEqual(available, [])
+        for plan in LargerModelPlan.allCases {
+            for missing in [chosen, models + "/" + readerName, models + "/" + largeReaderName] {
+                let offer = try XCTUnwrap(plan.row(chosen: missing, available: available, spec: spec))
+                XCTAssertEqual(offer.action, .download(plan.liteModel(spec: spec)), missing)
+                XCTAssertEqual(offer.title, "Model trained for WriteRight")
+            }
+        }
+    }
+
     /// As long as a model has no numbers nothing could check its download: it is not offered, and a Lite copy gets the
     /// larger one of the earlier models.
     func testAFileThatCannotBeCheckedIsNotDownloaded() {
@@ -267,14 +285,22 @@ final class LargerModelPlanTests: XCTestCase {
                                     await llamaManager.restart(
                                         modelPath: newPath,
         """), "another model in the settings is not loaded")
+        let window = try RepositoryFiles.code(of: "Sources/WriteRight/MainWindowView.swift")
         XCTAssertTrue(
-            try RepositoryFiles.code(of: "Sources/WriteRight/MainWindowView.swift")
-                .contains(".onChange(of: settings.modelPath) { _, _ in availableModels = AppSettings.availableModels() }"),
-            "a model a start found or downloaded is not in the list"
+            window.contains(".onChange(of: settings.modelPath) { _, _ in availableModels = AppSettings.availableModels() }"),
+            "a model a start found is not in the list"
         )
+        // (`testAfterItsFirstDownloadALiteCopyHasTheModelInItsList` says why the state)
+        XCTAssertTrue(window.contains("""
+                .onChange(of: llamaManager.state) { _, _ in
+                    availableModels = AppSettings.availableModels()
+        """), "a model a start downloaded is not in the list")
         let app = try RepositoryFiles.code(of: "Sources/WriteRight/WriteRightApp.swift")
         XCTAssertTrue(app.contains("let spec = LargerModelPlan.current.liteModel"))
         XCTAssertTrue(app.contains("\\(spec.terms)"))
+        // Settings offers a second one
+        XCTAssertTrue(app.contains("nothing but its language models, and only when you say so"))
+        XCTAssertFalse(app.contains("only thing"))
         let manager = try RepositoryFiles.code(of: "Sources/WriteRightCore/LlamaServerManager.swift")
         XCTAssertTrue(manager.contains("liteModel: DownloadableModelSpec = LargerModelPlan.current.liteModel,"))
         for code in [settings, app, manager] { XCTAssertFalse(code.contains("ModelDownloader.largerModel")) }

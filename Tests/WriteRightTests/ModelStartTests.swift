@@ -338,15 +338,21 @@ final class ModelStartTests: XCTestCase {
             models = folder.path + "/models"
         }
 
-        func begin() async throws {
+        /// - Parameters:
+        ///   - download: what a copy without a model loads, when somebody says yes to it.
+        ///   - watch: called with every state of the server.
+        func begin(download: DownloadableModelSpec? = nil, watch: ((LlamaServerState) -> Void)? = nil) async throws {
             manager?.stop()
             settings = AppSettings(defaults: defaults, resources: resources, models: models)
             manager = LlamaServerManager(
                 port: try XCTUnwrap(LlamaServerManager.availableLoopbackPort(preferred: 0)), modelPath: settings.modelPath,
-                binaryPath: folder.binary, stateDirectory: folder.path + "/state",
+                binaryPath: folder.binary, stateDirectory: folder.path + "/state", liteModel: download ?? LargerModelPlan.current.liteModel,
                 otherInstalledModels: { [resources, models] in LlamaServerManager.bundledAndDownloadedModels(resources: resources, models: models) }
             )
-            await manager.ensureReady(engineMode: settings.engineMode, settings: settings)
+            manager.confirmModelDownload = { download != nil }
+            let watching = manager.$state.removeDuplicates().dropFirst().sink { watch?($0) }
+            defer { watching.cancel() }
+            await manager.ensureReady(engineMode: settings.engineMode, settings: settings, downloader: ModelDownloader(modelsDirectory: models))
         }
 
         /// The models in the list in Settings.
@@ -432,6 +438,31 @@ final class ModelStartTests: XCTestCase {
         lite.defaults.set(try put(larger, in: lite.models), forKey: "wr.modelPath")
         try await lite.begin()
         lite.assertUses(lite.models + "/" + larger)
+    }
+
+    /// The settings of a Lite copy name the file of the download before it is there, and so nothing changes in them when it has
+    /// come. What changes is the state of the server: by that the open window looks at the list again (`MainWindowView`).
+    ///
+    /// Fails without: a change of the state behind a download.
+    @MainActor
+    func testAfterItsFirstDownloadALiteCopyHasTheModelInItsList() async throws {
+        let copy = try makeCopy(), published = copy.models + "/../published.gguf", data = Data("GGUF, as far as a download is concerned".utf8)
+        try FileManager.default.createDirectory(atPath: copy.models, withIntermediateDirectories: true)
+        try data.write(to: URL(fileURLWithPath: published))
+        let spec = DownloadableModelSpec(
+            id: "test", displayName: "Test", filename: LargerModelPlan.current.liteModel.filename, url: URL(fileURLWithPath: published),
+            approxSizeMB: 1, sizeBytes: Int64(data.count), sha256: try XCTUnwrap(ModelDownloader.sha256Hex(ofFileAtPath: published))
+        )
+        try await copy.begin()
+        XCTAssertEqual(copy.manager.state, .failed(LlamaServerManager.noModelMessage), "Not Now")
+        let chosen = copy.settings.modelPath
+        var shown = copy.list
+        XCTAssertEqual(shown, [])
+
+        try await copy.begin(download: spec) { _ in shown = copy.list }
+        copy.assertUses(copy.models + "/" + spec.filename)
+        XCTAssertEqual(copy.settings.modelPath, chosen, "the path alone does not tell")
+        XCTAssertEqual(shown, [chosen])
     }
 
     /// The first start on a Mac has to translate the model's graphics code: half a minute was

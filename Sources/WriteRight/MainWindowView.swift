@@ -93,9 +93,11 @@ struct MainWindowView: View {
                 }
             }
         }
-        // A start can find another file than the one that was chosen, or download the first one: it has to be in the list
+        // A start can find another file than the one that was chosen: it has to be in the list
         .onChange(of: settings.modelPath) { _, _ in availableModels = AppSettings.availableModels() }
         .onChange(of: llamaManager.state) { _, _ in
+            // Or it downloads the first one. The settings named that file before it was there, so their path stays the same
+            availableModels = AppSettings.availableModels()
             if settings.engineMode == .appleIntelligence {
                 appleIntelligenceReady = AppleFoundationGrammarEngine.isAvailable
                 appleIntelligenceStatus = AppleFoundationGrammarEngine.availabilityDescription

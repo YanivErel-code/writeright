@@ -116,8 +116,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         alert.messageText = "Download the language model?"
         alert.informativeText = """
         This copy of WriteRight does not include a model. It can download \(spec.displayName) \
-        from \(spec.url.host ?? "github.com") now. Apart from its own updates, this is the only thing \
-        WriteRight downloads; nothing you type ever leaves this Mac.
+        from \(spec.url.host ?? "github.com") now. Apart from its own updates, WriteRight downloads \
+        nothing but its language models, and only when you say so; nothing you type ever leaves this Mac.
 
         \(spec.terms)
 

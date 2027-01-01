@@ -60,7 +60,7 @@ public enum LargerModelPlan: CaseIterable, Sendable {
 
     /// Nil when there is nothing to offer.
     /// - Parameters:
-    ///   - chosen: the model in use.
+    ///   - chosen: the model the settings name. Before its first download a Lite copy names the file it would get.
     ///   - available: the models on this Mac, the one inside the app among them.
     public func row(chosen: String, available: [String]) -> Row? {
         row(chosen: chosen, available: available, spec: ModelDownloader.readerModel)
@@ -68,7 +68,8 @@ public enum LargerModelPlan: CaseIterable, Sendable {
 
     func row(chosen: String, available: [String], spec: (MeasuredModel) -> DownloadableModelSpec?) -> Row? {
         func onThisMac(_ model: MeasuredModel) -> String? { available.first { model.isNamed(in: $0) } }
-        let used = MeasuredModel.named(in: chosen)
+        // A name without its file is no model that somebody uses
+        let used = available.contains(chosen) ? MeasuredModel.named(in: chosen) : nil
 
         // Whoever uses one of the two is offered the other one until it is on this Mac. Then the list above has both
         if let used, used.isReader {
