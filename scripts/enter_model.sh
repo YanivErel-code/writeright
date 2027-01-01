@@ -1,32 +1,42 @@
 #!/usr/bin/env bash
-# Enters the model that comes with the app (MeasuredModel.reader): its size, the checksum over its
-# samples and the SHA-256 of the whole file, in the one place that holds them,
-# Sources/WriteRightCore/MeasuredModel.swift. The download of the Lite copies, the names in Settings and
-# scripts/package_dmg.sh take them from there.
+# Enters one of the two models of WriteRight, the Qwen3 0.6B (MeasuredModel.reader) or the 1.7B
+# (MeasuredModel.largeReader): its size, the checksum over its samples and the SHA-256 of the whole file, in
+# the one place that holds them, Sources/WriteRightCore/MeasuredModel.swift. The downloads, the names in
+# Settings and scripts/package_dmg.sh take them from there. Which of the two a file is, it says itself.
 #
 #   scripts/enter_model.sh <model.gguf>             enters the file
 #   scripts/enter_model.sh --print <model.gguf>     only prints the two lines
 #   scripts/enter_model.sh --replace <model.gguf>   puts it in the place of one that was never published
 #   scripts/enter_model.sh --add <model.gguf>       enters it after a published one, which stays known
+#
+# About the one that comes inside the app (LargerModelPlan.current), for the other scripts:
+#   scripts/enter_model.sh --name                   prints its file name
 #   scripts/enter_model.sh --checksum               prints the SHA-256 that is entered; fails without one
+#   scripts/enter_model.sh --downloads              prints name, bytes and SHA-256 of every file the app can
+#                                                   download, that one first; fails without its numbers
 #
 # Only for a file that was measured: with its lines in place the app trusts it. Afterwards the tests must
 # pass (swift test --disable-keychain), and the live ones with the file (see "TO FILL IN" below).
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-# Another file to write to, for the test of this script.
+# Another file to write to, for the test of this script. The plan is read from the same folder.
 SOURCE="${WRITERIGHT_MARKS_FILE:-${ROOT_DIR}/Sources/WriteRightCore/MeasuredModel.swift}"
 
 MODE="enter"
 case "${1:-}" in
-  --print | --replace | --add | --checksum) MODE="${1#--}"; shift ;;
+  --print | --replace | --add | --name | --checksum | --downloads) MODE="${1#--}"; shift ;;
 esac
 MODEL="${1:-}"
-if [[ "$MODE" != "checksum" && ( -z "$MODEL" || "$MODEL" == -* ) ]]; then
-  sed -n '2,15s/^# \{0,1\}//p' "$0" >&2
-  exit 2
-fi
+case "$MODE" in
+  name | checksum | downloads) ;;
+  *)
+    if [[ -z "$MODEL" || "$MODEL" == -* ]]; then
+      sed -n '2,/^set -/s/^# \{0,1\}//p' "$0" >&2
+      exit 2
+    fi
+    ;;
+esac
 
 python3 -I - "$MODE" "$SOURCE" "$MODEL" <<'PY'
 import hashlib, os, re, sys
@@ -37,18 +47,44 @@ def stop(text):
     sys.exit("ERROR: " + text)
 
 text = open(source, encoding="utf-8").read()
-marks = re.search(r"(static let marks:.*?\n        \.reader: \[\n)(.*?)(        \],\n)", text, re.S)
-whole = re.search(r"static let wholeFile:.*?\n    \]\n", text, re.S)
-if not marks or not whole:
-    stop(f"{source} does not look as this script knows it: no lines for the reader.")
-entered = re.search(r'\n        \.reader: "([0-9a-f]{64})",', whole.group(0))
-if bool(entered) != bool(marks.group(2).strip()) and mode != "replace":
-    stop(f"{source} has only one of the two lines of the reader. Enter the model again with --replace.")
 
-if mode == "checksum":
-    if not entered:
-        stop("no model is entered yet. Run scripts/enter_model.sh <model.gguf> with the file that was measured.")
-    print(entered.group(1))
+class Entered:
+    """What the source says about one of the two: its lines in `marks`, and its checksum in `wholeFile`."""
+    def __init__(self, case):
+        self.case = case
+        self.marks = re.search(r"(static let marks:.*?\n        \." + case + r": \[\n)(.*?)(        \],\n)", text, re.S)
+        self.whole = re.search(r"static let wholeFile:.*?\n    \]\n", text, re.S)
+        name = re.search(r"case \." + case + r': return "([^"]+)"', text)
+        if not self.marks or not self.whole or not name:
+            stop(f"{source} does not look as this script knows it: no lines for .{case}.")
+        self.name = name.group(1) + "-Q4_K_M.gguf"
+        line = re.search(r"\n        \." + case + r': "([0-9a-f]{64})",', self.whole.group(0))
+        self.sha256 = line.group(1) if line else None
+        sizes = re.findall(r"Mark\(bytes: ([0-9_]+),", self.marks.group(2))
+        self.bytes = int(sizes[-1]) if sizes else None
+        if (self.sha256 is None) != (self.bytes is None) and mode != "replace":
+            stop(f"{source} has only one of the two lines of .{case}. Enter the model again with --replace.")
+
+if mode in ("name", "checksum", "downloads"):
+    plan_file = os.path.join(os.path.dirname(source), "LargerModelPlan.swift")
+    plan = re.search(r"static let current: LargerModelPlan = \.(\w+)\n", open(plan_file, encoding="utf-8").read())
+    # The same as LargerModelPlan.modelInside
+    order = {"offered": ("reader", "largeReader"), "inside": ("largeReader", "reader")}.get(plan.group(1) if plan else "")
+    if not order:
+        stop(f"{plan_file} does not say which model comes inside the app.")
+    inside, other = map(Entered, order)
+    if mode == "name":
+        print(inside.name)
+        sys.exit()
+    if not inside.sha256:
+        stop(f"{inside.name} comes inside the app and is not entered yet. Run scripts/enter_model.sh <model.gguf> with the file that was measured.")
+    if mode == "checksum":
+        print(inside.sha256)
+    else:
+        # One without numbers is not offered (ModelDownloader.readerModel)
+        for entered in (inside, other):
+            if entered.sha256:
+                print(entered.name, entered.bytes, entered.sha256)
     sys.exit()
 
 if not os.path.isfile(model):
@@ -64,8 +100,16 @@ with open(model, "rb") as file:
     if head[:4] != b"GGUF" or not kind:
         stop(f"{model} is no GGUF model.")
     # The app asks it in the format of Qwen3 (WordAsking.inReply)
-    if not kind.group(1).startswith(b"qwen3"):
+    if kind.group(1) != b"qwen3":
         stop(f"{model} is a {kind.group(1).decode()} model and no Qwen3.")
+    # Both have 28 layers. The numbers in each of them tell the two apart
+    def number(key):
+        found = re.search(rb"qwen3\." + key + rb"\x04\0{3}(.{4})", head, re.S)
+        return int.from_bytes(found.group(1), "little") if found else None
+    shape = number(b"block_count"), number(b"embedding_length")
+    case = {(28, 1024): "reader", (28, 2048): "largeReader"}.get(shape)
+    if not case:
+        stop(f"{model} is a Qwen3 of another size than 0.6B and 1.7B (layers, width: {shape[0]}, {shape[1]}).")
     for k in range(COUNT):
         file.seek(last // (COUNT - 1) * k + (last % (COUNT - 1) if k == COUNT - 1 else 0))
         samples.update(file.read(PIECE))
@@ -74,24 +118,25 @@ with open(model, "rb") as file:
     while chunk := file.read(1 << 22):
         everything.update(chunk)
 
+entered = Entered(case)
 mark = f'            Mark(bytes: {size:_}, samples: "{samples.hexdigest()}"),\n'
-line = f'        .reader: "{everything.hexdigest()}",\n'
-print(f"{os.path.basename(model)}: {size:,} bytes ({round(size / 1048576)} MB)")
-print("in MeasuredModel.marks, under .reader:\n" + mark + "in MeasuredModel.wholeFile:\n" + line, end="")
+line = f'        .{case}: "{everything.hexdigest()}",\n'
+print(f"{os.path.basename(model)}: {size:,} bytes ({round(size / 1048576)} MB), to be published as {entered.name}")
+print(f"in MeasuredModel.marks, under .{case}:\n" + mark + "in MeasuredModel.wholeFile:\n" + line, end="")
 if mode == "print":
     sys.exit()
 
-known = marks.group(2)
-if mode != "replace" and mark in known and entered and entered.group(1) == everything.hexdigest():
+known = entered.marks.group(2)
+if mode != "replace" and mark in known and entered.sha256 == everything.hexdigest():
     print("It is entered already.")
     sys.exit()
 if known.strip() and mode == "enter":
-    stop("another file is entered. --replace puts this one in its place (the other was never published), "
+    stop(f"another file is entered as .{case}. --replace puts this one in its place (the other was never published), "
          "--add keeps the other one known as well (somebody may have it).")
 kept = known if mode == "add" else ""
-new = text[:marks.start(2)] + kept.replace(mark, "") + mark + text[marks.end(2):]
-old_whole = whole.group(0)
-new_whole = re.sub(r'\n        \.reader: "[0-9a-f]{64}",', "", old_whole)
+new = text[:entered.marks.start(2)] + kept.replace(mark, "") + mark + text[entered.marks.end(2):]
+old_whole = entered.whole.group(0)
+new_whole = re.sub(r"\n        \." + case + r': "[0-9a-f]{64}",', "", old_whole)
 new_whole = new_whole[: -len("    ]\n")] + line + "    ]\n"
 new = new.replace(old_whole, new_whole)
 temporary = source + ".new"

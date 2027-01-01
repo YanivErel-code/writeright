@@ -16,12 +16,13 @@ APP_BUILD="${WRITERIGHT_BUILD:-12}"
 # inside the app was built for a newer macOS (scripts/check_min_macos.sh).
 MIN_MACOS="${WRITERIGHT_MIN_MACOS:-26.0}"
 
-# The model in WriteRight.dmg. The app trusts the models trained for it by what is in the file, so an
-# older or a newer file would work, but less well, and nobody would notice: only the one whose checksum
-# is entered in Sources/WriteRightCore/MeasuredModel.swift is packed (scripts/enter_model.sh enters it), and
-# before one is entered nothing is built, the Lite app neither: it has to know which file to download.
+# The model in WriteRight.dmg: the one of the two that Sources/WriteRightCore/LargerModelPlan.swift names. The
+# app trusts the models trained for it by what is in the file, so an older or a newer file would work, but
+# less well, and nobody would notice: only the one whose checksum is entered in
+# Sources/WriteRightCore/MeasuredModel.swift is packed (scripts/enter_model.sh enters it), and before it is
+# entered nothing is built, the Lite app neither: it has to know which file to download.
 # WRITERIGHT_ANY_MODEL=1 is for tests: it packs any file, under the name that file has.
-BUNDLE_MODEL_NAME="writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+BUNDLE_MODEL_NAME="$("${ROOT_DIR}/scripts/enter_model.sh" --name)" || exit 1
 BUNDLE_MODEL_SHA256=""
 if [[ "${WRITERIGHT_ANY_MODEL:-0}" != "1" ]]; then
   BUNDLE_MODEL_SHA256="$("${ROOT_DIR}/scripts/enter_model.sh" --checksum)" || exit 1

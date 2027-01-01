@@ -239,9 +239,10 @@ final class LaunchHardeningTests: XCTestCase {
         XCTAssertEqual(spec.sha256, MeasuredModel.wholeFile[.larger])
         XCTAssertTrue(MeasuredModel.marks[.larger, default: []].contains { $0.bytes == spec.sizeBytes })
 
-        // The script has no checksum of its own, and stops before it builds anything when none is entered
+        // The script has no name and no checksum of its own (LargerModelPlanTests runs it), and stops before it builds
+        // anything when none is entered
         let script = try RepositoryFiles.text(of: "scripts/package_dmg.sh")
-        XCTAssertTrue(script.contains("\nBUNDLE_MODEL_NAME=\"\(ModelDownloader.readerFilename(.reader))\"\n"))
+        XCTAssertNil(script.range(of: "writeright-qwen3"))
         let check = try XCTUnwrap(script.range(of: "BUNDLE_MODEL_SHA256=\"$(\"${ROOT_DIR}/scripts/enter_model.sh\" --checksum)\" || exit 1"))
         for later in ["security find-identity", "swift build", "rm -rf"] {
             XCTAssertLessThan(check.lowerBound, try XCTUnwrap(script.range(of: later), later).lowerBound, later)
