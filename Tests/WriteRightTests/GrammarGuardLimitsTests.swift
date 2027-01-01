@@ -167,8 +167,9 @@ final class GrammarGuardLimitsTests: XCTestCase {
     }
 
     /// Lining up a text with a reply of quite another length was the slow case: 3.8 seconds
-    /// for 400 words against 600 in a debug build. The limit here is wide, the machine may be
-    /// busy; measured in a debug build: about 1.4 seconds, in a release build far below.
+    /// for 400 words against 600 in a debug build. Counted is the time this thread had the
+    /// processor, for the machine may be busy; measured in a debug build: about 1.4 seconds, in a
+    /// release build far below.
     func testAReplyOfAnotherLengthIsLinedUpInTime() {
         let words = ["parcel", "depot", "courier", "monday", "invoice", "station", "window", "garden", "letter", "ticket",
                      "kitchen", "holiday", "weather", "printer", "meeting", "morning", "evening", "summer", "winter", "market"]
@@ -184,9 +185,9 @@ final class GrammarGuardLimitsTests: XCTestCase {
         ]
         for (name, proposed) in cases {
             _ = GrammarGuard.review(original: original, proposed: proposed)
-            let start = DispatchTime.now().uptimeNanoseconds
+            let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
             let review = GrammarGuard.review(original: original, proposed: proposed)
-            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+            let ms = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1_000_000
             print(String(format: "  400 words, reply %@: %.0f ms", name, ms))
             XCTAssertEqual(review.text, original, name)
             XCTAssertLessThan(ms, 3000, name)

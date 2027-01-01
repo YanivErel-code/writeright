@@ -36,6 +36,33 @@ final class GivableReplyTests: XCTestCase {
         XCTAssertEqual(answer.finishReason, "stop")
     }
 
+    /// A line separator, a paragraph separator and a "next line" are characters of the text. In JSON they need not be written as
+    /// numbers, and llama-server sends them as they are.
+    ///
+    /// Fails without: a line of the answer ending at a line feed and nowhere else.
+    func testACharacterThatBreaksLinesIsNoEndOfAPiece() async throws {
+        for (feed, end) in [("\n\n", "\n\n"), ("\r\n\r\n", "")] {
+            let answer = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + [
+                "data: {\"choices\":[{\"finish_reason\":null,\"index\":0,\"delta\":{\"content\":\"The boxes\u{2028}are\u{2029}still\u{85}here.\"}}]}",
+                #"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}"#,
+            ].joined(separator: feed) + end
+            let server = try StubServer(answer)
+            let reply = try await GivableReply().reply(to: "The boxes is still here.", port: server.port, apiKey: "k", includeFewShot: false, plainly: false)
+            XCTAssertEqual(reply.content, "The boxes\u{2028}are\u{2029}still\u{85}here.")
+            XCTAssertEqual(reply.finishReason, "stop")
+        }
+    }
+
+    /// Fails without: keeping the reason to stop that came first.
+    func testAPieceBehindTheEndDoesNotTakeTheReasonAway() async throws {
+        let server = try StubServer(StubServer.pieces([
+            #"data: {"choices":[{"finish_reason":"length","index":0,"delta":{"content":"The boxes"}}]}"#,
+            #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{}}]}"#, #"data: {"choices":[],"usage":{"total_tokens":9}}"#, "data: [DONE]",
+        ]))
+        let answer = try await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "k", includeFewShot: false, plainly: false)
+        XCTAssertEqual(answer.finishReason, "length")
+    }
+
     /// README promises that these requests never go through a proxy.
     ///
     /// Fails without: each of these settings, and the key that goes with the question.
@@ -60,6 +87,9 @@ final class GivableReplyTests: XCTestCase {
     ///
     /// Fails without: the connection being closed, however the reply ended.
     func testNothingIsLeftRunning() async throws {
+        XCTAssertTrue(
+            try RepositoryFiles.code(of: "Sources/WriteRightCore/GivableReply.swift").contains("defer { bytes.task.cancel() }\n"), "the system decides when it is closed"
+        )
         let beginning = #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"The boxes "}}]}"#
         let endings = [
             StubServer.pieces([beginning, #"data: {"error":{"code":500,"message":"out of memory"}}"#]),
@@ -89,11 +119,15 @@ final class GivableReplyTests: XCTestCase {
     /// Fails without: asking for the reason to stop, and reading an error as one.
     func testABrokenReplyIsAnErrorAndNotAnAnswer() async throws {
         let beginning = #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"The boxes "}}]}"#
+        let end = #"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}"#
         let broken = [
             StubServer.pieces([beginning]),
             StubServer.pieces([beginning, "data: [DONE]"]),
             StubServer.pieces([beginning, #"data: {"error":{"code":500,"message":"out of memory"}}"#]),
             StubServer.pieces([beginning, "error: {\"code\":500}"]),
+            // Something is missing in the middle, and the end looks as it should
+            StubServer.pieces([beginning, "data: {\"choices\":[{\"finish_reason\":nu", end, "data: [DONE]"]),
+            StubServer.pieces([beginning, "error: {\"code\":500}", end, "data: [DONE]"]),
             StubServer.pieces([], status: "503 Service Unavailable")
         ]
         for answer in broken {

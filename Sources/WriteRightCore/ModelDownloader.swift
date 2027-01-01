@@ -60,8 +60,14 @@ public final class ModelDownloader: NSObject, ObservableObject {
     /// The model that comes with the full app (`MeasuredModel.reader`), as a download for a Lite copy. Nil
     /// until its numbers are entered (`scripts/enter_model.sh`).
     nonisolated public static let readerModel = readerModel(
-        mark: MeasuredModel.marks[.reader]?.last, sha256: MeasuredModel.wholeFile[.reader]
+        entered: MeasuredModel.marks[.reader] ?? [], sha256: MeasuredModel.wholeFile[.reader]
     )
+
+    /// The newest of the files that were entered: the release holds that one, and `wholeFile` its checksum. The ones before it
+    /// are only recognised.
+    nonisolated static func readerModel(entered: [MeasuredModel.Mark], sha256: String?) -> DownloadableModelSpec? {
+        readerModel(mark: entered.last, sha256: sha256)
+    }
 
     nonisolated static func readerModel(mark: MeasuredModel.Mark?, sha256: String?) -> DownloadableModelSpec? {
         guard let mark, let sha256 else { return nil }

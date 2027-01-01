@@ -47,6 +47,9 @@ final class ReaderWireTests: XCTestCase {
         XCTAssertEqual(asked[1].question, [
             "model": "local-gemma", "temperature": 0, "max_tokens": 64, "stream": true, "logprobs": 1, "prompt": "<user>teh lake is cold</user>",
         ])
+        // (`true` and 1 are equal there. To a prompt the server takes `true` for no number)
+        let alternatives = try XCTUnwrap(asked[1].question["logprobs"] as? NSNumber)
+        XCTAssertNotEqual(CFGetTypeID(alternatives), CFBooleanGetTypeID())
         XCTAssertEqual(pieces, [
             .init(text: "the", logprob: -0.03125), .init(text: " lake", logprob: 0), .init(text: " is", logprob: -0.5), .init(text: " cold", logprob: 0),
             .init(text: "", logprob: -0.25),
@@ -54,9 +57,10 @@ final class ReaderWireTests: XCTestCase {
         XCTAssertEqual(result?.corrected, "the lake is cold")
     }
 
-    /// Fails without: an answer without a prompt, or no answer at all, being an error.
+    /// Fails without: an answer without a prompt, no answer at all, or a prompt that came with an error, being an error.
     func testWithoutAPromptTheReaderIsNotAsked() async throws {
-        for answer in [StubServer.json(#"{"error":"no template"}"#), StubServer.refusal] {
+        let withAnError = StubServer.json(#"{"prompt":"<user>teh lake is cold</user>"}"#).replacingOccurrences(of: "200 OK", with: "500 no")
+        for answer in [StubServer.json(#"{"error":"no template"}"#), StubServer.refusal, withAnError] {
             let server = try StubServer(answer)
             do {
                 let answer = try await ask(.measuredModel(.reader), server)

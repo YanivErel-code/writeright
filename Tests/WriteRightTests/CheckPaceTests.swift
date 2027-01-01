@@ -228,5 +228,9 @@ final class CheckPaceTests: XCTestCase {
         XCTAssertEqual(CheckPace.after(typed: " ", quietTime: 0.2).lookingLate, CheckPace.after(typed: " ", quietTime: 0.38).lookingLate)
         XCTAssertEqual(CheckPace.after(typed: " ", quietTime: 0.42).lookingLate.show, 0.42)
         XCTAssertEqual(CheckPace.after(typed: ".", quietTime: 0.2).lookingLate.show, 0.27)
+        // Nor before WriteRight has typed its own keys.
+        let slowAndLater = CheckPace.after(typed: " ", quietTime: 0.2).later(by: 0.1).lookingLate
+        XCTAssertEqual(slowAndLater.show, 0.48, accuracy: 1e-9)
+        XCTAssertEqual(slowAndLater.ask, 0.4, accuracy: 1e-9)
     }
 }

@@ -57,10 +57,18 @@ public final class GivableReply: Sendable {
         try Self.checkStatus(of: response)
 
         var parts = Parts()
-        for try await line in bytes.lines {
-            try parts.take(line)
+        // (`bytes.lines` ends a line at U+2028, U+2029 and U+0085 too, which stand in a text as they are)
+        var line: [UInt8] = []
+        for try await byte in bytes {
+            guard byte == UInt8(ascii: "\n") else {
+                line.append(byte)
+                continue
+            }
+            try parts.take(String(decoding: line, as: UTF8.self))
             if parts.isComplete { break }
+            line.removeAll(keepingCapacity: true)
         }
+        if !parts.isComplete { try parts.take(String(decoding: line, as: UTF8.self)) }
         // Without its reason to stop the reply is the beginning of one.
         guard let finishReason = parts.finishReason else { throw LocalGrammarLLMError.invalidResponse }
         return GrammarProofreader.Answer(
@@ -124,7 +132,7 @@ public final class GivableReply: Sendable {
                 if line.hasPrefix("error:") { throw LocalGrammarLLMError.invalidResponse }
                 return
             }
-            let data = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+            let data = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
             if data == "[DONE]" {
                 isComplete = true
                 return

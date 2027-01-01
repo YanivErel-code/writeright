@@ -44,6 +44,18 @@ final class LargerModelPlanTests: XCTestCase {
         XCTAssertEqual(start(stored: nil), new, "a new copy")
     }
 
+    /// Fails without: the app's own folder being looked at first.
+    func testTheModelInsideTheAppGoesBeforeTheSameOneInTheFolder() {
+        let inside = put(readerName, in: resources)
+        put(readerName, in: models)
+        XCTAssertEqual(start(stored: nil), inside)
+        XCTAssertEqual(start(stored: models + "/gone.gguf"), inside)
+        // Also before a better one: it is the one this version was tested with
+        try? FileManager.default.removeItem(atPath: inside)
+        let small = put(smallName, in: resources)
+        XCTAssertEqual(start(stored: nil), small)
+    }
+
     /// Settings with a domain of their own, as 1.3.6 or this version left them.
     private func settings(stored: String?, version: Int? = nil) throws -> (AppSettings, UserDefaults) {
         let name = "writeright-plan-\(UUID().uuidString)"

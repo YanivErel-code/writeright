@@ -27,6 +27,8 @@ final class ReaderModelTests: XCTestCase {
         )
         XCTAssertTrue(MeasuredModel.reader.isNamed(in: made.filename))
         XCTAssertTrue(made.terms.contains("Apache License 2.0"))
+        // Of two that were entered the second is the one to download
+        XCTAssertEqual(ModelDownloader.readerModel(entered: [.init(bytes: 7, samples: "a"), .init(bytes: 419_430_400, samples: "b")], sha256: whole), made)
         XCTAssertNil(ModelDownloader.readerModel(mark: nil, sha256: whole))
         XCTAssertNil(ModelDownloader.readerModel(mark: .init(bytes: 1, samples: "b"), sha256: nil))
     }
@@ -44,7 +46,7 @@ final class ReaderModelTests: XCTestCase {
 
     /// With its name and other contents it is asked in its own way, and trusted as little as any model
     /// nothing is known about.
-    func testAFileWithOnlyItsNameIsNotTrusted() {
+    func testAFileWithOnlyItsNameIsNotTrusted() throws {
         let path = "/models/writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
         let engine = Engine.localModel(served: path, chosen: path, measured: nil)
         XCTAssertEqual(engine, .unmeasuredReader)
@@ -53,6 +55,17 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertFalse(engine.typoFixerGoesFirst)
         XCTAssertEqual(engine.latitude, .strict)
         XCTAssertEqual(GrammarGuard.Latitude.forModel(atPath: path), .strict)
+        // Nor does its size help it. (These files are empty, and take up no room.)
+        let folder = NSTemporaryDirectory() + "writeright-large-\(UUID().uuidString)/"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        for (name, latitude) in [("writeright-qwen3-0.6b-gec-Q4_K_M.gguf", GrammarGuard.Latitude.strict), ("other.gguf", .wide)] {
+            FileManager.default.createFile(atPath: folder + name, contents: nil)
+            let file = try FileHandle(forWritingTo: URL(fileURLWithPath: folder + name))
+            try file.truncate(atOffset: GrammarGuard.Latitude.bytesOfALargerModel + 1)
+            try file.close()
+            XCTAssertEqual(GrammarGuard.Latitude.forModel(atPath: folder + name), latitude)
+        }
         // The name of the chosen file says nothing about another one that is running
         XCTAssertEqual(Engine.localModel(served: "/models/other.gguf", chosen: path, measured: nil), .otherModel(.strict))
     }
