@@ -70,8 +70,8 @@ final class AnswerMemoryTests: XCTestCase {
     func testAnotherTypedWordIsAnotherQuestion() {
         final class Judge: WordChoiceJudge {
             var asked: [String] = []
-            func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
-                asked.append(typed); return .sure(candidates[0])
+            func choose(among candidates: [String], after textBefore: String, insteadOf typed: String?) -> WordChoiceVerdict {
+                asked.append(typed ?? "a slip"); return .sure(candidates[0])
             }
             func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
                 asked.append("only \(typed)"); return .notSure
@@ -80,12 +80,12 @@ final class AnswerMemoryTests: XCTestCase {
         let inner = Judge()
         let judge = RememberingWordJudge(inner, server: { .init(port: 1, apiKey: "k") })
         for _ in 1...2 {
-            for typed in ["peece", "pieace"] {
+            for typed in ["peece", "pieace", nil] {
                 XCTAssertEqual(judge.choose(among: ["piece", "peace"], after: "I ate a", insteadOf: typed), .sure("piece"))
             }
             for typed in ["colab", "colaa"] { XCTAssertEqual(judge.confirm("cola", after: "I drank a", insteadOf: typed), .notSure) }
         }
-        XCTAssertEqual(inner.asked, ["peece", "pieace", "only colab", "only colaa"])
+        XCTAssertEqual(inner.asked, ["peece", "pieace", "a slip", "only colab", "only colaa"])
     }
 
     /// Fails without: the bound, and `forget`.

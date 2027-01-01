@@ -143,7 +143,7 @@ final class LearningWithTheModelTests: XCTestCase {
             typist.type("snad ")
             XCTAssertEqual(typist.field, "We saw the snad ")
             XCTAssertEqual(typist.notices, ["Left “snad” as typed"], "after \(newer)")
-            XCTAssertEqual(model.all.count, 1, "asked again about a word that was put back, after \(newer)")
+            XCTAssertEqual(model.all.filter { $0.typed == "snad" }.count, 1, "asked again about a word that was put back, after \(newer)")
         }
     }
 

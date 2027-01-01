@@ -3,7 +3,7 @@ import XCTest
 
 /// Learning the words somebody does not want changed, as it happens while they type.
 ///
-/// The words are made up. "bnext" is one the macOS spell checker turns into "next"; "wrold" stands
+/// The words are made up. "nexxt" is one the macOS spell checker turns into "next"; "wrold" stands
 /// for a real misspelling that is not on the built-in list; "teh" is on that list.
 final class WordLearningTests: XCTestCase {
     /// The settings store of the typist made last, to open it a second time as after a restart.
@@ -23,50 +23,50 @@ final class WordLearningTests: XCTestCase {
 
     // MARK: - Delete right after a fix
 
-    /// What this is for: "bnext" becomes "next", the word is put back, and it must stay for good.
+    /// What this is for: "nexxt" becomes "next", the word is put back, and it must stay for good.
     ///
     /// Fails without: `RejectionMemory.noteKey` confirming a put-back word on the letter that
     /// follows, `WordLearner.act` storing it, and `AppSettings.learnWord`.
     func testDeleteThenALetterLearnsTheWordForGood() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         XCTAssertEqual(typist.field, "We move to next ", "the fixer changes the word, as reported")
 
         typist.delete()
-        XCTAssertEqual(typist.field, "We move to bnext ", "Delete puts the typed word back")
+        XCTAssertEqual(typist.field, "We move to nexxt ", "Delete puts the typed word back")
         assertNothingLearned(typist)
 
         typist.type("t")
-        XCTAssertTrue(typist.settings.personalDictionary.contains("bnext"))
-        XCTAssertEqual(typist.settings.learnedWords["bnext"]?.source, .putBack)
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
+        XCTAssertTrue(typist.settings.personalDictionary.contains("nexxt"))
+        XCTAssertEqual(typist.settings.learnedWords["nexxt"]?.source, .putBack)
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
 
         // Stored: a new settings object on the same store has it, as after a restart.
         let restarted = AppSettings(defaults: defaults)
-        XCTAssertTrue(restarted.personalDictionary.contains("bnext"))
-        XCTAssertNotNil(restarted.learnedWords["bnext"])
+        XCTAssertTrue(restarted.personalDictionary.contains("nexxt"))
+        XCTAssertNotNil(restarted.learnedWords["nexxt"])
 
         // Typed again, anywhere, it is left alone, and the person is not told a second time.
-        typist.type("oday. Then bnext again, and bnext. ")
-        XCTAssertEqual(typist.field, "We move to bnext today. Then bnext again, and bnext. ")
+        typist.type("oday. Then nexxt again, and nexxt. ")
+        XCTAssertEqual(typist.field, "We move to nexxt today. Then nexxt again, and nexxt. ")
         XCTAssertEqual(typist.notices.count, 1)
 
         // So do the other two paths: the cleaning before a sentence is proofread ...
         XCTAssertEqual(
             typist.corrector.applyLiveCorrectionsToSentence(
-                "we move to bnext today ",
+                "we move to nexxt today ",
                 personalDictionary: restarted.personalDictionary
             ),
-            "We move to bnext today "
+            "We move to nexxt today "
         )
         // ... and the check of what the model answered: the other repair is still offered.
         XCTAssertEqual(
             LocalGrammarLLM.restoreProtectedWords(
-                original: "we move to bnext tommorow",
+                original: "we move to nexxt tommorow",
                 corrected: "We move to next tomorrow.",
                 protectedWords: restarted.personalDictionary
             ),
-            "We move to bnext tomorrow."
+            "We move to nexxt tomorrow."
         )
     }
 
@@ -74,16 +74,16 @@ final class WordLearningTests: XCTestCase {
     /// open, the first letter typed afterwards would teach the word.)
     func testDeleteThenMoreDeletesLearnsNothing() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.delete() // the word comes back
         typist.delete(6) // and is deleted, space and all
         XCTAssertEqual(typist.field, "We move to ")
         typist.type("the next one. ")
         assertNothingLearned(typist)
-        XCTAssertFalse(typist.corrector.sessionIgnoredWords.contains("bnext"), "not ignored for the session either")
+        XCTAssertFalse(typist.corrector.sessionIgnoredWords.contains("nexxt"), "not ignored for the session either")
 
         // The next time it is corrected like any other slip.
-        typist.type("Then bnext ")
+        typist.type("Then nexxt ")
         XCTAssertEqual(typist.field, "We move to the next one. Then next ")
         assertNothingLearned(typist)
     }
@@ -104,7 +104,7 @@ final class WordLearningTests: XCTestCase {
         assertNothingLearned(typist)
     }
 
-    /// Whoever wants "bnext," and not "bnext " goes the same way at first, and must not go round
+    /// Whoever wants "nexxt," and not "nexxt " goes the same way at first, and must not go round
     /// in circles: the second time the word is put back in the same place, it stays. Somebody
     /// who only changed the mark twice pressed the same keys, so that is half of what a word
     /// needs, and it is said.
@@ -113,7 +113,7 @@ final class WordLearningTests: XCTestCase {
     /// and the half that the second put-back is worth.
     func testPuttingTheWordBackTwiceInTheSamePlaceLeavesItThereAndCountsHalf() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.delete() // the word comes back
         typist.delete() // the space goes
         typist.type(",")
@@ -121,20 +121,20 @@ final class WordLearningTests: XCTestCase {
         assertNothingLearned(typist)
 
         typist.delete() // back again
-        XCTAssertEqual(typist.field, "We move to bnext,")
+        XCTAssertEqual(typist.field, "We move to nexxt,")
         typist.delete() // the comma goes
         typist.type(".")
-        XCTAssertEqual(typist.field, "We move to bnext.", "left alone now")
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed"])
+        XCTAssertEqual(typist.field, "We move to nexxt.", "left alone now")
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed"])
         XCTAssertEqual(typist.learned, [])
 
         // Any second rejection teaches it: here the word is typed again where it was fixed.
-        typist.type(" Then bnext is ")
-        XCTAssertEqual(typist.field, "We move to bnext. Then next is ")
+        typist.type(" Then nexxt is ")
+        XCTAssertEqual(typist.field, "We move to nexxt. Then next is ")
         typist.delete(8)
-        typist.type("bnext is ")
-        XCTAssertEqual(typist.field, "We move to bnext. Then bnext is ")
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed", "Will not change “bnext” again"])
+        typist.type("nexxt is ")
+        XCTAssertEqual(typist.field, "We move to nexxt. Then nexxt is ")
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed", "Will not change “nexxt” again"])
 
         // A slip of the built-in list is left alone there too, and still not learned.
         let slip = self.typist()
@@ -174,34 +174,34 @@ final class WordLearningTests: XCTestCase {
     /// `weakPoints` keeping such halves from completing a word.
     func testDeleteThenReturnCountsHalfAndNeverTeachesAlone() {
         let typist = typist()
-        for message in ["we move to bnext.", "is it bnext?", "so much for bnext."] {
+        for message in ["we move to nexxt.", "is it nexxt?", "so much for nexxt."] {
             typist.type(message)
             XCTAssertTrue(typist.field.hasSuffix("next" + String(message.last!)), "still corrected")
             typist.delete()
-            XCTAssertTrue(typist.field.hasSuffix("bnext" + String(message.last!)))
+            XCTAssertTrue(typist.field.hasSuffix("nexxt" + String(message.last!)))
             typist.pressReturn(sendsTheMessage: true)
             typist.wait(30)
         }
         assertNothingLearned(typist)
 
         // One rejection of another kind (the word typed again where it was fixed) completes it.
-        typist.type("we stay on bnext and wait ")
+        typist.type("we stay on nexxt and wait ")
         typist.delete(14)
-        typist.type("bnext and wait ")
-        XCTAssertEqual(typist.field, "We stay on bnext and wait ")
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
+        typist.type("nexxt and wait ")
+        XCTAssertEqual(typist.field, "We stay on nexxt and wait ")
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
 
         // The other way round as well: first a half of another kind, then Delete and Return.
         let other = self.typist()
-        other.type("we stay on bnext and wait ")
+        other.type("we stay on nexxt and wait ")
         other.delete(14)
-        other.type("bnext and wait ")
-        XCTAssertEqual(other.notices, ["Left “bnext” as typed"])
+        other.type("nexxt and wait ")
+        XCTAssertEqual(other.notices, ["Left “nexxt” as typed"])
         other.pressReturn(sendsTheMessage: true)
-        other.type("is it bnext?")
+        other.type("is it nexxt?")
         other.delete()
         other.pressReturn(sendsTheMessage: true)
-        XCTAssertEqual(other.notices, ["Left “bnext” as typed", "Will not change “bnext” again"])
+        XCTAssertEqual(other.notices, ["Left “nexxt” as typed", "Will not change “nexxt” again"])
 
         // A slip of the built-in list is not learned this way, however often.
         let slip = self.typist()
@@ -221,12 +221,12 @@ final class WordLearningTests: XCTestCase {
     /// Fails without: `noteLineEnd` finding the word that stands again at the end of the line.
     func testTheWordTypedAgainAndEndedWithReturnIsLearned() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         XCTAssertEqual(typist.field, "We move to next ")
-        typist.delete(5) // the first puts "bnext " back, four more leave "bn"
-        typist.type("ext")
+        typist.delete(5) // the first puts "nexxt " back, four more leave "ne"
+        typist.type("xxt")
         typist.pressReturn(sendsTheMessage: true)
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
 
         // A line that simply ends with a slip teaches nothing.
         let other = self.typist()
@@ -243,14 +243,14 @@ final class WordLearningTests: XCTestCase {
     /// Fails without: a space keeping the wait open in `noteKey`.
     func testASpaceAfterDeleteWaitsForTheNextWord() {
         let typist = typist()
-        typist.type("we move to bnext.")
+        typist.type("we move to nexxt.")
         XCTAssertEqual(typist.field, "We move to next.")
         typist.delete()
-        XCTAssertEqual(typist.field, "We move to bnext.")
+        XCTAssertEqual(typist.field, "We move to nexxt.")
         typist.type(" ")
         assertNothingLearned(typist)
         typist.type("T")
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
     }
 
     /// Fails without: the run and the app being compared before a put-back word is confirmed. A
@@ -270,17 +270,17 @@ final class WordLearningTests: XCTestCase {
     /// the first key after a fix is Delete.
     func testTheWordTypedAgainInTheSamePlaceIsLeftAloneAndLearned() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         XCTAssertEqual(typist.field, "We move to next ")
 
         // Later than the four seconds in which Delete puts the word back by itself.
         typist.wait(6)
         typist.delete(5)
         XCTAssertEqual(typist.field, "We move to ")
-        typist.type("bnext ")
-        XCTAssertEqual(typist.field, "We move to bnext ", "not changed the second time")
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
-        XCTAssertEqual(typist.settings.learnedWords["bnext"]?.source, .putBack)
+        typist.type("nexxt ")
+        XCTAssertEqual(typist.field, "We move to nexxt ", "not changed the second time")
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
+        XCTAssertEqual(typist.settings.learnedWords["nexxt"]?.source, .putBack)
     }
 
     /// What somebody does who does not know that Delete puts the word back: they start deleting
@@ -290,12 +290,12 @@ final class WordLearningTests: XCTestCase {
     /// restored word that was deleted into and typed again as a full rejection.
     func testDeletingTheFixAtOnceAndTypingTheWordAgain() {
         let typist = typist()
-        typist.type("we move to bnext ")
-        typist.delete(5) // meant for "next ": the first puts "bnext " back, four more leave "bn"
-        XCTAssertEqual(typist.field, "We move to bn")
-        typist.type("ext ")
-        XCTAssertEqual(typist.field, "We move to bnext ")
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
+        typist.type("we move to nexxt ")
+        typist.delete(5) // meant for "next ": the first puts "nexxt " back, four more leave "ne"
+        XCTAssertEqual(typist.field, "We move to ne")
+        typist.type("xxt ")
+        XCTAssertEqual(typist.field, "We move to nexxt ")
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
     }
 
     /// Coming back to the word after typing on counts half: deleting back over a few words and
@@ -304,57 +304,57 @@ final class WordLearningTests: XCTestCase {
     /// Fails without: `review` giving half to a fix whose first following key was not Delete.
     func testComingBackLaterCountsHalfAndTheSecondTimeLearns() {
         let typist = typist()
-        typist.type("we move to bnext soon ")
+        typist.type("we move to nexxt soon ")
         typist.delete(10)
         XCTAssertEqual(typist.field, "We move to ")
-        typist.type("bnext soon. ")
-        XCTAssertEqual(typist.field, "We move to bnext soon. ", "left alone where it was put back")
+        typist.type("nexxt soon. ")
+        XCTAssertEqual(typist.field, "We move to nexxt soon. ", "left alone where it was put back")
         XCTAssertEqual(typist.learned, [])
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed"], "said, so that a typo left in this way is noticed")
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed"], "said, so that a typo left in this way is noticed")
 
         // Somewhere else it is still corrected ...
-        typist.type("Then bnext again ")
-        XCTAssertEqual(typist.field, "We move to bnext soon. Then next again ")
+        typist.type("Then nexxt again ")
+        XCTAssertEqual(typist.field, "We move to nexxt soon. Then next again ")
         // ... and put back a second time, it is learned.
         typist.delete(11)
-        typist.type("bnext again ")
-        XCTAssertEqual(typist.field, "We move to bnext soon. Then bnext again ")
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed", "Will not change “bnext” again"])
+        typist.type("nexxt again ")
+        XCTAssertEqual(typist.field, "We move to nexxt soon. Then nexxt again ")
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed", "Will not change “nexxt” again"])
     }
 
     /// Fails without: the half that a word typed again after a click is worth, and the place
     /// being told from the text in front of the caret (`place`).
     func testTheWordTypedOverTheFixAfterAClick() {
         let typist = typist()
-        typist.type("we move to bnext and wait ")
+        typist.type("we move to nexxt and wait ")
         XCTAssertEqual(typist.field, "We move to next and wait ")
 
         // The fix is selected with the mouse and typed over.
         typist.click(caretAfter: "We move to ")
-        typist.type("bnext ")
-        XCTAssertEqual(typist.field, "We move to bnext ")
+        typist.type("nexxt ")
+        XCTAssertEqual(typist.field, "We move to nexxt ")
         XCTAssertEqual(typist.learned, [])
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed"])
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed"])
 
-        typist.click(caretAfter: "We move to bnext and wait ")
-        typist.type("for bnext too ")
-        XCTAssertEqual(typist.field, "We move to bnext and wait for next too ")
-        typist.click(caretAfter: "We move to bnext and wait for ")
-        typist.type("bnext ")
-        XCTAssertEqual(typist.field, "We move to bnext and wait for bnext ")
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed", "Will not change “bnext” again"])
+        typist.click(caretAfter: "We move to nexxt and wait ")
+        typist.type("for nexxt too ")
+        XCTAssertEqual(typist.field, "We move to nexxt and wait for next too ")
+        typist.click(caretAfter: "We move to nexxt and wait for ")
+        typist.type("nexxt ")
+        XCTAssertEqual(typist.field, "We move to nexxt and wait for nexxt ")
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed", "Will not change “nexxt” again"])
     }
 
     /// Fails without: the terminal branch of the same rule, which goes by the typed line alone.
     func testInATerminalTheTypedLineTellsThePlace() {
         let typist = typist(app: "com.apple.Terminal")
-        typist.type("please move to bnext ")
+        typist.type("please move to nexxt ")
         XCTAssertEqual(typist.field, "please move to next ")
         typist.wait(6)
         typist.delete(5)
-        typist.type("bnext ")
-        XCTAssertEqual(typist.field, "please move to bnext ")
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
+        typist.type("nexxt ")
+        XCTAssertEqual(typist.field, "please move to nexxt ")
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
     }
 
     /// Some terminals do not let other apps read what they show. A line typed there may stand at
@@ -367,14 +367,14 @@ final class WordLearningTests: XCTestCase {
         let typist = typist(app: "com.apple.Terminal")
         typist.terminalShowsItsText = false
         typist.pressReturn() // a prompt of its own: the line before is known
-        typist.type("please move to bnext ")
+        typist.type("please move to nexxt ")
         XCTAssertEqual(typist.field, "\nplease move to next ")
         typist.delete()
         typist.type("today ")
-        XCTAssertEqual(typist.field, "\nplease move to bnext today ")
+        XCTAssertEqual(typist.field, "\nplease move to nexxt today ")
         assertNothingLearned(typist)
         XCTAssertNil(defaults.object(forKey: "wr.learnedWords"), "nothing was written to the settings")
-        XCTAssertTrue(typist.corrector.sessionIgnoredWords.contains("bnext"), "kept away until WriteRight quits")
+        XCTAssertTrue(typist.corrector.sessionIgnoredWords.contains("nexxt"), "kept away until WriteRight quits")
 
         // The other ways teach nothing there either.
         typist.pressReturn()
@@ -403,10 +403,10 @@ final class WordLearningTests: XCTestCase {
         // The same keys in a terminal that can be read teach the word.
         let readable = self.typist(app: "com.apple.Terminal")
         readable.pressReturn()
-        readable.type("please move to bnext ")
+        readable.type("please move to nexxt ")
         readable.delete()
         readable.type("today ")
-        XCTAssertEqual(readable.notices, ["Will not change “bnext” again"])
+        XCTAssertEqual(readable.notices, ["Will not change “nexxt” again"])
     }
 
     // MARK: - Real slips stay slips
@@ -643,13 +643,13 @@ final class WordLearningTests: XCTestCase {
     /// Fails without: `takeBackWindow`. Half a minute later the word is the person's own.
     func testAfterHalfAMinuteTheLessonStays() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.delete()
         typist.type("s")
         typist.wait(31)
         typist.delete(3)
-        XCTAssertTrue(typist.settings.personalDictionary.contains("bnext"))
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
+        XCTAssertTrue(typist.settings.personalDictionary.contains("nexxt"))
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
     }
 
     // MARK: - Dismiss
@@ -657,22 +657,22 @@ final class WordLearningTests: XCTestCase {
     /// Fails without: `WordLearner.noteDismissal` and the count in `RejectionMemory.noteDismissal`.
     func testDismissingTwiceLearnsTheWord() {
         let typist = typist()
-        typist.learner.noteDismissal(original: "we ship bnext soon", corrected: "we ship next soon")
+        typist.learner.noteDismissal(original: "we ship nexxt soon", corrected: "we ship next soon")
         assertNothingLearned(typist) // once learns nothing
 
-        typist.learner.noteDismissal(original: "is bnext ready?", corrected: "is next ready?")
-        XCTAssertTrue(typist.settings.personalDictionary.contains("bnext"))
-        XCTAssertEqual(typist.settings.learnedWords["bnext"]?.source, .dismissed)
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"])
-        XCTAssertNotNil(AppSettings(defaults: defaults).learnedWords["bnext"])
+        typist.learner.noteDismissal(original: "is nexxt ready?", corrected: "is next ready?")
+        XCTAssertTrue(typist.settings.personalDictionary.contains("nexxt"))
+        XCTAssertEqual(typist.settings.learnedWords["nexxt"]?.source, .dismissed)
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again"])
+        XCTAssertNotNil(AppSettings(defaults: defaults).learnedWords["nexxt"])
     }
 
     /// Fails without: `singleWordChange` and the `isKnownWord` guard.
     func testDismissalsThatNeverTeach() {
         let typist = typist()
         // Two words changed, in three sentences.
-        for sentence in ["we ship bnext sooon", "they ship bnext sooon", "you ship bnext sooon"] {
-            typist.learner.noteDismissal(original: sentence, corrected: sentence.replacingOccurrences(of: "bnext sooon", with: "next soon"))
+        for sentence in ["we ship nexxt sooon", "they ship nexxt sooon", "you ship nexxt sooon"] {
+            typist.learner.noteDismissal(original: sentence, corrected: sentence.replacingOccurrences(of: "nexxt sooon", with: "next soon"))
         }
         // An ordinary word: dismissing "setting" must not stop it from ever being checked.
         for sentence in ["change my setting", "open the setting", "one more setting"] {
@@ -690,7 +690,7 @@ final class WordLearningTests: XCTestCase {
     func testTheSystemDictionaryTellsOrdinaryWordsFromMadeUpOnes() {
         XCTAssertTrue(WordLearner.macOSDictionaryKnows("setting"))
         XCTAssertTrue(WordLearner.macOSDictionaryKnows("their"))
-        XCTAssertFalse(WordLearner.macOSDictionaryKnows("bnext"))
+        XCTAssertFalse(WordLearner.macOSDictionaryKnows("nexxt"))
     }
 
     // MARK: - The check after Delete
@@ -704,17 +704,17 @@ final class WordLearningTests: XCTestCase {
     func testTheWordPutBackIsLeftOutOfTheCheckUntilAKeySaysWhatItIs() {
         func afterDelete(option: Bool = false, _ next: (Typist) -> Void = { _ in }) -> Set<String> {
             let typist = typist()
-            typist.type("we move to bnext ")
+            typist.type("we move to nexxt ")
             XCTAssertEqual(typist.learner.wordsJustPutBack(in: typist.buffer), [], "nothing was put back yet")
             typist.delete(option: option)
-            XCTAssertEqual(typist.field, "We move to bnext ")
+            XCTAssertEqual(typist.field, "We move to nexxt ")
             next(typist)
             return typist.learner.wordsJustPutBack(in: typist.buffer)
         }
-        XCTAssertEqual(afterDelete(), ["bnext"])
-        XCTAssertEqual(afterDelete(option: true), ["bnext"], "Option-Delete puts it back as well")
-        XCTAssertEqual(afterDelete { $0.type(" ") }, ["bnext"], "a space says nothing yet")
-        XCTAssertEqual(afterDelete { $0.wait(60) }, ["bnext"])
+        XCTAssertEqual(afterDelete(), ["nexxt"])
+        XCTAssertEqual(afterDelete(option: true), ["nexxt"], "Option-Delete puts it back as well")
+        XCTAssertEqual(afterDelete { $0.type(" ") }, ["nexxt"], "a space says nothing yet")
+        XCTAssertEqual(afterDelete { $0.wait(60) }, ["nexxt"])
 
         XCTAssertEqual(afterDelete { $0.type("t") }, [], "it is in the dictionary now")
         XCTAssertEqual(afterDelete { $0.type(" t") }, [])
@@ -738,15 +738,15 @@ final class WordLearningTests: XCTestCase {
     /// (secure keyboard entry empties the memory, the put-back word that waits included).
     func testTheMemoryForgetsAfterItsTimeAndOnSecureInput() {
         let late = typist()
-        late.type("we move to bnext ")
+        late.type("we move to nexxt ")
         late.wait(RejectionMemory.lifetime + 1)
         late.delete(5)
-        late.type("bnext ")
+        late.type("nexxt ")
         XCTAssertEqual(late.field, "We move to next ", "too long ago: fixed like the first time")
         assertNothingLearned(late)
 
         let secure = typist()
-        secure.type("we move to bnext ")
+        secure.type("we move to nexxt ")
         secure.delete()
         XCTAssertTrue(secure.learner.awaitsNextKey)
         secure.secureInputStarts()
@@ -764,12 +764,12 @@ final class WordLearningTests: XCTestCase {
         let typist = typist()
         typist.type("We move to ")
         typist.nextFixComesTooLate = true
-        typist.type("bnext ")
-        XCTAssertEqual(typist.field, "We move to bnext ")
+        typist.type("nexxt ")
+        XCTAssertEqual(typist.field, "We move to nexxt ")
         XCTAssertEqual(typist.fixes, [])
         typist.delete(6)
-        typist.type("bnext ")
-        XCTAssertEqual(typist.fixes, ["bnext>next"], "fixed like the first time")
+        typist.type("nexxt ")
+        XCTAssertEqual(typist.fixes, ["nexxt>next"], "fixed like the first time")
         assertNothingLearned(typist)
     }
 
@@ -892,24 +892,24 @@ final class WordLearningTests: XCTestCase {
     /// Fails without: the marker leaving with the word (`AppSettings.personalDictionary` didSet).
     func testRemovingALearnedWordFromTheDictionaryUnlearnsIt() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.delete()
         typist.type("today. ")
-        XCTAssertNotNil(typist.settings.learnedWords["bnext"])
+        XCTAssertNotNil(typist.settings.learnedWords["nexxt"])
 
         // The minus button in the Dictionary tab.
-        typist.settings.removePersonalWord("bnext")
-        XCTAssertNil(typist.settings.learnedWords["bnext"])
-        XCTAssertNil(AppSettings(defaults: defaults).learnedWords["bnext"])
-        XCTAssertFalse(AppSettings(defaults: defaults).personalDictionary.contains("bnext"))
+        typist.settings.removePersonalWord("nexxt")
+        XCTAssertNil(typist.settings.learnedWords["nexxt"])
+        XCTAssertNil(AppSettings(defaults: defaults).learnedWords["nexxt"])
+        XCTAssertFalse(AppSettings(defaults: defaults).personalDictionary.contains("nexxt"))
 
         typist.wait(200)
-        typist.type("Then bnext ")
-        XCTAssertEqual(typist.field, "We move to bnext today. Then next ", "corrected again")
+        typist.type("Then nexxt ")
+        XCTAssertEqual(typist.field, "We move to nexxt today. Then next ", "corrected again")
 
         // And it can be learned anew, with a new message.
         typist.delete()
         typist.type("x")
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again", "Will not change “bnext” again"])
+        XCTAssertEqual(typist.notices, ["Will not change “nexxt” again", "Will not change “nexxt” again"])
     }
 }

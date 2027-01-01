@@ -74,7 +74,7 @@ final class SentenceGoneThroughTests: XCTestCase {
         XCTAssertEqual(unasked("we ate a peece ") { _ in .notSure }, 0)
         XCTAssertEqual(unasked("we ate a peece ") { _ in .sure("piece") }, 0)
         XCTAssertEqual(unasked("we ate the cake ") { _ in .gaveUp }, 0)
-        XCTAssertEqual(unasked("a peece ") { _ in .unavailable }, 0, "too few words to judge from, today and tomorrow")
+        XCTAssertEqual(unasked("peece ") { _ in .unavailable }, 0, "no word to judge from, today and tomorrow")
     }
 
     /// The last sentence is somebody's text.

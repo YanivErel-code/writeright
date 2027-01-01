@@ -5,7 +5,7 @@ import XCTest
 /// a real typo, the ones that never taught a word that was put back every time, and the ones that
 /// were right already and have to stay right.
 ///
-/// "bnext" is a word of the person's own that the fixer turns into "next". "wrold" is a real typo
+/// "nexxt" is a word of the person's own that the fixer turns into "next". "wrold" is a real typo
 /// with the right fix ("world"). "teh" is on the built-in list of slips.
 final class RejectionSequencesTests: XCTestCase {
     private var defaults: MemoryDefaults!
@@ -81,23 +81,23 @@ final class RejectionSequencesTests: XCTestCase {
 
         // Only the word that follows is removed: the learned word stays.
         let kept = self.typist()
-        kept.type("we move to bnext ")
+        kept.type("we move to nexxt ")
         kept.delete()
         kept.type("is")
         kept.delete(option: true)
         kept.type("was here ")
-        XCTAssertEqual(kept.field, "We move to bnext was here ")
-        XCTAssertEqual(kept.learned, ["bnext"])
+        XCTAssertEqual(kept.field, "We move to nexxt was here ")
+        XCTAssertEqual(kept.learned, ["nexxt"])
         XCTAssertEqual(kept.notices.count, 1)
 
         // Half a minute later the word is the person's own, whatever key removes it.
         let late = self.typist()
-        late.type("we move to bnext ")
+        late.type("we move to nexxt ")
         late.delete()
         late.type("is")
         late.wait(31)
         late.delete(2, option: true)
-        XCTAssertEqual(late.learned, ["bnext"])
+        XCTAssertEqual(late.learned, ["nexxt"])
     }
 
     // MARK: - Taking a lesson back
@@ -123,12 +123,12 @@ final class RejectionSequencesTests: XCTestCase {
 
         // After half a minute it stays.
         let late = self.typist()
-        late.type("so the bnext ")
+        late.type("so the nexxt ")
         late.delete(7)
-        late.type("bnext was ")
+        late.type("nexxt was ")
         late.wait(31)
         late.delete(8)
-        XCTAssertEqual(late.learned, ["bnext"])
+        XCTAssertEqual(late.learned, ["nexxt"])
     }
 
     /// "Left “wrold” as typed" is said so that a typo left this way is seen. Whoever then deletes
@@ -211,16 +211,16 @@ final class RejectionSequencesTests: XCTestCase {
         typist.type(" and the wrold again ")
         XCTAssertTrue(typist.field.hasSuffix("and the world again "), typist.field)
 
-        // A mark typed there changes nothing: "bnext," is still the word.
+        // A mark typed there changes nothing: "nexxt," is still the word.
         let mark = self.typist()
-        mark.type("we move to bnext ")
+        mark.type("we move to nexxt ")
         mark.delete()
         mark.type("s")
         mark.delete(2)
         mark.type(", and on ")
-        XCTAssertEqual(mark.field, "We move to bnext, and on ")
-        XCTAssertEqual(mark.learned, ["bnext"])
-        XCTAssertEqual(mark.notices, ["Will not change “bnext” again"], "never taken back in between")
+        XCTAssertEqual(mark.field, "We move to nexxt, and on ")
+        XCTAssertEqual(mark.learned, ["nexxt"])
+        XCTAssertEqual(mark.notices, ["Will not change “nexxt” again"], "never taken back in between")
     }
 
     /// A limit the documents name: a word repaired after a click is not seen, so the lesson
@@ -245,15 +245,15 @@ final class RejectionSequencesTests: XCTestCase {
         let typist = typist()
         for _ in 1...3 {
             let before = typist.field
-            typist.type("we move to bnext ")
+            typist.type("we move to nexxt ")
             XCTAssertTrue(typist.field.hasSuffix("ove to next "))
             let start = before + (before.isEmpty ? "We" : "we") + " move to "
-            typist.click(caretAfter: start)
-            typist.type("b")
-            typist.click(caretAfter: start + "bnext ")
+            typist.click(caretAfter: start + "nex")
+            typist.type("x")
+            typist.click(caretAfter: start + "nexxt ")
         }
         XCTAssertEqual(typist.learned, [])
-        XCTAssertEqual(typist.fixes.filter { $0.hasPrefix("bnext>") }.count, 3)
+        XCTAssertEqual(typist.fixes.filter { $0.hasPrefix("nexxt>") }.count, 3)
         XCTAssertTrue(LearnedWordsList.howToTeach.contains("Repairing a word by hand is not noticed."))
     }
 
@@ -321,46 +321,46 @@ final class RejectionSequencesTests: XCTestCase {
     func testAWordPutBackOnceADayIsLearnedOnTheSecondDay() {
         let typist = typist()
         for day in 1...2 {
-            typist.type("so we ship bnext and then ")
+            typist.type("so we ship nexxt and then ")
             typist.wait(6)
             typist.delete(14)
-            typist.type("bnext and then ")
-            XCTAssertTrue(typist.field.hasSuffix("o we ship bnext and then "), "day \(day)")
+            typist.type("nexxt and then ")
+            XCTAssertTrue(typist.field.hasSuffix("o we ship nexxt and then "), "day \(day)")
             typist.pressReturn(sendsTheMessage: true)
-            XCTAssertEqual(typist.learned, day == 1 ? [] : ["bnext"], "day \(day)")
+            XCTAssertEqual(typist.learned, day == 1 ? [] : ["nexxt"], "day \(day)")
             typist.wait(25 * 3600)
         }
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed", "Will not change “bnext” again"])
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed", "Will not change “nexxt” again"])
         XCTAssertNil(defaults.object(forKey: "wr.pendingRejections"), "a learned word waits for nothing")
 
         // Across a restart: one half before, one after.
         let before = self.typist()
-        before.type("so we ship bnext and then ")
+        before.type("so we ship nexxt and then ")
         before.wait(6)
         before.delete(14)
-        before.type("bnext and then ")
+        before.type("nexxt and then ")
         let stored = defaults.object(forKey: "wr.pendingRejections") as? [String: [String: Any]]
-        XCTAssertEqual(stored?.keys.sorted(), ["bnext"])
-        XCTAssertEqual(stored?["bnext"]?.keys.sorted(), ["points", "since", "weak"], "the word, a count and the day")
-        XCTAssertEqual(stored?["bnext"]?["points"] as? Int, 1)
+        XCTAssertEqual(stored?.keys.sorted(), ["nexxt"])
+        XCTAssertEqual(stored?["nexxt"]?.keys.sorted(), ["points", "since", "weak"], "the word, a count and the day")
+        XCTAssertEqual(stored?["nexxt"]?["points"] as? Int, 1)
 
         let after = Typist(settings: AppSettings(defaults: defaults))
         after.wait(3600) // the clock of a new typist starts where the first one's started
-        after.type("so we ship bnext and then ")
+        after.type("so we ship nexxt and then ")
         after.wait(6)
         after.delete(14)
-        after.type("bnext and then ")
-        XCTAssertEqual(after.learned, ["bnext"])
-        XCTAssertEqual(after.notices, ["Will not change “bnext” again"])
+        after.type("nexxt and then ")
+        XCTAssertEqual(after.learned, ["nexxt"])
+        XCTAssertEqual(after.notices, ["Will not change “nexxt” again"])
         XCTAssertNil(defaults.object(forKey: "wr.pendingRejections"))
 
         // More than a week apart they are two separate things, and the stored half is dropped.
         let rare = self.typist()
         for _ in 1...2 {
-            rare.type("so we ship bnext and then ")
+            rare.type("so we ship nexxt and then ")
             rare.wait(6)
             rare.delete(14)
-            rare.type("bnext and then ")
+            rare.type("nexxt and then ")
             rare.pressReturn(sendsTheMessage: true)
             rare.wait(RejectionMemory.countingTime + 3600)
             XCTAssertNil(defaults.object(forKey: "wr.pendingRejections"))
@@ -376,20 +376,20 @@ final class RejectionSequencesTests: XCTestCase {
         let typist = typist()
         typist.field = "Some older text stands here, and "
         typist.click(caretAfter: typist.field)
-        typist.type("bnext and on ")
+        typist.type("nexxt and on ")
         XCTAssertEqual(typist.field, "Some older text stands here, and next and on ")
         typist.wait(6)
         typist.delete(12)
-        typist.type("bnext and on ")
-        XCTAssertEqual(typist.field, "Some older text stands here, and bnext and on ")
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed"])
+        typist.type("nexxt and on ")
+        XCTAssertEqual(typist.field, "Some older text stands here, and nexxt and on ")
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed"])
 
-        typist.type("then bnext too ")
+        typist.type("then nexxt too ")
         XCTAssertTrue(typist.field.hasSuffix("then next too "))
         typist.wait(6)
         typist.delete(9)
-        typist.type("bnext too ")
-        XCTAssertEqual(typist.learned, ["bnext"])
+        typist.type("nexxt too ")
+        XCTAssertEqual(typist.learned, ["nexxt"])
 
         // A line begun again is still fixed again: the older words stand on another line.
         let line = self.typist()
@@ -412,51 +412,51 @@ final class RejectionSequencesTests: XCTestCase {
     func testAWordTypedOverItsFixAtTheStartOfAFieldIsLeftTheThirdTime() {
         // The first word of the field.
         let first = typist()
-        first.type("bnext is ready ")
+        first.type("nexxt is ready ")
         XCTAssertEqual(first.field, "Next is ready ")
         first.wait(6)
         first.click(caretAfter: "") // the fix selected: the caret is at the start
-        first.type("bnext ")
+        first.type("nexxt ")
         XCTAssertEqual(first.field, "Next ", "the second time it is fixed again")
         assertNothing(first)
         for _ in 1...3 {
             first.wait(6)
             first.click(caretAfter: "")
-            first.type("bnext ")
-            XCTAssertEqual(first.field, "bnext ", "left from the third time on")
+            first.type("nexxt ")
+            XCTAssertEqual(first.field, "nexxt ", "left from the third time on")
         }
-        XCTAssertEqual(first.notices, ["Left “bnext” as typed"], "said once, counted once")
+        XCTAssertEqual(first.notices, ["Left “nexxt” as typed"], "said once, counted once")
         XCTAssertEqual(first.learned, [])
 
         // On another occasion the same happens, and the word is learned.
         first.wait(RejectionMemory.lifetime + 1)
         first.click(caretAfter: "")
         for _ in 1...3 {
-            first.type("bnext ")
+            first.type("nexxt ")
             first.wait(6)
             first.click(caretAfter: "")
         }
-        XCTAssertEqual(first.learned, ["bnext"])
+        XCTAssertEqual(first.learned, ["nexxt"])
 
         // The second word.
         let second = typist()
-        second.type("the bnext is ready ")
+        second.type("the nexxt is ready ")
         XCTAssertEqual(second.field, "The next is ready ")
         second.click(caretAfter: "The ")
-        second.type("bnext ")
+        second.type("nexxt ")
         XCTAssertEqual(second.field, "The next ")
         second.click(caretAfter: "The ")
-        second.type("bnext ")
-        XCTAssertEqual(second.field, "The bnext ")
-        XCTAssertEqual(second.notices, ["Left “bnext” as typed"])
+        second.type("nexxt ")
+        XCTAssertEqual(second.field, "The nexxt ")
+        XCTAssertEqual(second.notices, ["Left “nexxt” as typed"])
 
         // From the third word on it is left the first time, as before.
         let third = typist()
-        third.type("so the bnext is ready ")
+        third.type("so the nexxt is ready ")
         third.click(caretAfter: "So the ")
-        third.type("bnext ")
-        XCTAssertEqual(third.field, "So the bnext ")
-        XCTAssertEqual(third.notices, ["Left “bnext” as typed"])
+        third.type("nexxt ")
+        XCTAssertEqual(third.field, "So the nexxt ")
+        XCTAssertEqual(third.notices, ["Left “nexxt” as typed"])
     }
 
     /// What the rule above costs, and what it does not: messages that begin with the same words
@@ -501,16 +501,16 @@ final class RejectionSequencesTests: XCTestCase {
     /// Fails without: `Key.classify` looking at the key code before the Command key.
     func testCommandReturnCountsLikeReturn() {
         let typist = typist()
-        typist.type("we stay on bnext and wait ")
+        typist.type("we stay on nexxt and wait ")
         typist.delete(14)
-        typist.type("bnext and wait ")
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed"])
+        typist.type("nexxt and wait ")
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed"])
         typist.pressReturn(sendsTheMessage: true, command: true)
-        typist.type("we move to bnext.")
+        typist.type("we move to nexxt.")
         XCTAssertEqual(typist.field, "We move to next.")
         typist.delete()
         typist.pressReturn(sendsTheMessage: true, command: true)
-        XCTAssertEqual(typist.learned, ["bnext"], "Delete, then Command-Return: the second half")
+        XCTAssertEqual(typist.learned, ["nexxt"], "Delete, then Command-Return: the second half")
 
         // The same real slip in three messages sent with Command-Return is fixed every time,
         // also as the first word.
@@ -526,7 +526,7 @@ final class RejectionSequencesTests: XCTestCase {
         // A message sent with a click on a button: no key is seen, so nothing can count.
         let button = self.typist()
         for _ in 1...4 {
-            button.type("we move to bnext ")
+            button.type("we move to nexxt ")
             XCTAssertEqual(button.field, "We move to next ")
             button.delete()
             button.click(caretAfter: "")
@@ -591,11 +591,11 @@ final class RejectionSequencesTests: XCTestCase {
     func testAfterDeleteAMarkThatOpensOrJoinsKeepsTheFixAwayUntilQuit() {
         for mark in ["(", "-", "/", "@", "["] {
             let typist = typist()
-            typist.type("we move to bnext ")
+            typist.type("we move to nexxt ")
             typist.delete()
-            typist.type(mark + "x and bnext ")
-            XCTAssertEqual(typist.field, "We move to bnext \(mark)x and bnext ", mark)
-            XCTAssertEqual(typist.corrector.sessionIgnoredWords, ["bnext"], mark)
+            typist.type(mark + "x and nexxt ")
+            XCTAssertEqual(typist.field, "We move to nexxt \(mark)x and nexxt ", mark)
+            XCTAssertEqual(typist.corrector.sessionIgnoredWords, ["nexxt"], mark)
             XCTAssertEqual(typist.learned, [], mark)
             XCTAssertEqual(typist.notices, [], mark)
             XCTAssertNil(defaults.object(forKey: "wr.learnedWords"), mark)
@@ -603,17 +603,17 @@ final class RejectionSequencesTests: XCTestCase {
         }
         for mark in ["\"", "'", ")", ",", "."] {
             let typist = typist()
-            typist.type("we move to bnext ")
+            typist.type("we move to nexxt ")
             typist.delete()
-            typist.type(mark + " and bnext ")
+            typist.type(mark + " and nexxt ")
             XCTAssertTrue(typist.field.lowercased().hasSuffix(" and next "), mark)
             assertNothing(typist, mark)
         }
         let digit = typist()
-        digit.type("we move to bnext ")
+        digit.type("we move to nexxt ")
         digit.delete()
-        digit.type("2 and bnext ")
-        XCTAssertEqual(digit.learned, ["bnext"])
+        digit.type("2 and nexxt ")
+        XCTAssertEqual(digit.learned, ["nexxt"])
     }
 
     /// With an input method active the keys pressed are not the text. A key pressed then does
@@ -622,7 +622,7 @@ final class RejectionSequencesTests: XCTestCase {
     /// Fails without: the key being taken for "other" while an input method is active.
     func testAKeyPressedUnderAnInputMethodConfirmsNothing() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.delete()
         XCTAssertTrue(typist.learner.awaitsNextKey)
         typist.plainKeyboardLayout = false
@@ -666,9 +666,9 @@ final class RejectionSequencesTests: XCTestCase {
         }
 
         // A word, also one with a hyphen or an apostrophe inside, still is.
-        XCTAssertEqual(RejectionMemory.singleWordChange(original: "we ship bnext soon", corrected: "we ship next soon"), "bnext")
-        XCTAssertEqual(RejectionMemory.singleWordChange(original: "the pre-bnext build", corrected: "the pre-next build"), "pre-bnext")
-        XCTAssertEqual(RejectionMemory.singleWordChange(original: "it is bnext's turn", corrected: "it is next's turn"), "bnext's")
+        XCTAssertEqual(RejectionMemory.singleWordChange(original: "we ship nexxt soon", corrected: "we ship next soon"), "nexxt")
+        XCTAssertEqual(RejectionMemory.singleWordChange(original: "the pre-nexxt build", corrected: "the pre-next build"), "pre-nexxt")
+        XCTAssertEqual(RejectionMemory.singleWordChange(original: "it is nexxt's turn", corrected: "it is next's turn"), "nexxt's")
         XCTAssertEqual(RejectionMemory.longestWord, 30)
     }
 
@@ -706,11 +706,11 @@ final class RejectionSequencesTests: XCTestCase {
     func testALineBegunAgainAndEndedWithReturnCountsForNothing() {
         let typist = typist()
         for _ in 1...2 {
-            typist.type("bnext is big ")
+            typist.type("nexxt is big ")
             XCTAssertEqual(typist.field, "Next is big ")
             typist.wait(6)
             typist.delete(12)
-            typist.type("bnext")
+            typist.type("nexxt")
             typist.pressReturn(sendsTheMessage: true)
         }
         assertNothing(typist)
@@ -735,12 +735,12 @@ final class RejectionSequencesTests: XCTestCase {
     /// Fails without: the half for that case in `noteLineEnd`.
     func testDeleteThenTheSpaceRemovedThenReturnCountsHalf() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.delete(2)
         typist.pressReturn(sendsTheMessage: true)
         XCTAssertEqual(typist.learned, [])
-        XCTAssertEqual(typist.learner.memory.pending["bnext"]?.points, 1)
-        XCTAssertEqual(typist.learner.memory.pending["bnext"]?.weakPoints, 1)
+        XCTAssertEqual(typist.learner.memory.pending["nexxt"]?.points, 1)
+        XCTAssertEqual(typist.learner.memory.pending["nexxt"]?.weakPoints, 1)
     }
 
     /// The fix deleted later than the four seconds, but as the first key after it, the word typed
@@ -749,12 +749,12 @@ final class RejectionSequencesTests: XCTestCase {
     /// Fails without: the full weight for a word typed again at once in `noteLineEnd`.
     func testTheWordTypedAgainAtOnceAndEndedWithReturnIsLearnedAtOnce() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.wait(6)
         typist.delete(5)
-        typist.type("bnext")
+        typist.type("nexxt")
         typist.pressReturn(sendsTheMessage: true)
-        XCTAssertEqual(typist.learned, ["bnext"])
+        XCTAssertEqual(typist.learned, ["nexxt"])
     }
 
     /// One occasion is one rejection, also when Return ends the line in the same place.
@@ -799,14 +799,14 @@ final class RejectionSequencesTests: XCTestCase {
     /// Fails without: `takeBack` setting the fix back to "put back and deleted into".
     func testAfterATakeBackTheWordTypedThereAgainIsLearnedAgain() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.delete()
         typist.type("t")
         typist.delete(3)
         XCTAssertEqual(typist.learned, [])
         typist.type("t ")
-        XCTAssertEqual(typist.field, "We move to bnext ")
-        XCTAssertEqual(typist.learned, ["bnext"])
+        XCTAssertEqual(typist.field, "We move to nexxt ")
+        XCTAssertEqual(typist.learned, ["nexxt"])
         XCTAssertEqual(typist.notices.count, 3)
     }
 
@@ -815,12 +815,12 @@ final class RejectionSequencesTests: XCTestCase {
     /// Fails without: `removesPartOfAWord` in `noteDeletion`.
     func testASpaceDeletedInFrontOfTheWordIsNotASentenceTypedAgain() {
         let typist = typist()
-        typist.type("we move to bnext soon ")
+        typist.type("we move to nexxt soon ")
         typist.delete(11) // "next soon " and the space in front
         XCTAssertEqual(typist.field, "We move to")
-        typist.type(" bnext soon ")
-        XCTAssertEqual(typist.field, "We move to bnext soon ")
-        XCTAssertEqual(typist.notices, ["Left “bnext” as typed"])
+        typist.type(" nexxt soon ")
+        XCTAssertEqual(typist.field, "We move to nexxt soon ")
+        XCTAssertEqual(typist.notices, ["Left “nexxt” as typed"])
     }
 
     // MARK: - Checked in the review and found right
@@ -828,79 +828,79 @@ final class RejectionSequencesTests: XCTestCase {
     func testTheReportedCaseInItsMainVariants() {
         // Delete, then typing on.
         var t = typist()
-        t.type("we move to bnext ")
+        t.type("we move to nexxt ")
         XCTAssertEqual(t.field, "We move to next ")
         t.delete()
         t.type("today ")
-        XCTAssertEqual(t.learned, ["bnext"])
+        XCTAssertEqual(t.learned, ["nexxt"])
 
         // The fix deleted (after the four seconds) and the word typed again.
         t = typist()
-        t.type("we move to bnext ")
+        t.type("we move to nexxt ")
         t.wait(6)
         t.delete(5)
-        t.type("bnext today ")
-        XCTAssertEqual(t.field, "We move to bnext today ")
-        XCTAssertEqual(t.learned, ["bnext"])
+        t.type("nexxt today ")
+        XCTAssertEqual(t.field, "We move to nexxt today ")
+        XCTAssertEqual(t.learned, ["nexxt"])
 
         // The very first word of a field.
         t = typist()
-        t.type("bnext ")
+        t.type("nexxt ")
         XCTAssertEqual(t.field, "Next ")
         t.delete()
         t.type("is ")
-        XCTAssertEqual(t.field, "bnext is ")
-        XCTAssertEqual(t.learned, ["bnext"])
+        XCTAssertEqual(t.field, "nexxt is ")
+        XCTAssertEqual(t.learned, ["nexxt"])
 
         // With a comma, and at the start of a sentence.
         t = typist()
-        t.type("we move to bnext,")
+        t.type("we move to nexxt,")
         t.delete()
         t.type(" then ")
-        XCTAssertEqual(t.learned, ["bnext"])
+        XCTAssertEqual(t.learned, ["nexxt"])
         t = typist()
-        t.type("it works. bnext ")
+        t.type("it works. nexxt ")
         XCTAssertEqual(t.field, "It works. Next ")
         t.delete()
-        t.type("is here. bnext is ")
-        XCTAssertEqual(t.field, "It works. bnext is here. bnext is ")
-        XCTAssertEqual(t.learned, ["bnext"])
+        t.type("is here. nexxt is ")
+        XCTAssertEqual(t.field, "It works. nexxt is here. nexxt is ")
+        XCTAssertEqual(t.learned, ["nexxt"])
 
         // Two spaces and a long pause before the next word.
         t = typist()
-        t.type("we move to bnext ")
+        t.type("we move to nexxt ")
         t.delete()
         t.type("  ")
         t.wait(100)
         t.type("x")
-        XCTAssertEqual(t.learned, ["bnext"])
+        XCTAssertEqual(t.learned, ["nexxt"])
 
         // With a capital letter it is never changed in the first place.
         t = typist()
-        t.type("we move to Bnext and BNEXT ")
-        XCTAssertEqual(t.field, "We move to Bnext and BNEXT ")
+        t.type("we move to Nexxt and NEXXT ")
+        XCTAssertEqual(t.field, "We move to Nexxt and NEXXT ")
         XCTAssertEqual(t.fixes, ["we>We"])
 
         // A terminal that can be read.
         t = typist(app: "com.apple.Terminal")
-        t.type("please move to bnext ")
+        t.type("please move to nexxt ")
         t.delete()
         t.type("today ")
-        XCTAssertEqual(t.learned, ["bnext"])
+        XCTAssertEqual(t.learned, ["nexxt"])
 
         // In a terminal, coming back later twice within the hour.
         t = typist(app: "com.apple.Terminal")
-        t.type("please move to bnext and wait ")
+        t.type("please move to nexxt and wait ")
         t.wait(6)
         t.delete(14)
-        t.type("bnext and wait ")
+        t.type("nexxt and wait ")
         t.pressReturn()
         t.wait(600)
-        t.type("so is bnext ready now ")
+        t.type("so is nexxt ready now ")
         t.wait(6)
         t.delete(15)
-        t.type("bnext ready now ")
-        XCTAssertEqual(t.learned, ["bnext"])
+        t.type("nexxt ready now ")
+        XCTAssertEqual(t.learned, ["nexxt"])
     }
 
     func testSequencesThatTeachNothing() {
@@ -1014,18 +1014,18 @@ final class RejectionSequencesTests: XCTestCase {
     /// around it. What the memory keeps: no text in front.
     func testWhatIsWrittenAndWhatIsKept() throws {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nexxt ")
         typist.delete()
         typist.type("today and some more follows here ")
 
         let stored = try XCTUnwrap(defaults.object(forKey: "wr.learnedWords") as? [String: [String: Any]])
-        XCTAssertEqual(Array(stored.keys), ["bnext"])
-        XCTAssertEqual(stored["bnext"]?.keys.sorted(), ["at", "how"])
-        XCTAssertEqual((defaults.object(forKey: "wr.personalDictionary") as? [String])?.contains("bnext"), true)
+        XCTAssertEqual(Array(stored.keys), ["nexxt"])
+        XCTAssertEqual(stored["nexxt"]?.keys.sorted(), ["at", "how"])
+        XCTAssertEqual((defaults.object(forKey: "wr.personalDictionary") as? [String])?.contains("nexxt"), true)
         XCTAssertNil(defaults.object(forKey: "wr.pendingRejections"))
 
         let memory = String(reflecting: typist.learner.memory)
-        XCTAssertTrue(memory.contains("bnext"))
+        XCTAssertTrue(memory.contains("nexxt"))
         for piece in ["move", "today", "follows", "We "] {
             XCTAssertFalse(memory.contains(piece), piece)
         }

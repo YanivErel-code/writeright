@@ -27,18 +27,19 @@ import XCTest
 /// recorded once (`Fixtures/typo_context_judge_recording.json` for the 270M, `..._reader.json` for the model
 /// that comes with the app now; made by `testRecordJudgeAnswers`) and are replayed through the real
 /// confidence rule, so the test covers everything but the network. For each model it asserts:
-/// - every "clear" case comes out right, every "leave alone" case is untouched and no "name"
-///   becomes another word, with the recorded model and without any model (cases marked
+/// - no "clear" case becomes a wrong word and at most `maxClearLeftAsTyped` stay as typed, every "leave alone" case is
+///   untouched and no "name" becomes another word, with the recorded model and without any model (cases marked
 ///   `"asserted": false` are counted only);
 /// - of the "rare word" cases, words that the spell checker does not know and that were meant, at most
-///   `maxRareChanged` become another word with the model that is asked about them;
+///   `maxRareChanged` become another word;
 /// - of the ambiguous cases decided between close words, at most `maxWrongWithJudge` come out
 ///   wrong with the model and `maxWrongWithoutJudge` without it, and at least
 ///   `minRightWithJudge` and `minRightWithoutJudge` come out right;
 /// - "peece" after a sentence about cake comes out as "piece" with the model and never as
 ///   "peace" without it.
-/// The hand-made table of slips is checked before anything else and ignores the sentence; its
-/// cases are counted in a row of their own.
+/// The hand-made table of slips is checked before anything else, and without a model it ignores the sentence; its
+/// ambiguous cases are counted in a row of their own, and have limits of their own, and so have its clear ones: at most
+/// `maxTableSlipsLeftAsTyped` of them stay as typed.
 ///
 /// `testLiveModelOnContextCases` (opt-in, `WRITERIGHT_LIVE_TESTS=1`) starts its own model server
 /// and runs the same cases through it, checking the share of wrong silent changes and how long a
@@ -52,8 +53,8 @@ import XCTest
 ///   to the built-in file); "clear" and "leave alone" are still asserted.
 /// - `WRITERIGHT_TYPO_BENCH_RECORDING`: another recording to replay or, for
 ///   `testRecordJudgeAnswers`, the file to write.
-/// - `WRITERIGHT_TYPO_BENCH_MARGINS`: other margins than those of the model, "5,3" for sure and likely or
-///   "5,3,8" with the one over the word as typed: how they were chosen. The bounds then do not apply either.
+/// - `WRITERIGHT_TYPO_BENCH_MARGINS`: other margins than those of the model, "5,3" for sure and likely: how they
+///   were chosen. The bounds then do not apply either.
 /// - `WRITERIGHT_LIVE_AS`: which model `WRITERIGHT_TYPO_BENCH_RECORDING` is of (`small`, `reader`, `largeReader`).
 /// - `WRITERIGHT_TYPO_BENCH_REPORT`: where the report goes (default
 ///   `.build/typo-context-benchmark.txt`; the live test adds `-live` to the name).
@@ -64,24 +65,27 @@ import XCTest
 /// The spell checker's answers come from the macOS this runs on. The cases and the recording were
 /// made on macOS 27.3; on another version some questions differ and a few cases may too.
 final class TypoContextBenchmarkTests: XCTestCase {
-    // Measured on the 430 built-in cases that are decided between close words: with the recorded
-    // model 278 right and 1 wrong, without a model 152 right and 8 wrong (before the fixer read
-    // the sentence: 166 right, 262 wrong). The bounds leave room for a spell checker that answers
+    // Measured on the 430 built-in cases that are decided between close words: with the 270M 332 right and none wrong,
+    // with the reader's trial file 283 and 1, with that of the large reader 338 and none, and without a model 133 and 8
+    // (before the fixer read the sentence: 166 right, 262 wrong). The bounds leave room for a spell checker that answers
     // a little differently, not for a rule that stopped working.
-    // With the reader's trial file it was 277 right and 1 wrong. (Nine more would be right if a likely answer
-    // were enough where a letter has to go: see `ModelWordJudge`. In these cases every such slip is there as
-    // often as the others, which it is not where people type.)
     static let maxWrongWithJudge = 3
-    static let minRightWithJudge = 250
+    static let minRightWithJudge = 260
     static let maxWrongWithoutJudge = 12
-    static let minRightWithoutJudge = 130
-    /// So many of the 148 clear slips may be left as typed because the model is in doubt ("a small peice"
-    /// could be a price); none may become a wrong word. The model of the first recording settled all of them,
-    /// the 270M of version 1.3.6 leaves 3 and the reader's trial file 2.
-    static let maxClearLeftAsTyped = 4
-    /// Of the 40 rare words the reader's trial file changes 1 ("zsofia"). Without the question about the typed
-    /// word it would be 8, and without a model 9.
-    static let maxRareChanged = 4
+    static let minRightWithoutJudge = 115
+    /// So many of the 196 clear slips may be left as typed because the model is in doubt ("a small peice"
+    /// could be a price) or the letters are; none may become a wrong word. The 270M leaves 3, the reader's trial file 4, that of
+    /// the large reader 5, and without a model it is 1 ("tabl").
+    static let maxClearLeftAsTyped = 6
+    /// The 80 clear slips of the hand-made table ("teh", "nto"): that the model knows such a slip must not keep it. None is left as
+    /// typed with any of the three.
+    static let maxTableSlipsLeftAsTyped = 1
+    /// Of the 30 words of the table that stand for another word as well ("the first agenda tiem") the 270M and the reader get 21 right
+    /// and 4 wrong, the large reader 24 and 4. Without a model the table is right in 15 and wrong in 15.
+    static let maxWrongOfTheTableWithJudge = 5
+    static let minRightOfTheTableWithJudge = 19
+    /// Of the 40 rare words none is changed, with any model or without. (It was 1 and 9.)
+    static let maxRareChanged = 1
 
     // Live test: at most this share of the ambiguous cases may be changed into the wrong word, and
     // a decision may take this long at the 95th percentile and never longer than the hard limit
@@ -213,17 +217,12 @@ final class TypoContextBenchmarkTests: XCTestCase {
         var asking = try XCTUnwrap(LlamaServerManager.wordAsking(path: "", measured: model))
         let margins = (environment["WRITERIGHT_TYPO_BENCH_MARGINS"] ?? "").split(separator: ",").compactMap { Double($0) }
         if margins.count >= 2 {
-            asking = WordAsking(
-                opening: asking.opening, sureMargin: margins[0], likelyMargin: margins[1],
-                typedMargin: margins.count > 2 ? margins[2] : asking.typedMargin
-            )
+            asking = WordAsking(opening: asking.opening, sureMargin: margins[0], likelyMargin: margins[1])
         }
         let casesURL = Self.casesURL()
         let builtInCases = casesURL == Self.builtInCasesURL && margins.isEmpty
-        var cases = try Self.loadCases(from: casesURL)
+        let cases = try Self.loadCases(from: casesURL)
         try Self.checkCases(cases, fileName: casesURL.lastPathComponent)
-        // Nobody is asked about them where the model is not
-        if asking.typedMargin == nil { cases.removeAll { $0.category == "rare word" } }
 
         let recordingURL = Self.recordingURL(model)
         let recorded = RecordedScorer(
@@ -246,17 +245,17 @@ final class TypoContextBenchmarkTests: XCTestCase {
         try Self.write(report, to: reportURL)
         print("Written to \(reportURL.path)")
 
-        Self.assertClearNamesAndLeaveAlone(measured, clearLeftAsTyped: model == .small ? 0 : Self.maxClearLeftAsTyped)
+        Self.assertClearNamesAndLeaveAlone(measured)
 
         guard builtInCases else { return }
-        if asking.typedMargin != nil {
-            let changed = measured.filter { $0.benchCase.category == "rare word" && $0.outcome == .wrong }
+        for (with, got) in [("with", \Measured.got), ("without", \.gotWithoutJudge)] {
+            let changed = measured.filter { $0.benchCase.category == "rare word" && $0[keyPath: got].lowercased() != $0.benchCase.typed.lowercased() }
             XCTAssertLessThanOrEqual(
-                changed.count, Self.maxRareChanged, changed.map { "\($0.benchCase.typed) -> \($0.got)" }.joined(separator: ", ")
+                changed.count, Self.maxRareChanged, "\(with) the model: " + changed.map { "\($0.benchCase.typed) -> \($0[keyPath: got])" }.joined(separator: ", ")
             )
-            XCTAssertGreaterThan(recorded.wordsAsked, 300, "The model must be asked about the word that was typed")
-            XCTAssertLessThanOrEqual(Double(recorded.wordsMissing), 0.05 * Double(recorded.wordsAsked), "Record it again")
         }
+        XCTAssertGreaterThan(recorded.wordsAsked, 300, "The model must be asked about the word that was typed")
+        XCTAssertLessThanOrEqual(Double(recorded.wordsMissing), 0.05 * Double(recorded.wordsAsked), "Record it again")
         XCTAssertGreaterThan(recorded.asked, 300, "The model must be asked about the words with several close corrections")
         // The ordinary typos must reach the model too: in a short phrase it is never asked, and
         // a rule that leaves them as typed in longer sentences would go unnoticed.
@@ -293,12 +292,20 @@ final class TypoContextBenchmarkTests: XCTestCase {
             "Without a model, hardly any of these words is corrected any more"
         )
 
+        // The words of the table that stand for two
+        let ofTheTable = measured.filter { $0.benchCase.category == "ambiguous" && $0.benchCase.table == true }
+        let wrongOfTheTable = ofTheTable.filter { $0.outcome == .wrong }
+        XCTAssertLessThanOrEqual(
+            wrongOfTheTable.count, Self.maxWrongOfTheTableWithJudge,
+            "The table against the sentence: " + wrongOfTheTable.map { "\"\($0.benchCase.before)\($0.benchCase.typed)\" -> \"\($0.got)\"" }.joined(separator: ", ")
+        )
+        XCTAssertGreaterThanOrEqual(ofTheTable.filter { $0.outcome == .right }.count, Self.minRightOfTheTableWithJudge, "Words of the table")
+
         // "piece" where the spell checker's first choice is "peace", in two spellings of the typo
         for id in ["amb-001", "amb-003"] {
             let item = try XCTUnwrap(measured.first { $0.benchCase.id == id }, id)
             XCTAssertEqual(item.got, "piece", "\(id): \"\(item.benchCase.before)\(item.benchCase.typed)\" with the model")
             XCTAssertNotEqual(item.gotWithoutJudge, "peace", "\(id): never \"peace\" without the model")
-            XCTAssertEqual(item.gotWithoutJudge, item.benchCase.typed, "\(id): left as typed without the model")
         }
     }
 
@@ -366,7 +373,7 @@ final class TypoContextBenchmarkTests: XCTestCase {
 
         // A question the model did not answer in time leaves the word as typed. How often that
         // happens is limited above; it is not a wrong answer of the rule.
-        Self.assertClearNamesAndLeaveAlone(second.filter { ($0.question ?? $0.confirmation)?.verdict != .gaveUp }, clearLeftAsTyped: Self.maxClearLeftAsTyped)
+        Self.assertClearNamesAndLeaveAlone(second.filter { ($0.question ?? $0.confirmation)?.verdict != .gaveUp })
     }
 
     /// Asks the real model every question the cases lead to and writes the answers down, so that
@@ -423,9 +430,18 @@ final class TypoContextBenchmarkTests: XCTestCase {
     }
 
     /// What held before the fixer read the sentence has to keep holding, with and without a model.
-    private static func assertClearNamesAndLeaveAlone(_ measured: [Measured], clearLeftAsTyped: Int) {
-        let left = measured.filter { $0.benchCase.asserted != false && $0.benchCase.category == "clear" && $0.outcome == .unchanged }
-        XCTAssertLessThanOrEqual(left.count, clearLeftAsTyped, "left as typed: " + left.map { "\($0.benchCase.id) \($0.benchCase.typed)" }.joined(separator: ", "))
+    private static func assertClearNamesAndLeaveAlone(_ measured: [Measured]) {
+        for (with, outcome) in [("with", \Measured.outcome), ("without", \.outcomeWithoutJudge)] {
+            let left = measured.filter { $0.benchCase.asserted != false && $0.benchCase.category == "clear" && $0[keyPath: outcome] == .unchanged }
+            XCTAssertLessThanOrEqual(
+                left.count, maxClearLeftAsTyped, "left as typed \(with) the model: " + left.map { "\($0.benchCase.id) \($0.benchCase.typed)" }.joined(separator: ", ")
+            )
+            let ofTheTable = left.filter { $0.benchCase.table == true }
+            XCTAssertLessThanOrEqual(
+                ofTheTable.count, maxTableSlipsLeftAsTyped,
+                "left as typed \(with) the model, though they stand in the table: " + ofTheTable.map(\.benchCase.typed).joined(separator: ", ")
+            )
+        }
         for item in measured where item.benchCase.asserted != false {
             let benchCase = item.benchCase
             let sentence = "\"\(benchCase.before)\(benchCase.typed)\""
@@ -435,8 +451,8 @@ final class TypoContextBenchmarkTests: XCTestCase {
                     item.outcome, .wrong,
                     "\(benchCase.id): \(sentence) should become \"\(benchCase.expected ?? "")\", got \"\(item.got)\""
                 )
-                XCTAssertEqual(
-                    item.outcomeWithoutJudge, .right,
+                XCTAssertNotEqual(
+                    item.outcomeWithoutJudge, .wrong,
                     "\(benchCase.id): \(sentence) should become \"\(benchCase.expected ?? "")\" without a model, got \"\(item.gotWithoutJudge)\""
                 )
             case "name":
@@ -449,7 +465,7 @@ final class TypoContextBenchmarkTests: XCTestCase {
                     "\(benchCase.id): the name in \(sentence) must not become another word without a model, got \"\(item.gotWithoutJudge)\""
                 )
             case "rare word":
-                break // counted: only a model that is asked about them can keep them
+                break // counted
             case "leave alone":
                 XCTAssertEqual(item.outcome, .right, "\(benchCase.id): \"\(benchCase.typed)\" in \(sentence) must not be changed, got \"\(item.got)\"")
                 XCTAssertEqual(

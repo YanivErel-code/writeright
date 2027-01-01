@@ -8,7 +8,8 @@ final class JudgeProbe: WordChoiceJudge {
     struct Asked {
         let candidates: [String]
         let textBefore: String
-        let typed: String
+        /// Nil when it was settled that it was a slip.
+        let typed: String?
         let verdict: WordChoiceVerdict
         let milliseconds: Double
     }
@@ -30,7 +31,7 @@ final class JudgeProbe: WordChoiceJudge {
         last = nil
     }
 
-    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String?) -> WordChoiceVerdict {
         let asked = time(candidates, textBefore, typed) { judge.choose(among: candidates, after: textBefore, insteadOf: typed) }
         all.append(asked)
         last = asked
@@ -43,7 +44,7 @@ final class JudgeProbe: WordChoiceJudge {
         return asked.verdict
     }
 
-    private func time(_ candidates: [String], _ textBefore: String, _ typed: String, _ ask: () -> WordChoiceVerdict) -> Asked {
+    private func time(_ candidates: [String], _ textBefore: String, _ typed: String?, _ ask: () -> WordChoiceVerdict) -> Asked {
         let start = DispatchTime.now().uptimeNanoseconds
         let verdict = ask()
         let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
@@ -59,7 +60,7 @@ final class ScriptedJudge: WordChoiceJudge {
         self.answer = answer
     }
 
-    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String?) -> WordChoiceVerdict {
         answer(candidates, textBefore)
     }
 }
@@ -252,9 +253,8 @@ final class RecordingScorer: NextWordScoring {
     /// Everything that could be asked about these words, also what the rule of today does not ask, so that
     /// the recording can be replayed with another one.
     func recordWords(of asked: [JudgeProbe.Asked], deadline: DispatchTime) {
-        guard asking.typedMargin != nil else { return }
         for question in asked where question.verdict != .unavailable {
-            for word in question.candidates + [question.typed]
+            for word in question.candidates + [question.typed].compactMap({ $0 })
             where words[JudgeRecording.key(text: question.textBefore, candidates: [word])] == nil {
                 _ = wordLogProbability(of: word, after: question.textBefore, deadline: deadline)
             }

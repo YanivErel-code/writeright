@@ -143,7 +143,6 @@ final class MeasuredModelTests: XCTestCase {
         XCTAssertEqual(way(largeReader, nil), .inReplyOfTheLargeReader)
         // The two are asked in the same way; how far ahead a word has to be is for each to say
         XCTAssertEqual(WordAsking.inReplyOfTheLargeReader.opening, WordAsking.inReply.opening)
-        XCTAssertNotNil(WordAsking.inReplyOfTheLargeReader.typedMargin)
         XCTAssertNil(way("mine.gguf", nil))
     }
 

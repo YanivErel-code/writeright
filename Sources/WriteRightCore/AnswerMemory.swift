@@ -113,7 +113,7 @@ public final class RememberingWordJudge: WordChoiceJudge {
     private struct Question: Hashable {
         let candidates: [String]
         let textBefore: String
-        let typed: String
+        let typed: String?
     }
 
     private let judge: WordChoiceJudge
@@ -127,7 +127,7 @@ public final class RememberingWordJudge: WordChoiceJudge {
         self.server = server
     }
 
-    public func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+    public func choose(among candidates: [String], after textBefore: String, insteadOf typed: String?) -> WordChoiceVerdict {
         answer(to: Question(candidates: candidates, textBefore: textBefore, typed: typed)) {
             judge.choose(among: candidates, after: textBefore, insteadOf: typed)
         }
