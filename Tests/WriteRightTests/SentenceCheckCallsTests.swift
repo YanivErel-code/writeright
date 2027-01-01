@@ -133,6 +133,23 @@ final class SentenceCheckCallsTests: XCTestCase {
         ])
     }
 
+    /// README: no typing times are taken while a password field has the keys or an app is paused.
+    ///
+    /// Fails without: each of the ways out, and with a time taken in front of them.
+    func testNoTypingTimesWherePasswordsAreTyped() throws {
+        let waysOut = (from: "func decide(on event: CGEvent", to: "learner.noteKeyDown(event, buffer: buffer")
+        try hold(from: waysOut.from, to: waysOut.to, [
+            ("guard settings.isEnabled else {\n            return .pass\n        }", "times are taken while WriteRight is switched off"),
+            ("if settings.isAppIgnored(activeBundleId) {\n            return .pass\n        }", "times are taken in a paused app"),
+            ("if IsSecureEventInputEnabled() {", "times are taken in a password field"),
+            ("noteStandingSkip(.secureInput)\n            return .pass\n        }", "times are taken in a password field"),
+        ])
+        let code = try RepositoryFiles.code(of: Self.app)
+        let front = try XCTUnwrap(RepositoryFiles.part(of: code, from: waysOut.from, to: waysOut.to))
+        XCTAssertFalse(front.contains("rhythm"), "a time is taken before it is known whether it may be")
+        XCTAssertEqual(code.components(separatedBy: "rhythm.keyPressed(").count, 2, "times are taken in one place only")
+    }
+
     /// The signs wait as long as this writer needs from one word to the next. `WritingRhythm` holds the times.
     ///
     /// Fails without: each of the lines below.
@@ -141,7 +158,7 @@ final class SentenceCheckCallsTests: XCTestCase {
         try hold(from: "learner.noteKeyDown(event, buffer: buffer", to: "if mayAct && keyCode == 49", [
             ("""
                         giveUpCheck()
-                        rhythm.keyPressed(isSpace: keyCode == 49, at: ProcessInfo.processInfo.systemUptime)
+                        rhythm.keyPressed(isSpace: keyCode == 49, at: WritingRhythm.time(ofEvent: event.timestamp))
                     } else {
                         rhythm.interrupted()
                     }

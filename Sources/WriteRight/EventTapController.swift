@@ -446,7 +446,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             // The sentence the model may be working on is an older one now. Before anything else: the
             // word this key finishes may need the model too, and never waits behind a sentence.
             giveUpCheck()
-            rhythm.keyPressed(isSpace: keyCode == 49, at: ProcessInfo.processInfo.systemUptime)
+            rhythm.keyPressed(isSpace: keyCode == 49, at: WritingRhythm.time(ofEvent: event.timestamp))
         } else {
             rhythm.interrupted()
         }

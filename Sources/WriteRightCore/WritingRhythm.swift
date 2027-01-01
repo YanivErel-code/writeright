@@ -16,6 +16,9 @@ public struct WritingRhythm: Equatable, Sendable {
     static let longest: TimeInterval = 0.42
     /// Whoever takes longer has stopped to think, or left the desk.
     static let pause: TimeInterval = 2
+    /// No hand is as fast as this: a program is typing, a text expander or a remote control. (Of 2.7 million times
+    /// that people needed, 13 in 10,000 were shorter.)
+    static let fastestHand: TimeInterval = 0.025
     /// The part of the times that lies below the quiet time. In the other 6 of 100 the signs come up and
     /// go again with the next key.
     static let share = 0.94
@@ -30,7 +33,7 @@ public struct WritingRhythm: Equatable, Sendable {
 
     /// A key that puts a character into the text or takes one out.
     public mutating func keyPressed(isSpace: Bool, at now: TimeInterval) {
-        if let wordEnded, now - wordEnded <= Self.pause {
+        if let wordEnded, (Self.fastestHand...Self.pause).contains(now - wordEnded) {
             gaps.append(now - wordEnded)
             if gaps.count > Self.kept { gaps.removeFirst() }
         }
@@ -43,6 +46,14 @@ public struct WritingRhythm: Equatable, Sendable {
     /// next key says nothing then.
     public mutating func interrupted() {
         wordEnded = nil
+    }
+
+    /// When the key of an event was pressed: the event has it in nanoseconds since the Mac was started. An app that
+    /// is busy, or waits for another one, is handed a key later than that, and a fast writer would look slow. An
+    /// event without a time of its own, as a program may send it, counts from `now`.
+    public static func time(ofEvent nanoseconds: UInt64, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval {
+        let pressed = TimeInterval(nanoseconds) / 1_000_000_000
+        return (now - 10...now).contains(pressed) ? pressed : now
     }
 
     /// How long nothing has to follow a word until it counts as a pause.

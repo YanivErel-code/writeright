@@ -57,6 +57,29 @@ final class WritingRhythmTests: XCTestCase {
         XCTAssertEqual(rhythm.quietTime, 0.2, accuracy: 1e-6)
     }
 
+    /// A program that types a text for somebody, with a thousandth of a second between its keys.
+    ///
+    /// Fails without: `fastestHand`.
+    func testTheKeysOfAProgramAreNotThePersonsRhythm() {
+        var rhythm = WritingRhythm()
+        write(Array(repeating: 0.3, count: 40), &rhythm)
+        for k in 0..<400 { rhythm.keyPressed(isSpace: k % 5 == 4, at: 100 + 0.001 * Double(k)) }
+        XCTAssertEqual(rhythm.gaps.count, 40)
+        XCTAssertEqual(rhythm.quietTime, 0.3, accuracy: 1e-6)
+    }
+
+    /// Fails without: the time of the event, and the ways out for one that has none.
+    func testAKeyIsPressedWhenItsEventSays() {
+        XCTAssertEqual(WritingRhythm.time(ofEvent: 99_750_000_000, now: 100), 99.75, accuracy: 1e-9)
+        XCTAssertEqual(WritingRhythm.time(ofEvent: 100_000_000_000, now: 100), 100)
+        for odd in [0, 89_000_000_000, 101_000_000_000, UInt64.max] { XCTAssertEqual(WritingRhythm.time(ofEvent: odd, now: 100), 100) }
+        // Two keys that were handed over together, after something else had kept the app busy
+        var rhythm = WritingRhythm()
+        rhythm.keyPressed(isSpace: true, at: WritingRhythm.time(ofEvent: 99_500_000_000, now: 99.9))
+        rhythm.keyPressed(isSpace: false, at: WritingRhythm.time(ofEvent: 99_700_000_000, now: 99.9))
+        XCTAssertEqual(try XCTUnwrap(rhythm.gaps.first), 0.2, accuracy: 1e-9)
+    }
+
     /// Fails without: each of the rules about what a time between two words is.
     func testWhatIsNoTimeBetweenTwoWords() {
         func gaps(_ keys: (inout WritingRhythm) -> Void) -> [TimeInterval] {
