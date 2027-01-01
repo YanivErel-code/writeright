@@ -21,7 +21,7 @@ public enum CompanyNames {
         .flatMap(names(in:)).sorted { $0.first!.isLetter == $1.first!.isLetter ? $0.caseInsensitiveCompare($1) == .orderedAscending : $0.first!.isLetter }
 
     /// What the Dictionary tab says about them.
-    public static let summary = "WriteRight knows \(all.count.formatted()) names of companies and products, and does not turn them into other words."
+    public static let summary = "WriteRight knows \(all.count.formatted()) names of companies and products, and leaves them alone where they can be the name."
 
     static let unlikeAnyWord = Set(names(in: unlikeAnyWordAsWritten).map(PersonalWords.dictionaryForm(of:)))
     static let thatAreWords = Set(names(in: thatAreWordsAsWritten).map(PersonalWords.dictionaryForm(of:)))

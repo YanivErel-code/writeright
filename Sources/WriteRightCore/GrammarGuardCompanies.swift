@@ -147,6 +147,21 @@ extension GrammarGuardData {
                 "card", "cards"],
         "ge": ["app", "stock", "shares", "employee", "employees", "ceo"],
         "ea": ["app", "account", "store", "stock", "ceo"],
+        // "our mobil app", "the chanel link", "we bilt apps", "i wii email you"
+        "mobil": ["stock", "shares", "rewards", "gift"],
+        "chanel": ["store", "stores", "outlet", "gift", "stock", "ceo"],
+        "bilt": ["card", "cards", "rewards", "app", "account"],
+        "automattic": ["stock", "shares", "employee", "employees", "ceo"],
+        "gett": ["app", "driver", "drivers", "account"],
+        "clal": ["insurance", "stock", "shares"],
+        "productiv": ["app", "dashboard", "login"],
+        "gree": ["stock", "shares", "ceo"],
+        "wii": ["store"],
+        "tock": ["app", "account"],
+        "kong": ["api", "plugin", "dashboard"],
+        "saks": ["card", "store", "stores", "outlet", "gift", "stock"],
+        "nio": ["stock", "shares", "app", "ceo"],
+        "noom": ["app", "account", "subscription", "membership"],
     ]
 
     /// In front of a company: "paid with chase", "we use slack", "have you tried wish".
@@ -172,6 +187,7 @@ extension GrammarGuardData {
     static let wordsACompanyIsASlipOf: Set<String> = [
         "like", "next", "need", "needs", "want", "know", "make", "take", "time", "back", "here", "help", "good", "last", "most", "much", "more",
         "come", "came", "give", "gave", "going", "really", "right", "think", "thing", "where", "these", "those", "some", "same", "well",
-        "went", "work",
+        "went", "work", "again", "down", "tell", "shall", "start", "chance", "case", "mind", "call", "voice", "lunch", "book", "room", "best",
+        "safe", "sent", "team",
     ]
 }

@@ -99,6 +99,10 @@ final class GrammarGuardCompaniesTests: XCTestCase {
         assertRepaired([
             ("salt amd pepper", "salt and pepper"), ("turn to chanel five", "turn to channel five"), ("it is bilt to last", "it is built to last"),
             ("read the lyrica of it", "read the lyrics of it"),
+            ("our mobil app is slow", "our mobile app is slow"), ("open the chanel link", "open the channel link"),
+            ("how kong will it take", "how long will it take"), ("i wii email you", "i will email you"), ("we bilt apps for years", "we built apps for years"),
+            ("is the shop still opel", "is the shop still open"), ("have you eaton already", "have you eaten already"),
+            ("please sit dawn", "please sit down"), ("dell me when you are ready", "tell me when you are ready"),
         ])
     }
 
