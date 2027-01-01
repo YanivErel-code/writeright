@@ -51,6 +51,9 @@ public struct CheckPace: Equatable, Sendable {
     /// before: there is nothing to ask ahead.
     public static let afterMove = CheckPace(ask: 0.35, show: 0.35)
 
+    /// Whether a key that writes set this pace, and not a click or a move.
+    public var isOfWriting: Bool { ![.afterClick, .afterAppSwitch, .afterPaste, .afterMove].contains(self) }
+
     /// The pace after a character was typed.
     /// - Parameter quietTime: how long nothing has to follow a word until it counts as a pause
     ///   (`WritingRhythm`).

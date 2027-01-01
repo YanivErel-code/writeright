@@ -14,6 +14,11 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 **What the update does.** There is nothing to choose. The full version goes on with the model inside it, also where the smaller model of 1.3.7 was downloaded, or where the Lite version had loaded the larger one before. If you want the larger one again, take it from the list in Settings, and it stays. The Lite version keeps the model it has, and Settings offers the small one. A model that was downloaded is never deleted: it is in the folder `~/Library/Application Support/WriteRight/models`.
 
+**Less memory beside that.**
+
+- The model's process kept room for texts twice as long as the longest one it is ever given. Without that it takes 110 MB less, with either model, and the suggestions are the same to the letter.
+- When nobody has written for ten minutes, the small model is given back: about 130 MB are left of 510 (80 MB in the column **Memory**). The first key after that loads it again, in 0.1 to 0.2 seconds on an M4 Max, and it is there before the first word is finished. In more than 200 tries no correction came too late for that, also with a busy Mac.
+
 **Sentences in another script are not given to the model any more.** In a paragraph with a sentence in Hebrew, Russian or Japanese a small model loses its way, and then the English sentences beside it get no corrections either. Now those are checked by themselves, and the other ones stay as they are, as before.
 
 ## 1.3.7

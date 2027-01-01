@@ -34,6 +34,8 @@ final class ModelStartTests: XCTestCase {
         for my $i (0 .. $#ARGV - 1) { $port = $ARGV[$i + 1] if $ARGV[$i] eq '--port'; }
         my $server = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => $port, Listen => 5, ReuseAddr => 1) or exit 3;
         while (my $client = $server->accept) {
+            my $first = <$client>;
+            if (defined($first) && open(my $asked, '>>', '\(log).asked')) { print $asked $first; close $asked; }
             while (defined(my $line = <$client>)) { last if $line =~ /^\\r?\\n$/; }
             my $body = '{"status":"ok"}';
             print $client "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\nContent-Length: " . length($body) . "\\r\\nConnection: close\\r\\n\\r\\n" . $body;
@@ -50,6 +52,12 @@ final class ModelStartTests: XCTestCase {
         /// The models that were started so far.
         var models: [String] {
             starts.compactMap { start in start.range(of: #"(?<=-m ).*?\.gguf(?= )"#, options: .regularExpression).map { String(start[$0]) } }
+        }
+
+        /// What the server was asked so far, but for the health checks.
+        var asked: [String] {
+            ((try? String(contentsOfFile: log + ".asked", encoding: .utf8)) ?? "")
+                .split(whereSeparator: \.isNewline).map(String.init).filter { !$0.contains("/health") }
         }
 
         /// The setting for the graphics processor and the argument list of every start so far.
@@ -134,6 +142,36 @@ final class ModelStartTests: XCTestCase {
         // The server of a reader would keep every sentence, up to 8 GB
         for reader in MeasuredModel.allCases.filter(\.isReader) { XCTAssertTrue(arguments(reader).contains("--cache-ram 0"), "\(reader)") }
         for other in [nil, .small, .larger] as [MeasuredModel?] { XCTAssertFalse(arguments(other).contains("--cache-ram")) }
+    }
+
+    /// Fails without: half the room for a reader, whose questions are nothing but the text. A model that gets instructions and
+    /// examples in front of it keeps all of it.
+    func testAReaderGetsNoMoreRoomThanItsTextsNeed() {
+        func room(_ measured: MeasuredModel?) -> String? {
+            let arguments = LlamaServerManager.serverArguments(modelPath: "/m.gguf", port: 1234, device: .graphicsProcessor, measured: measured)
+            return arguments.firstIndex(of: "-c").map { arguments[$0 + 1] }
+        }
+        for reader in MeasuredModel.allCases.filter(\.isReader) { XCTAssertEqual(room(reader), "1024", "\(reader)") }
+        for other in [nil, .small, .larger] as [MeasuredModel?] { XCTAssertEqual(room(other), "2048") }
+        // The longest reply there can be, and a text as long as that
+        XCTAssertGreaterThanOrEqual(LlamaServerManager.contextOfAReader, 2 * LocalGrammarLLM.tokenLimit(for: String(repeating: "a", count: 1_500)))
+    }
+
+    /// Fails without: the rest after which a server lets go of its model, and only the one that is back soon enough.
+    func testTheServerOfTheSmallReaderSleepsWhenNobodyWrites() {
+        func rest(_ measured: MeasuredModel?) -> String? {
+            let arguments = LlamaServerManager.serverArguments(modelPath: "/m.gguf", port: 1234, device: .graphicsProcessor, measured: measured)
+            return arguments.firstIndex(of: "--sleep-idle-seconds").map { arguments[$0 + 1] }
+        }
+        XCTAssertEqual(rest(.compactReader), "600")
+        for other in [nil, .small, .larger, .reader, .largeReader] as [MeasuredModel?] { XCTAssertNil(rest(other)) }
+    }
+
+    /// Fails without: the last sentence only for a model that has a smaller one beside it.
+    func testOnTheMainProcessorOnlyTheLargerModelIsToldOfASmallerOne() {
+        func note(_ file: String) -> String { LlamaServerManager.mainProcessorNote(modelPath: "/models/" + file) }
+        XCTAssertTrue(note(largeReader).hasSuffix("The smaller model in Settings is faster."))
+        for file in [compactReader, small, "my-own-model.gguf"] { XCTAssertTrue(note(file).hasSuffix("A check takes several times as long there."), file) }
     }
 
     func testEnvironmentIsMinimalAndLeavesTheGraphicsProcessorAloneOnTheMainOne() {
@@ -291,6 +329,78 @@ final class ModelStartTests: XCTestCase {
         XCTAssertEqual(stand.starts.count, 1)
     }
 
+    // MARK: - A rest
+
+    /// The clock of these tests: so long after the start.
+    private func after(_ seconds: Double) -> ContinuousClock.Instant { .now + .seconds(seconds) }
+
+    /// Fails without: the question with the first key after a rest, and with every key of a long text, one every few minutes.
+    @MainActor
+    func testTheFirstKeyAfterARestWakesTheServer() async throws {
+        let stand = try makeStand(graphics: .serves, main: .serves), manager = stand.manager
+        func asked(_ count: Int) async throws -> [String] {
+            for _ in 0..<100 where stand.asked.count < count { try await Task.sleep(nanoseconds: 20_000_000) }
+            return stand.asked
+        }
+        manager.recognise = { _ in .compactReader }
+        await manager.ensureRunning()
+        let quarter = LlamaServerManager.restBeforeSleep / 4
+        manager.stayAwake(isWriting: true, settings: nil, now: after(1))
+        manager.stayAwake(isWriting: false, settings: nil, now: after(5_000))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(stand.asked, [], "not right after the start, and not with a click")
+        manager.stayAwake(isWriting: true, settings: nil, now: after(5_000))
+        let first = try await asked(1)
+        XCTAssertEqual(first, ["GET /lora-adapters HTTP/1.1"])
+        manager.stayAwake(isWriting: true, settings: nil, now: after(5_000 + quarter / 2))
+        manager.stayAwake(isWriting: true, settings: nil, now: after(5_001 + quarter))
+        let second = try await asked(2)
+        XCTAssertEqual(second.count, 2, "somebody is still writing")
+        XCTAssertEqual(stand.starts.count, 1)
+
+        // A server that does not sleep is left alone
+        manager.recognise = { _ in .largeReader }
+        manager.stop()
+        await manager.ensureRunning()
+        manager.stayAwake(isWriting: true, settings: nil, now: after(5_000))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(stand.asked.count, 2)
+    }
+
+    /// The app was replaced by another version, or the file was deleted, while the server slept. It opens the file when it wakes up, and
+    /// would end. (One that is awake goes on with what it has: `testWhenTheAppIsReplacedWhileItRuns`.)
+    ///
+    /// Fails without: the look at the file after a rest, with a click too, and the new start.
+    @MainActor
+    func testWhenItsFileIsGoneAfterARestTheServerIsStartedWithTheOneThatIsThere() async throws {
+        for isWriting in [true, false] {
+            let copy = try makeCopy(), old = try put(compactReader, in: copy.resources)
+            try await copy.begin(recognise: { _ in .compactReader })
+            copy.manager.stayAwake(isWriting: isWriting, settings: copy.settings, now: after(5_000))
+            XCTAssertTrue(copy.manager.isServing, "the file is the same")
+            try FileManager.default.removeItem(atPath: old)
+            let new = try put("writeright-of-the-next-version.gguf", in: copy.resources)
+            // (the key above counts)
+            copy.manager.stayAwake(isWriting: isWriting, settings: copy.settings, now: after(isWriting ? 5_500 : 500))
+            XCTAssertTrue(copy.manager.isServing, "it is awake")
+            copy.manager.stayAwake(isWriting: isWriting, settings: copy.settings, now: after(20_000))
+            XCTAssertFalse(copy.manager.isServing)
+            for _ in 0..<400 where !copy.manager.isServing { try await Task.sleep(nanoseconds: 20_000_000) }
+            copy.assertUses(new)
+        }
+    }
+
+    /// Fails without: the app saying that somebody is there, with every key and with the shortcut.
+    func testTheAppSaysWhenSomebodyWrites() throws {
+        let app = try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift")
+        let look = try XCTUnwrap(RepositoryFiles.part(of: app, from: "public func inspectFocusedField(", to: "sentenceCheck.begin("))
+        XCTAssertTrue(look.contains("llamaManager.stayAwake(isWriting: pace.isOfWriting, settings: settings)"))
+        let shortcut = try XCTUnwrap(RepositoryFiles.part(of: app, from: "private func runImmediateFix(", to: "proofreadText(text)"))
+        XCTAssertTrue(shortcut.contains("llamaManager.stayAwake(isWriting: true, settings: settings)"))
+        for pace in [CheckPace.insideWord, .after(typed: " ", quietTime: 0.2), .after(typed: ".", quietTime: 0.3)] { XCTAssertTrue(pace.isOfWriting) }
+        for pace in [CheckPace.afterClick, .afterAppSwitch, .afterPaste, .afterMove] { XCTAssertFalse(pace.isOfWriting) }
+    }
+
     // MARK: - Another model
 
     /// Settings say it twice when a download is done: the download loads its model, and so does the change of the chosen one.
@@ -341,7 +451,9 @@ final class ModelStartTests: XCTestCase {
         /// - Parameters:
         ///   - download: what a copy without a model loads, when somebody says yes to it.
         ///   - watch: called with every state of the server.
-        func begin(download: DownloadableModelSpec? = nil, watch: ((LlamaServerState) -> Void)? = nil) async throws {
+        func begin(
+            download: DownloadableModelSpec? = nil, recognise: (@Sendable (String) -> MeasuredModel?)? = nil, watch: ((LlamaServerState) -> Void)? = nil
+        ) async throws {
             manager?.stop()
             settings = AppSettings(defaults: defaults, resources: resources, models: models)
             manager = LlamaServerManager(
@@ -350,6 +462,7 @@ final class ModelStartTests: XCTestCase {
                 otherInstalledModels: { [resources, models] in LlamaServerManager.bundledAndDownloadedModels(resources: resources, models: models) }
             )
             manager.confirmModelDownload = { download != nil }
+            if let recognise { manager.recognise = recognise }
             let watching = manager.$state.removeDuplicates().dropFirst().sink { watch?($0) }
             defer { watching.cancel() }
             await manager.ensureReady(engineMode: settings.engineMode, settings: settings, downloader: ModelDownloader(modelsDirectory: models))

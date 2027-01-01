@@ -128,6 +128,9 @@ public enum GrammarProofreader {
             self.latencyMs = latencyMs
             self.pieces = pieces
         }
+
+        /// For a text that is too long for the server. The same as a reply that was cut off: it stays as it was typed.
+        static func withoutRoom(latencyMs: Int) -> Answer { Answer(content: "", finishReason: "length", latencyMs: latencyMs) }
     }
 
     /// The questions the pipeline asks the check. The app uses `Gate.grammarGuard`; a test

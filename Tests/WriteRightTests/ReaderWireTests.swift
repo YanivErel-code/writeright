@@ -70,6 +70,36 @@ final class ReaderWireTests: XCTestCase {
         }
     }
 
+    /// A text with more tokens than the server has room for: it stays as it was typed, like one whose reply was cut off. Any other
+    /// refusal is a failure as before.
+    ///
+    /// Fails without: the look at why the server refused, in either way of asking. (The whole check failed, the other paragraphs of the
+    /// text with it.)
+    func testATextThatIsTooLongForTheServerIsNoFailure() async throws {
+        let prompt = StubServer.json(#"{"prompt":"<user>teh lake is cold</user>"}"#)
+        func refusal(_ type: String) -> String {
+            StubServer.json(#"{"error":{"code":400,"message":"no","type":"\#(type)","n_prompt_tokens":1200,"n_ctx":1024}}"#)
+                .replacingOccurrences(of: "200 OK", with: "400 Bad Request")
+        }
+        func inOnePiece(_ server: StubServer) async throws -> GrammarProofreader.Answer {
+            try await LocalGrammarLLM().reply(to: "teh lake is cold", port: server.port, apiKey: "key-1", includeFewShot: false, plainly: true)
+        }
+        let (result, pieces) = try await ask(.measuredModel(.reader), StubServer(prompt, refusal("exceed_context_size_error")))
+        XCTAssertNil(result)
+        XCTAssertNil(pieces)
+        let answer = try await inOnePiece(StubServer(refusal("exceed_context_size_error")))
+        XCTAssertEqual(answer.finishReason, "length")
+        XCTAssertNil(GrammarProofreader.usableText(of: answer, sent: "teh lake is cold"))
+        do {
+            _ = try await ask(.measuredModel(.reader), StubServer(prompt, refusal("invalid_request_error")))
+            XCTFail("taken for an answer")
+        } catch LocalGrammarLLMError.badHTTPStatus(400) {}
+        do {
+            _ = try await inOnePiece(StubServer(refusal("invalid_request_error")))
+            XCTFail("taken for an answer")
+        } catch LocalGrammarLLMError.badHTTPStatus(400) {}
+    }
+
     /// Fails without: an answer of the reader being kept like any other, and not for another model.
     @MainActor
     func testWhatTheReaderAnsweredIsNotAskedAgain() async throws {

@@ -84,6 +84,9 @@ public final class LocalGrammarLLM {
         guard let http = response as? HTTPURLResponse else {
             throw LocalGrammarLLMError.invalidResponse
         }
+        if http.statusCode == 400, Self.isTooLong(data) {
+            return .withoutRoom(latencyMs: max(1, Int(Date().timeIntervalSince(start) * 1000)))
+        }
         guard (200...299).contains(http.statusCode) else {
             throw LocalGrammarLLMError.badHTTPStatus(http.statusCode)
         }
@@ -169,6 +172,16 @@ public final class LocalGrammarLLM {
         messages.append(["role": "user", "content": "<text_to_proofread>\(text)</text_to_proofread>"])
 
         return messages
+    }
+
+    /// Whether the server refused a text because it has more tokens than there is room for (`LlamaServerManager.contextOfAReader`).
+    /// That is no failure: nothing is the matter with the server, or with the other paragraphs of the text.
+    static func isTooLong(_ body: Data) -> Bool {
+        struct Refusal: Decodable {
+            struct Problem: Decodable { let type: String? }
+            let error: Problem
+        }
+        return (try? JSONDecoder().decode(Refusal.self, from: body))?.error.type == "exceed_context_size_error"
     }
 
     /// The most tokens a reply to `text` may have: room for the text twice over.

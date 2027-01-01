@@ -118,6 +118,11 @@ public final class LlamaServerManager: ObservableObject {
     private var process: Process?
     private var runningModelPath: String?
     private var startGeneration: Int = 0
+    /// When the server was last told to stay awake (`stayAwake`), or started. On a clock that goes on while the Mac sleeps, as the
+    /// server's does.
+    private var toldToStayAwakeAt = ContinuousClock.now
+    /// The file the server was started with, to tell whether the same one is there when it wakes up.
+    private var loadedFile: LoadedFile?
     private var stderrBuffer: String = ""
 
     /// How long one start may take while its process is alive (one that has ended is noticed at
@@ -338,7 +343,7 @@ public final class LlamaServerManager: ObservableObject {
             "-m", modelPath,
             "--host", "127.0.0.1",
             "--port", String(port),
-            "-c", "2048",
+            "-c", String(measured?.isReader == true ? contextOfAReader : 2048),
             "-np", "1",
             "--no-webui",
             "--no-slots",
@@ -351,6 +356,7 @@ public final class LlamaServerManager: ObservableObject {
         ]
         if measured != nil { arguments += guessingAhead }
         if measured?.isReader == true { arguments += keepingNoEarlierText }
+        if sleeps(measured) { arguments += ["--sleep-idle-seconds", String(Int(restBeforeSleep))] }
         switch device {
         case .graphicsProcessor: arguments += ["-ngl", "99"]
         // Not "-ngl 0", which leaves the graphics processor in use for parts of the work.
@@ -377,6 +383,30 @@ public final class LlamaServerManager: ObservableObject {
     /// 950 MB, and never helped. (With the other models every question begins with the same
     /// instructions, and it helps when a question about a word came in between.)
     nonisolated static let keepingNoEarlierText = ["--cache-ram", "0"]
+
+    /// How many tokens of text and reply together the server of a reader keeps room for. It takes all of the memory at the
+    /// start, whether it is ever used or not: 112 KB a token with 28 layers, so 112 MB less than with 2048.
+    ///
+    /// Nothing is lost by it. A reply has at most 512 tokens (`LocalGrammarLLM.tokenLimit`), one that is cut off there is
+    /// never offered, and the text in front of it is about as long. The longest text of the shortcut (1,500 characters)
+    /// takes some 370 tokens in English and its reply as many: 70 such texts got the same answers to the last letter. A
+    /// text in another script can have more than there is room for. It is not sent (`TextPart`), and where the server
+    /// does refuse one, it stays as it was typed (`LocalGrammarLLM.isTooLong`). (Every other model gets instructions
+    /// and examples in front of the text, and keeps 2048.)
+    nonisolated static let contextOfAReader = 1024
+
+    /// When nobody has asked anything for this long, the server of the small reader lets go of the model and of all it keeps for it: of
+    /// 510 MB some 130 are left. The next question loads the model again. That took 0.1 to 0.2 s on an M4 Max, in each of more
+    /// than 200 times: after two seconds and after minutes, with the graphics processor busy, on the main processor, and with
+    /// a file that macOS had to read from the disk again. It begins with the first key (`stayAwake`), and no question about the first
+    /// word behind it came later than its 80 ms, also where that word had only two or three letters.
+    ///
+    /// People read and think for minutes between two sentences. That is no rest: the model is there then.
+    nonisolated static let restBeforeSleep: TimeInterval = 600
+
+    /// Not the 1.7B: it takes 0.23 s to load on the same Mac, and when the first word was finished 150 ms after the first key, nine of
+    /// ten questions about it came too late. Whoever chose that one chose it for what it finds.
+    nonisolated static func sleeps(_ measured: MeasuredModel?) -> Bool { measured == .compactReader }
 
     /// A minimal environment built from scratch: llama-server reads LLAMA_ARG_* and LLAMA_API_KEY
     /// from its environment, so values the user set for their own llama.cpp (or DYLD_* variables)
@@ -468,6 +498,8 @@ public final class LlamaServerManager: ObservableObject {
             try proc.run()
             self.process = proc
             self.runningModelPath = modelPath
+            loadedFile = LoadedFile(atPath: modelPath)
+            toldToStayAwakeAt = .now
             writePidFile(pid: proc.processIdentifier)
         } catch {
             apiKey = ""
@@ -565,6 +597,44 @@ public final class LlamaServerManager: ObservableObject {
             }
         }
         removePidFile()
+    }
+
+    private struct LoadedFile: Equatable {
+        let number: Int?, bytes: Int?, changed: Date?
+
+        init(atPath path: String) {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+            number = attributes?[.systemFileNumber] as? Int
+            bytes = attributes?[.size] as? Int
+            changed = attributes?[.modificationDate] as? Date
+        }
+    }
+
+    /// Somebody writes or looks at a text, and the server may be asleep (`restBeforeSleep`).
+    ///
+    /// With the first key after a rest it is woken, and then told every few minutes that somebody is there, as long as keys
+    /// come. It gets a question that needs no model and holds no text, and nobody waits for the answer. (Not every question will do:
+    /// after "/tokenize" it wakes up, but goes back to sleep as if nobody had asked.) Somebody who only clicks is reading: a
+    /// question about a text that stands there wakes it by itself.
+    ///
+    /// A server that is awake goes on with the file it has open, whatever happens to it. One that wakes up opens it again, and ends
+    /// when it is gone: the app was replaced by another version in the meantime, or the file was deleted. Then it is started
+    /// anew, with the model that is there now.
+    /// - Parameter isWriting: false for a click, a paste, or another app that came to the front.
+    public func stayAwake(isWriting: Bool, settings: AppSettings?, now: ContinuousClock.Instant = .now) {
+        guard isServing, Self.sleeps(measuredModel) else { return }
+        let rest = now - toldToStayAwakeAt
+        if rest >= .seconds(Self.restBeforeSleep), LoadedFile(atPath: modelPath) != loadedFile {
+            stop()
+            announceStart(engineMode: .localGGUF)
+            Task { await ensureReady(engineMode: .localGGUF, settings: settings) }
+            return
+        }
+        guard isWriting, rest >= .seconds(Self.restBeforeSleep / 4), let url = URL(string: "http://127.0.0.1:\(port)/lora-adapters") else { return }
+        toldToStayAwakeAt = now
+        var question = URLRequest(url: url)
+        question.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        session.dataTask(with: question).resume()
     }
 
     /// The server process ended on its own (crash, killed, out of memory).

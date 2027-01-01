@@ -906,6 +906,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         // Without the permission nothing is read, even where macOS would still answer until WriteRight
         // is quit.
         guard isAccessibilityGranted, settings.isEnabled, settings.floatingGrammarPill, llamaManager.state.isReady else { return }
+        llamaManager.stayAwake(isWriting: pace.isOfWriting, settings: settings)
 
         let typed = buffer.text
         // Read now, not when the check runs: Option-Tab may be pressed in between, and what it
@@ -1186,6 +1187,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             return
         }
         giveUpCheck()
+        llamaManager.stayAwake(isWriting: true, settings: settings)
         // Every way this ends takes the message away or puts another one in its place
         floatingPill.showToast("Checking…", style: .working, near: context, duration: GivableReply.longestReply)
 

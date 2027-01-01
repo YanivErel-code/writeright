@@ -61,6 +61,13 @@ public final class GivableReply: Sendable {
         // However this ends, nothing is left running: not when the task is cancelled, and not when
         // the reply is not what it should be.
         defer { bytes.task.cancel() }
+        if (response as? HTTPURLResponse)?.statusCode == 400 {
+            var body = Data()
+            for try await byte in bytes { body.append(byte) }
+            if LocalGrammarLLM.isTooLong(body) {
+                return .withoutRoom(latencyMs: max(1, Int(Date().timeIntervalSince(start) * 1000)))
+            }
+        }
         try Self.checkStatus(of: response)
 
         var parts = Parts()
