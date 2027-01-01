@@ -5,6 +5,11 @@ import WriteRightCore
 struct DictionaryTab: View {
     @ObservedObject var settings: AppSettings
     @State private var newWordText: String = ""
+    @State private var showsCompanies = false
+    @State private var companySearch: String = ""
+    /// Kept, so that the list is gone through once for each letter of the search and not for everything else that is drawn.
+    /// Nil while the section is closed.
+    @State private var companies: [String]?
 
     /// The words added by hand and the ones that came with the app.
     private var words: [String] {
@@ -79,8 +84,49 @@ struct DictionaryTab: View {
                     }
                 }
             }
+
+            Section("Company Names") {
+                DisclosureGroup(isExpanded: $showsCompanies) {
+                    companyList
+                } label: {
+                    Text(CompanyNames.summary)
+                }
+                .onChange(of: showsCompanies) { _, _ in findCompanies() }
+            }
         }
         .formStyle(.grouped)
+    }
+
+    /// The names that came with the app, to look through or to search. Only the rows in sight are made: there are thousands.
+    private var companyList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Search company names", text: $companySearch, prompt: Text("Search"))
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Search company names")
+                .onChange(of: companySearch) { _, _ in findCompanies() }
+            if companies?.isEmpty == true {
+                Text("No such name. You can add it above.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(companies ?? [], id: \.self) { name in
+                            Text(verbatim: name)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.trailing, 12)
+                }
+                .frame(height: 220)
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private func findCompanies() {
+        companies = showsCompanies ? CompanyNames.containing(companySearch) : nil
     }
 
     /// One word with its remove button. `note` is the line under a learned word.

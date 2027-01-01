@@ -580,7 +580,7 @@ extension GrammarGuard {
         let closesTheText = j == b.count - 1 && before == a.count
         if token.core.isEmpty {
             wish.refused = .punctuation
-        } else if standsInACommand(between: before - 1, and: before, context) {
+        } else if standsInACommand(between: before - 1, and: before, context) || splitsACompany(before: before, context) {
             wish.refused = .protected
         } else if !isASmallWord(token.lower, isMoved: isMoved) {
             wish.refused = isMoved ? .moved : .wordAdded
@@ -613,7 +613,9 @@ extension GrammarGuard {
         var wish = Wish(
             from: first.text + second.gap + second.text, to: word, word: word, changeClass: .joined, confidence: confidence.ofWords(j...j), reason: .joined
         )
-        if [i, i + 1].contains(where: { belongsToAName($0, becoming: [to.lower], asTyped: first.lower + second.lower, context) }) {
+        if [i, i + 1].contains(where: { belongsToAName($0, becoming: [to.lower], asTyped: first.lower + second.lower, context) })
+            || isACompanyInTwoWords(i, becoming: to.lower, context)
+        {
             wish.refused = .protected
         } else if !first.trail.isEmpty || !second.lead.isEmpty {
             // "all. ready": the mark would go with it
@@ -753,7 +755,7 @@ extension GrammarGuard {
     static func isAWordOfItsOwn(_ token: Token) -> Bool {
         Lexicon.shared.isKnown(token.lower) || Lexicon.shared.isKnown(straightened(token.core))
             || GrammarGuardData.shortForms.contains(token.lower) || GrammarGuardData.technicalWords.contains(token.lower)
-            || Lexicon.shared.inDictionary(capitalisingFirstLetter(token.lower))
+            || CompanyNames.isUnlikeAnyWord(token.lower) || Lexicon.shared.inDictionary(capitalisingFirstLetter(token.lower))
     }
 
     static func turnsTheMeaning(_ word: String) -> Bool {

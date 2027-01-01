@@ -19,6 +19,13 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - The model's process kept room for texts twice as long as the longest one it is ever given. Without that it takes 110 MB less, with either model, and the suggestions are the same to the letter.
 - When nobody has written for ten minutes, the small model is given back: about 130 MB are left of 510 (80 MB in the column **Memory**). The first key after that loads it again, in 0.1 to 0.2 seconds on an M4 Max, and it is there before the first word is finished. In more than 200 tries no correction came too late for that, also with a busy Mac.
 
+**WriteRight knows the names of companies.** "ramp card" had become "ram card": Ramp is a company with a card, and no dictionary of English says so. A list of more than 6,000 companies, products and shops is now part of the app: banks, cards and payments, software, shops, food, travel, cars, electronics, media, insurance, medicine, telephone, and the companies of the large stock indexes. A name that is no English word ("brex", "klarna", "zillow") is left alone like a word of your own dictionary, by the instant fixer and in suggestions, also typed small, with "'s" and with marks around it.
+
+- **Names that are words as well** ("ramp", "chase", "square", "shell") are not turned into another word where they can be the name: beside a card, an account, an invoice or an app, behind "with", "from" or "use", at the start of a sentence. Real mistakes in these words are still repaired: "shell be there" becomes "she'll be there", "i bill be late" becomes "i will be late".
+- Names one slip away from an everyday word ("chanel", "amd", "bilt") are left alone beside what belongs to a company ("the amd processor") and are repaired elsewhere as before ("salt amd pepper").
+- **Dictionary → Company Names** shows the list and searches it. Adding a word of your own works as before, also for a name that is in the list.
+- On 7,371 lines people really typed, no right repair was lost to the list, with either model. Few wrong changes went there, because those lines name few companies: one in suggestions with each model, and one to five in the instant fixer. In 1,034 made-up lines with one name each, a name had been changed in 15 with the larger model and in 17 with the smaller one; now that happens in none and in one.
+
 **Sentences in another script are not given to the model any more.** In a paragraph with a sentence in Hebrew, Russian or Japanese a small model loses its way, and then the English sentences beside it get no corrections either. Now those are checked by themselves, and the other ones stay as they are, as before.
 
 ## 1.3.7
