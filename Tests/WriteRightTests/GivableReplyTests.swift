@@ -73,7 +73,11 @@ final class GivableReplyTests: XCTestCase {
         XCTAssertEqual(proxies?.count, 0)
         XCTAssertNil(settings.urlCache)
         XCTAssertEqual(settings.timeoutIntervalForRequest, 7)
-        XCTAssertEqual(settings.timeoutIntervalForResource, 10)
+        XCTAssertEqual(settings.timeoutIntervalForResource, 30, "a long reply on a slow Mac: see `longestReply`")
+        // "Checking…" stands there as long
+        XCTAssertTrue(
+            try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift").contains("near: context, duration: GivableReply.longestReply)")
+        )
 
         let server = try StubServer(StubServer.refusal)
         _ = try? await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "Key-of-this-start", includeFewShot: false, plainly: false)

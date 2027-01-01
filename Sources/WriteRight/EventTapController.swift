@@ -1186,7 +1186,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             return
         }
         giveUpCheck()
-        floatingPill.showToast("Checking…", style: .working, near: context, duration: 8.0)
+        // Every way this ends takes the message away or puts another one in its place
+        floatingPill.showToast("Checking…", style: .working, near: context, duration: GivableReply.longestReply)
 
         Task { @MainActor [weak self] in
             guard let self else { return }

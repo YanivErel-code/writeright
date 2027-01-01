@@ -11,16 +11,23 @@ import Foundation
 ///
 /// The question is `LocalGrammarLLM.question`, as for a reply in one piece.
 public final class GivableReply: Sendable {
+    /// As long as words keep coming a reply is waited for, but no longer than this. The longest text there is (1,500
+    /// characters) took the 1.7B 16 seconds on the main processor with a fifth of the speed of an M4 Max; on the graphics
+    /// processor of such a Mac it is about 4.
+    public static let longestReply: TimeInterval = 30
+
     /// Not private, so that a test can read its settings.
     let session: URLSession
 
-    /// - Parameter protocolClasses: for tests, to answer without a server.
+    /// - Parameters:
+    ///   - timeoutSeconds: given up when nothing comes for this long.
+    ///   - protocolClasses: for tests, to answer without a server.
     public init(timeoutSeconds: TimeInterval = 12.0, protocolClasses: [AnyClass]? = nil) {
         let config = URLSessionConfiguration.ephemeral
         // Loopback only: never hand the user's text to a system proxy or PAC-selected proxy
         config.connectionProxyDictionary = [:]
         config.timeoutIntervalForRequest = timeoutSeconds
-        config.timeoutIntervalForResource = timeoutSeconds + 3.0
+        config.timeoutIntervalForResource = Self.longestReply
         config.urlCache = nil
         if let protocolClasses {
             config.protocolClasses = protocolClasses
