@@ -364,7 +364,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         XCTAssertEqual(offer("we sat outsid, tehn it rained", "we sat outside, then it rained", ["then": 0.1]), "we sat outside, tehn it rained")
         XCTAssertEqual(offer("we sat outsid\ntehn it rained", "we sat outside\nthen it rained", ["then": 0.1]), "we sat outside\ntehn it rained")
         // A capital or a hyphen leans on nothing
-        XCTAssertEqual(offer("yesterday i jsut slept", "yesterday I just slept", ["just": 0.1]), "yesterday I jsut slept")
+        XCTAssertEqual(offer("yesterday i harldy slept", "yesterday I hardly slept", ["hardly": 0.1]), "yesterday I harldy slept")
         XCTAssertEqual(offer("a well known autor", "a well-known author"), "a well known author")
     }
 
@@ -446,8 +446,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
     func testASlipOfTheHandMadeTableIsAPlainTypo() {
         for (typed, reply, word) in [("we left it omn the table", "we left it on the table", "on"), ("we saw oyu there", "we saw you there", "you")] {
             XCTAssertEqual(review(typed, reply, [word: 0.49]).changes.map(\.changeClass), [.unknownToKnown])
-            XCTAssertEqual(offer(typed, reply, [word: 0.49]), reply)
-            XCTAssertEqual(offer(typed, reply, [word: 0.3]), typed)
+            XCTAssertEqual(offer(typed, reply, [word: 0.1]), reply, "the table and the model agree: how sure it was says nothing more")
         }
         XCTAssertEqual(offer(PlaygroundSamples.typos, PlaygroundSamples.typosCorrected, ["on": 0.49]), PlaygroundSamples.typosCorrected)
         // Not for a "not", and not for a slip that is not in the table, or another word than the table's

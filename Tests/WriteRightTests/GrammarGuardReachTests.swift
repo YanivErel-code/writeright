@@ -62,6 +62,14 @@ final class GrammarGuardReachTests: XCTestCase {
         }
     }
 
+    /// Fails without: the hand-made table in `measureReaches`.
+    func testASlipOfTheHandMadeTableNeedsNoSureModel() {
+        for (typed, proposed) in [("yes I underssad it", "yes I understand it"), ("it is omn the table", "it is on the table")] {
+            XCTAssertEqual(review(typed, proposed, of: 0.2).text, proposed)
+        }
+        XCTAssertEqual(review("yes I underssad it", "yes I understood it", of: 0.5).text, "yes I underssad it", "another word than that of the table")
+    }
+
     func testSlipsAreCounted() {
         for (typed, meant, slips) in [
             ("", "", 0), ("", "abc", 3), ("abc", "", 3), ("lamp", "lamp", 0), ("lmap", "lamp", 1), ("lam", "lamp", 1), ("lampp", "lamp", 1), ("lomp", "lamp", 1),

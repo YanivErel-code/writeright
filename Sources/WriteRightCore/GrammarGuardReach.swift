@@ -37,7 +37,8 @@ extension GrammarGuard {
         case further
         /// More than one slip, and the spell checker thinks of the same word.
         case listed
-        /// The spell checker's word, in the place of the model's (`theNearest`).
+        /// The spell checker's word, in the place of the model's (`theNearest`). Or the model's own, where the hand-made table of slips
+        /// (`FastTypoCorrector.curatedSlips`) has the same one: "underssad" -> "understand".
         case nearest
     }
 
@@ -113,9 +114,12 @@ extension GrammarGuard {
             let isHisOwn = isTheSpaceMoved(i, j, context) || hasTheCapitalOfTheWordI(i, j, context) || contractionMeant(by: typed) == proposed.lower
             let reach = isHisOwn ? .sameWord : reach(from: typed.lower, to: proposed.lower)
             context.reaches[i] = reach
-            // (not "omn", a slip of the hand-made table, and not "tehm", where all letters of "them" are there)
-            if reach == .oneSlip, typed.lower.count <= lettersOfAShortWord, FastTypoCorrector.curatedSlips[typed.lower] != proposed.lower,
-               typed.lower.sorted() != proposed.lower.sorted(), changeClass(i, j, context) == .unknownToKnown { context.reaches[i] = .shortWord }
+            if reach != .sameWord, FastTypoCorrector.curatedSlips[typed.lower] == proposed.lower, isMisspelt(i, j, context) {
+                context.reaches[i] = .nearest
+                continue
+            }
+            // (not "tehm", where all letters of "them" are there)
+            if reach == .oneSlip, typed.lower.count <= lettersOfAShortWord, typed.lower.sorted() != proposed.lower.sorted(), changeClass(i, j, context) == .unknownToKnown { context.reaches[i] = .shortWord }
             guard ![.sameWord, .oneSlip, .edgeSlip].contains(reach), isMisspelt(i, j, context), context.suggestionListsLeft > 0 else { continue }
 
             context.suggestionListsLeft -= 1

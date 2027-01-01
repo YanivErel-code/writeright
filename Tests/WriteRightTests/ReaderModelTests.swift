@@ -156,10 +156,10 @@ final class ReaderModelTests: XCTestCase {
         XCTAssertEqual(sure.offered, "I sat in the garden all day")
         let unsure = try await run("I sat in the gardn all day", pieces([("I sat in the", 1), (" gar", 0.5), ("den", 0.5), (" all day", 1)]))
         XCTAssertNil(unsure.offered)
-        // The other measured models are given "how" here before they are asked
-        let asTyped = try await run("jgio do I turn this off?", pieces([("How do I turn this off?", 1)]))
-        XCTAssertEqual(asTyped.sent, "jgio do I turn this off?")
-        XCTAssertEqual(asTyped.offered, "How do I turn this off?")
+        // But for the question word that is hidden in keys beside it: the models are given that one, and need not be sure of it themselves
+        let question = try await run("jgio do I turn this off?", pieces([("how do I turn this off?", 1)]))
+        XCTAssertEqual(question.sent, "how do I turn this off?")
+        XCTAssertEqual(question.offered, "how do I turn this off?")
     }
 
     /// How sure a model has to be is fitted to its own answers: the check is told which of the two it was.

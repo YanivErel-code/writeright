@@ -201,12 +201,9 @@ public enum GrammarProofreader {
             return try await suggestionByConfidence(for: original, reader: reader, personalDictionary: personalDictionary, gate: gate, ask: ask)
         }
 
-        // "Its his bike" needs no model: see `withCertainApostrophes`. Nor does "jgio do I ..."; a
-        // measured model takes that word for a name.
+        // "Its his bike" needs no model: see `withCertainApostrophes`. Nor does "jgio do I ...", see `withTheQuestionWord`.
         var read = original
-        if case .measuredModel = engine {
-            read = await offTheCallersActor { GrammarGuard.withTheQuestionWordThatWasMeant(in: original, personalDictionary: personalDictionary) }
-        }
+        if case .measuredModel = engine { read = await withTheQuestionWord(original, personalDictionary) }
         var toSend = engine.typoFixerGoesFirst
             ? GrammarGuard.withCertainApostrophes(typoFixer(read).trimmingCharacters(in: .whitespacesAndNewlines))
             : read
@@ -273,6 +270,11 @@ public enum GrammarProofreader {
         return GrammarCheckResult(original: original, corrected: offered, latencyMs: latencyMs)
     }
 
+    /// "jgio do I ..." with its "how". None of the measured models knows that word: they take it for a name, or are not sure.
+    private static func withTheQuestionWord(_ text: String, _ personalDictionary: Set<String>, isolation: isolated (any Actor)? = #isolation) async -> String {
+        await offTheCallersActor { GrammarGuard.withTheQuestionWordThatWasMeant(in: text, personalDictionary: personalDictionary) }
+    }
+
     /// The way of a model that says how sure it was of every word. `original` is trimmed. It is asked about each
     /// paragraph by itself (`TextPart`): after a line break it often takes its reply for finished, and the rest of the
     /// text would be missing. The check then reads all of it together. Where a reply cannot be used, or has no pieces, or they
@@ -289,7 +291,7 @@ public enum GrammarProofreader {
         guard worthSending else { return nil }
         var replies: [(gap: String, reply: ReplyConfidence)] = []
         var hasAnswer = false, latencyMs = 0
-        let parts = TextPart.parts(of: original)
+        let read = await withTheQuestionWord(original, personalDictionary), parts = TextPart.parts(of: read)
         for part in parts {
             var reply: ReplyConfidence?
             let isAsked = await offTheCallersActor {
@@ -299,6 +301,8 @@ public enum GrammarProofreader {
                 try Task.checkCancellation()
                 if let answer = try await ask(part.text, Engine.measuredModel(reader).asksWithExamples) {
                     latencyMs += answer.latencyMs
+                    // (A reply that changes nothing is none here. But where the question word was put in, it agrees with that)
+                    hasAnswer = hasAnswer || read != original && answer.finishReason != "length"
                     if let proposal = usableText(of: answer, sent: part.text, keepingFences: true), let pieces = answer.pieces {
                         reply = ReplyConfidence(pieces: pieces, text: proposal)
                     }

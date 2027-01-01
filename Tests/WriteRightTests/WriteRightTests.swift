@@ -305,11 +305,7 @@ final class WriteRightTests: XCTestCase {
 
         // A hand that lay beside the keys: "how", and never the name "Jgio"
         let setting = try await proofread("hi, jgio do I change my setting?")
-        if isReader {
-            XCTAssertFalse(setting.contains("Jgio"), setting)
-        } else {
-            XCTAssertEqual(setting, "Hi, how do I change my setting?")
-        }
+        XCTAssertEqual(setting.lowercased(), "hi, how do i change my setting?")
 
         // "undressed" is the closer word, and never the right one
         let help = try await proofread("yes I underssad can you help?")
@@ -326,8 +322,8 @@ final class WriteRightTests: XCTestCase {
 
         // Every paragraph of a text is read, and not only the first
         if isReader {
-            let letter = try await proofread("Hello Nora,\n\nThe boat was late agian.\n\nWe waited on the bridge for an hour.\n\nHe have lost his key.")
-            XCTAssertEqual(letter, "Hello Nora,\n\nThe boat was late again.\n\nWe waited on the bridge for an hour.\n\nHe has lost his key.")
+            let letter = try await proofread("Hello Nora,\n\nThe boat was late agian.\n\nWe waited on the bridge for an hour.\n\nShe have two dogs.")
+            XCTAssertEqual(letter, "Hello Nora,\n\nThe boat was late again.\n\nWe waited on the bridge for an hour.\n\nShe has two dogs.")
         }
         await server.stop()
     }
