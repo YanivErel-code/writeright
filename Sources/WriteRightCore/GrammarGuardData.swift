@@ -509,6 +509,9 @@ enum GrammarGuardData {
         "wouldve": "would've", "shouldve": "should've", "mightve": "might've",
     ]
 
+    /// What people type for an apostrophe: the key beside it, and an accent of its own.
+    static let typedForAnApostrophe: Set<Character> = [";", "\u{B4}"]
+
     /// Of these, the ones that are a word of their own without the apostrophe ("well", "shell",
     /// "id"). They become the contraction only where a clause opens and a verb follows.
     static let contractionsThatAreWords: Set<String> = [

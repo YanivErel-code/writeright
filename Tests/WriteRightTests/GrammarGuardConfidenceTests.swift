@@ -59,7 +59,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
             (.capital, "yesterday we met mark there", "yesterday we met Mark there", "Mark"),
         ]
         for (changeClass, typed, right, word) in cases {
-            let threshold = GrammarGuard.Thresholds.standard[changeClass]
+            let threshold = GrammarGuard.Thresholds.standard[changeClass, review(typed, right).changes.first?.reach]
             let enough = review(typed, right, [word: threshold + 0.001]), tooLittle = review(typed, right, [word: threshold - 0.001])
             XCTAssertEqual(enough.text, right)
             XCTAssertEqual(tooLittle.text, typed)
@@ -74,8 +74,11 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
     /// "At least 0.5" is 0.5 as well.
     func testJustEnoughIsEnough() {
-        XCTAssertEqual(offer("the shop opens on monday", "the shop opens on Monday", ["Monday": 0.5]), "the shop opens on Monday")
-        XCTAssertEqual(offer("the air port is closed", "the airport is closed", ["airport": 0.5]), "the airport is closed")
+        var half = GrammarGuard.Thresholds.standard
+        half[.capital] = 0.5
+        half[.joined] = 0.5
+        XCTAssertEqual(review("the shop opens on monday", "the shop opens on Monday", ["Monday": 0.5], thresholds: half).text, "the shop opens on Monday")
+        XCTAssertEqual(review("the air port is closed", "the airport is closed", ["airport": 0.5], thresholds: half).text, "the airport is closed")
     }
 
     func testTheTableIsCompleteAndCanBeTurned() {
@@ -85,9 +88,9 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
         var strict = GrammarGuard.Thresholds.standard
         strict[.unknownToKnown] = 0.95
-        let typed = "I ride my byicle to work", right = "I ride my bicycle to work"
-        XCTAssertEqual(review(typed, right, ["bicycle": 0.9]).text, right)
-        XCTAssertEqual(review(typed, right, ["bicycle": 0.9], thresholds: strict).text, typed)
+        let typed = "we sat in the gardn", right = "we sat in the garden"
+        XCTAssertEqual(review(typed, right, ["garden": 0.9]).text, right)
+        XCTAssertEqual(review(typed, right, ["garden": 0.9], thresholds: strict).text, typed)
     }
 
     /// What a calibration needs to know about each change.
@@ -208,7 +211,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
     /// The lowest confidence has to be enough for every one of them.
     func testTheLowestConfidenceDecidesForAll() {
-        let typed = "it was colde nto warm", right = "it was cold not warm"
+        let typed = "it was codl nto warm", right = "it was cold not warm"
         XCTAssertEqual(offer(typed, right, ["cold": 0.9, "not": 0.9]), right)
         XCTAssertEqual(offer(typed, right, ["cold": 0.9, "not": 0.8]), typed)
         XCTAssertEqual(offer(typed, right, ["cold": 0.6, "not": 0.9]), typed, "0.6 is enough for \"cold\", and not for \"not\"")
@@ -315,8 +318,8 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         }
         XCTAssertEqual(offer(PlaygroundSamples.typos, PlaygroundSamples.typosCorrected, ["on": 0.49]), PlaygroundSamples.typosCorrected)
         // Not for a "not", and not for a slip that is not in the table, or another word than the table's
-        for (typed, reply, word) in [("I am nto sure", "I am not sure", "not"), ("we left it onm the table", "we left it on the table", "on"), ("we left it omn the table", "we left it in the table", "in")] {
-            XCTAssertEqual(review(typed, reply, [word: 0.49]).changes.map(\.changeClass), [.meaningTurner])
+        for (typed, reply, word, held) in [("I am nto sure", "I am not sure", "not", GrammarGuard.ChangeClass.meaningTurner), ("we left it onm the table", "we left it on the table", "on", .unknownToKnown), ("we left it omn the table", "we left it in the table", "in", .meaningTurner)] {
+            XCTAssertEqual(review(typed, reply, [word: 0.49]).changes.map(\.changeClass), [held])
             XCTAssertEqual(offer(typed, reply, [word: 0.49]), typed)
         }
     }

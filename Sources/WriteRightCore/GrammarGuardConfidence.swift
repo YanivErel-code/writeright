@@ -15,6 +15,9 @@ import Foundation
 ///   CONFIDENCE   Every other change belongs to one class (`ChangeClass`), and is kept when the model was
 ///                as sure of it as the class asks for (`Thresholds`): little for a word that is in no
 ///                dictionary and so is wrong for certain, much for a word that turns the sentence round.
+///   NEARNESS     A word put for another one has a reach as well (`Reach`, in GrammarGuardReach.swift), and the
+///                further it is from what was typed the more is asked. Where the model's word for one that is in
+///                no dictionary is far off and the spell checker knows a near one, that one is offered.
 ///   TOGETHER     Changes that lean on each other are kept together or not at all, by the lowest
 ///                confidence among them: "fi xthe" -> "fix the", "thanks" -> "thank you". See `tieTogether`.
 ///   STYLE        As for every other model, a capital at the start of a sentence and a mark at the very end
@@ -33,7 +36,8 @@ extension GrammarGuard {
         case wordForm
         /// "writ" -> "write": a word of its own becomes another one.
         case otherWord
-        /// "now" -> "not", "he" -> "she", "nto" -> "not": one of the two says who, how many, which way or no.
+        /// "now" -> "not", "he" -> "she", "nto" -> "not": one of the two says who, how many, which way or no. (Not "yuo" ->
+        /// "you": what was typed says nothing that could be turned round.)
         case meaningTurner
         /// "want go" -> "want to go".
         case wordAdded
@@ -51,32 +55,60 @@ extension GrammarGuard {
         case punctuation
     }
 
-    /// How sure the model has to be of a change, for each class. The one table to turn.
+    /// How sure the model has to be of a change, for each class, and for some of them by how far the new word is from
+    /// the typed one. The one table to turn.
     public struct Thresholds: Equatable, Sendable {
         /// No model is ever as sure as this.
         public static let never = Double.infinity
 
-        public var table: [ChangeClass: Double]
+        /// The limits of one class.
+        public struct Limits: Equatable, Sendable {
+            /// For every reach that has none of its own.
+            public var usual: Double
+            public var byReach: [Reach: Double]
 
-        /// A class that is not in the table is never let through.
-        public subscript(_ changeClass: ChangeClass) -> Double {
-            get { table[changeClass] ?? Self.never }
-            set { table[changeClass] = newValue }
+            public init(_ usual: Double, _ byReach: [Reach: Double] = [:]) {
+                self.usual = usual
+                self.byReach = byReach
+            }
         }
 
-        /// First values, set by hand. They have not been measured yet.
+        public var table: [ChangeClass: Limits]
+
+        /// The usual limit of a class. Setting it sets it for every reach. A class that is not in the table is never let
+        /// through.
+        public subscript(_ changeClass: ChangeClass) -> Double {
+            get { table[changeClass]?.usual ?? Self.never }
+            set { table[changeClass] = Limits(newValue) }
+        }
+
+        /// `reach` nil: no word was put for another.
+        public subscript(_ changeClass: ChangeClass, _ reach: Reach?) -> Double {
+            reach.flatMap { table[changeClass]?.byReach[$0] } ?? self[changeClass]
+        }
+
+        /// Fitted to what the trained model (Qwen3 0.6B) made of 6,435 lines people typed, which it had never seen: so that at most 1.5 % of the
+        /// right lines are changed, and then as many wrong lines as possible fully repaired. The lines were split in two halves eleven times,
+        /// and each limit is the middle one of the eleven that one half gave. On the other halves, which the limits were not made from, 55 % of
+        /// the wrong lines were fully repaired and 1.4 % of the right ones changed. With this table, and 1,811 lines that had no part in it, it
+        /// was 589 of 981 and 4 of 830. About a quarter of such changes are mistakes the right text had missed. With one limit for a class, and
+        /// lower ones, 59 % of the wrong lines among the 6,435 were repaired and 5.3 % of the right ones changed.
+        ///
+        /// `never`: no confidence the model had made such a change worth its risk. Another model needs a table of its own.
         public static let standard = Thresholds(table: [
-            .unknownToKnown: 0.35,
-            .wordForm: 0.6,
-            .otherWord: 0.6,
-            .meaningTurner: 0.85,
-            .wordAdded: 0.7,
-            .wordRemoved: 0.7,
-            .joined: 0.5,
-            .split: 0.5,
-            .apostrophe: 0.5,
-            .capital: 0.5,
-            .punctuation: never,
+            // (two slips and more are set higher than the fit says, by hand: one medicine must not become another, "torsemide" "furosemide")
+            // (the nearest spelling is the spell checker's word: how sure the model was of its own does not matter)
+            .unknownToKnown: Limits(0.35, [.edgeSlip: 0.95, .twoSlips: 0.98, .threeSlips: 0.98, .further: never, .listed: 0.75, .nearest: 0]),
+            .otherWord: Limits(0.85, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
+            .meaningTurner: Limits(0.9, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
+            .wordForm: Limits(0.9),
+            .wordAdded: Limits(0.95),
+            .wordRemoved: Limits(0.95),
+            .joined: Limits(0.8),
+            .split: Limits(0.85),
+            .apostrophe: Limits(0.5),
+            .capital: Limits(0.95),
+            .punctuation: Limits(never),
         ])
     }
 
@@ -104,14 +136,16 @@ extension GrammarGuard {
         /// What stands there when the change is kept, without the marks around it.
         var word: String
         var changeClass: ChangeClass
+        /// For a word put for another one.
+        var reach: Reach?
         let confidence: Double
         /// The reason when it is kept.
         let reason: Reason
         /// The reason when the shield refuses it, whatever the confidence.
         var refused: Reason?
         /// Nothing leans on a mark or a hyphen that comes or goes, or on a contraction written out or drawn together:
-        /// what stands beside it is right either way.
-        var leans: Bool { changeClass != .punctuation && refused != .differentWord }
+        /// what stands beside it is right either way. And the spell checker's word is no part of what the model had in mind.
+        var leans: Bool { changeClass != .punctuation && refused != .differentWord && reach != .nearest }
     }
 
     /// `confidence` nil, or one of another text: nothing is offered.
@@ -136,6 +170,8 @@ extension GrammarGuard {
             default: break
             }
         }
+        context.suggestionListsLeft = suggestionListsForOneReview(words: a.count)
+        measureReaches(steps, &context, confidence, thresholds)
         let moves = movedWords(steps, context)
         var items = whatIsWished(steps, moves, context, confidence)
         decide(&items, moves, context, thresholds, asAWhole: !hasAWordThatIsRight)
@@ -306,28 +342,44 @@ extension GrammarGuard {
     }
 
     private static func replaced(_ i: Int, _ j: Int, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
-        let from = context.a[i], to = context.b[j]
-        var changeClass = changeClass(from: from, to: to.lower)
-        if changeClass == .unknownToKnown, mayBeANameAtTheStart(i, becoming: to.lower, context) { changeClass = .otherWord }
+        let from = context.a[i], to = context.b[j], isAContraction = contractionMeant(by: from) == to.lower
+        let changeClass = isAContraction ? .apostrophe : changeClass(i, j, context)
         // "bu tI" -> "but I": the writer's own letters with the space in its place. And in "d Iid" -> "I did" and "buI t" ->
         // "but I" the capital belongs to the word I
-        let isOnlyMoved = isTheSpaceMoved(behind: i, j, context) || isTheSpaceMoved(behind: i - 1, j - 1, context)
-        let isOfTheWordI = hasTheCapitalOfTheWordI(i, j, context)
+        let isOnlyMoved = isTheSpaceMoved(i, j, context), isOfTheWordI = hasTheCapitalOfTheWordI(i, j, context)
         let word = isOnlyMoved ? straightened(to.core) : written(to.core, for: isOfTheWordI ? "" : from.core)
         let reasons: [ChangeClass: Reason] = [.unknownToKnown: .spelling, .wordForm: .wordForm, .apostrophe: .apostrophe]
         // (a sign that is no word at all, "&" or an emoji, is named as it stands)
         var wish = Wish(
             from: from.core.isEmpty ? from.text : from.core, to: to.core.isEmpty ? to.text : word, word: word, changeClass: changeClass,
-            confidence: confidence.ofWords(j...j), reason: reasons[changeClass] ?? .sure
+            reach: context.reaches[i], confidence: confidence.ofWords(j...j), reason: reasons[changeClass] ?? .sure
         )
-        if !isOnlyMoved, !isOfTheWordI, let reason = shield(i, becoming: [to.lower], context) {
+        if isAContraction {
+            // It looks like a code, and is one only where a machine is spoken to
+            wish.refused = context.commands.contains(i) ? .protected : nil
+        } else if !isOnlyMoved, !isOfTheWordI, let reason = shield(i, becoming: [to.lower], context) {
             wish.refused = reason
         } else if changeClass == .punctuation {
             wish.refused = .punctuation
         } else if !isAWord(to.core, for: from.core, context) {
             wish.refused = .notAWord
+        } else if changeClass == .otherWord, context.reaches[i] == .further, !isAWordOfItsOwn(from) {
+            // "Tarnow is late" -> "Tomorrow is late": what may be a name is not given a far word however sure the model was
+            wish.refused = .notClose
         }
         return wish
+    }
+
+    static func isTheSpaceMoved(_ i: Int, _ j: Int, _ context: Context) -> Bool {
+        isTheSpaceMoved(behind: i, j, context) || isTheSpaceMoved(behind: i - 1, j - 1, context)
+    }
+
+    /// "can;t", "it;s", "didn\u{B4}t": the key beside the apostrophe, or an accent in its place. The contraction that was meant.
+    static func contractionMeant(by token: Token) -> String? {
+        let data = GrammarGuardData.self, marks = token.lower.filter(data.typedForAnApostrophe.contains)
+        guard marks.count == 1, let mark = marks.first else { return nil }
+        let word = token.lower.replacingOccurrences(of: String(mark), with: "'")
+        return data.writtenOut[word] != nil || data.contractionsWithoutApostrophe[without("'", in: word)] == word ? word : nil
     }
 
     /// "bu tI" and "but I", "o nMonday" and "on Monday": letter for letter the same, capitals included. The apostrophe may
@@ -342,7 +394,7 @@ extension GrammarGuard {
         return typed == bothInOne(context.b, j)
     }
 
-    private static func hasTheCapitalOfTheWordI(_ i: Int, _ j: Int, _ context: Context) -> Bool {
+    static func hasTheCapitalOfTheWordI(_ i: Int, _ j: Int, _ context: Context) -> Bool {
         let a = context.a, b = context.b
         guard isPlainWord(a[i].core), a[i].core.contains("I"), !b[j].lower.hasPrefix("i") else { return false }
         return [(i - 1, j - 1), (i + 1, j + 1)].contains { a.indices.contains($0) && b.indices.contains($1) && b[$1].lower == "i" && a[$0].lower != "i" }
@@ -547,7 +599,7 @@ extension GrammarGuard {
 
     /// Plain letters, and in a dictionary: in small letters, or as a name where the model wrote it as one. A day and a
     /// month may come in small letters. One letter is a word only when it is "a" or "I".
-    private static func isAWord(_ core: String, for typed: String, _ context: Context) -> Bool {
+    static func isAWord(_ core: String, for typed: String, _ context: Context) -> Bool {
         let word = straightened(core), lower = word.lowercased()
         guard isPlainWord(word) else { return false }
         if lower.count == 1 { return lower == "a" || lower == "i" }
@@ -582,6 +634,13 @@ extension GrammarGuard {
 
     // MARK: Which class
 
+    /// By the place it stands in as well: what may be a name is no misspelt word. "Tarnow is late".
+    static func changeClass(_ i: Int, _ j: Int, _ context: Context) -> ChangeClass {
+        let found = changeClass(from: context.a[i], to: context.b[j].lower)
+        guard found == .unknownToKnown else { return found }
+        return mayBeANameAtTheStart(i, becoming: context.b[j].lower, context) ? .otherWord : found
+    }
+
     static func changeClass(from token: Token, to proposed: String) -> ChangeClass {
         let data = GrammarGuardData.self, typed = token.lower
         if without("'", in: typed) == without("'", in: proposed) {
@@ -594,10 +653,13 @@ extension GrammarGuard {
         let isKnown = isAWordOfItsOwn(token)
         // (first, because "is" and "are", "do" and "does" say the same thing of one and of many)
         if isKnown, !Inflection.relations(from: typed, to: proposed).isEmpty { return .wordForm }
-        if turnsTheMeaning(typed) || turnsTheMeaning(proposed) {
-            // "omn" is "on" and "oyu" is "you": no other word was meant. (A "not" always has to be certain.)
-            return !isKnown && !saysNo(proposed) && FastTypoCorrector.isMended(typed, as: proposed) ? .unknownToKnown : .meaningTurner
+        // "yuo" is "you", and says nothing that could be turned round. A "no" and a number have to be certain all the same: "nto" may
+        // be "to" as well. So has a word that may as well be another one of its kind. (The dictionary knows every letter of the
+        // alphabet: the "n" of "salt n pepper" is a word of its own.)
+        if !isKnown, !turnsTheMeaning(typed), !saysNo(proposed), data.valueOfANumber[proposed] == nil, !saysOneOfSeveralThings(typed, proposed) {
+            return .unknownToKnown
         }
+        if turnsTheMeaning(typed) || turnsTheMeaning(proposed) { return .meaningTurner }
         return isKnown ? .otherWord : .unknownToKnown
     }
 
@@ -613,6 +675,19 @@ extension GrammarGuard {
         // "she's" says who as well, and "couldnt" says no without its apostrophe
         let stem = String(word.prefix { $0 != "'" })
         return saysNo(word) || [word, stem].contains { data.meaningTurners.contains($0) || data.meaningTurnersToo.contains($0) }
+    }
+
+    /// "hse" is "he" and "she", "ofr" is "of" and "off", and "shhe" is "she" sooner than "he": a word for somebody else, or one that
+    /// goes another way, is as near to what was typed as `proposed` or nearer. Both fit the same sentence, and the reader would not
+    /// see that it was turned round. (Not "adn": nobody puts "add" in the place of "and". And nothing that is more than two slips away
+    /// comes in for a misspelt word anyway.)
+    private static func saysOneOfSeveralThings(_ typed: String, _ proposed: String) -> Bool {
+        func stem(_ word: String) -> String { String(word.prefix { $0 != "'" }) }
+        let data = GrammarGuardData.self, letters = stem(typed), meant = stem(proposed), ways = data.placeWords.union(["of", "to"])
+        let others = data.whoItIs[meant].map { who in data.whoItIs.filter { $0.value != who }.map(\.key) } ?? (ways.contains(meant) ? ways.filter { $0 != meant } : [])
+        guard !others.isEmpty else { return false }
+        let far = slips(from: letters, to: meant)
+        return far <= 2 && others.contains { slips(from: letters, to: $0) <= far }
     }
 
     // MARK: What is kept
@@ -664,7 +739,7 @@ extension GrammarGuard {
         for (number, places) in Dictionary(grouping: items.indices.filter { items[$0].wish != nil }, by: { groups[$0] }) {
             let wishes = places.compactMap { items[$0].wish }
             let lowest = wishes.map(\.confidence).min() ?? 0
-            let asked = (wishes.map { thresholds[$0.changeClass] } + (asAWhole ? [thresholds[.otherWord]] : [])).max() ?? Thresholds.never
+            let asked = (wishes.map { thresholds[$0.changeClass, $0.reach] } + (asAWhole ? [thresholds[.otherWord]] : [])).max() ?? Thresholds.never
             let isKept = wishes.allSatisfy { $0.refused == nil } && lowest >= asked && !isLeftUnread
             for (place, wish) in zip(places, wishes) {
                 let reason: Reason
@@ -672,12 +747,13 @@ extension GrammarGuard {
                     reason = wish.reason
                 } else {
                     // (which one of them it was that the others go down with)
-                    let isAtFault = wishes.allSatisfy { $0.refused == nil } && !isLeftUnread ? wish.confidence < asked : wish.confidence < thresholds[wish.changeClass]
-                    reason = wish.refused ?? (isAtFault ? .notSure : .partOfARefusedChange)
+                    let limit = thresholds[wish.changeClass, wish.reach]
+                    let isAtFault = wishes.allSatisfy { $0.refused == nil } && !isLeftUnread && asked < Thresholds.never ? wish.confidence < asked : wish.confidence < limit
+                    reason = wish.refused ?? (limit == Thresholds.never ? .notClose : isAtFault ? .notSure : .partOfARefusedChange)
                 }
                 items[place].isKept = isKept
                 items[place].piece.changes = [Change(
-                    from: wish.from, to: wish.to, kept: isKept, reason: reason, changeClass: wish.changeClass, confidence: wish.confidence,
+                    from: wish.from, to: wish.to, kept: isKept, reason: reason, changeClass: wish.changeClass, reach: wish.reach, confidence: wish.confidence,
                     place: items[place].tokens.lowerBound, group: places.count > 1 ? number : nil
                 )]
             }
@@ -764,7 +840,7 @@ extension GrammarGuard {
         if isShiftHeldTooLong(context.a[i]), word == context.a[i].core {
             return [word.lowercased(), capitalisingFirstLetter(word.lowercased())].contains(wanted) ? .capital : .refused
         }
-        guard !context.isProtected(context.a[i]) || isShiftHeldTooLong(context.a[i]) else { return .refused }
+        guard !context.isProtected(context.a[i]) || isShiftHeldTooLong(context.a[i]) || contractionMeant(by: context.a[i]) != nil else { return .refused }
         let start = context.sentenceStart(of: i)
         let opens = (start..<i).allSatisfy(context.gone.contains) && !(start...i).contains(where: added.contains)
         // (a name keeps its own: "Mark is late" -> "So Mark is late")

@@ -130,10 +130,10 @@ final class ReaderModelTests: XCTestCase {
     }
 
     func testTheTextGoesOutAsTypedAndTheConfidenceDecides() async throws {
-        let sure = try await run("  I ride my byicle to work ", pieces([("I ride my", 1), (" bi", 0.9), ("cycle", 0.7), (" to work", 1), ("\n", 1)]))
-        XCTAssertEqual(sure.sent, "I ride my byicle to work")
-        XCTAssertEqual(sure.offered, "I ride my bicycle to work")
-        let unsure = try await run("I ride my byicle to work", pieces([("I ride my", 1), (" bi", 0.5), ("cycle", 0.5), (" to work", 1)]))
+        let sure = try await run("  I sat in the gardn all day ", pieces([("I sat in the", 1), (" gar", 0.9), ("den", 0.7), (" all day", 1), ("\n", 1)]))
+        XCTAssertEqual(sure.sent, "I sat in the gardn all day")
+        XCTAssertEqual(sure.offered, "I sat in the garden all day")
+        let unsure = try await run("I sat in the gardn all day", pieces([("I sat in the", 1), (" gar", 0.5), ("den", 0.5), (" all day", 1)]))
         XCTAssertNil(unsure.offered)
         // The other measured models are given "how" here before they are asked
         let asTyped = try await run("jgio do I turn this off?", pieces([("How do I turn this off?", 1)]))
