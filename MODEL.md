@@ -6,7 +6,7 @@ WriteRight comes with one language model, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf
 
 [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B), an open model with 0.6 billion parameters by Alibaba Cloud, trained further for WriteRight and made smaller (GGUF, Q4_K_M). It is not the original. Licence: Apache License 2.0, in [`licenses/QWEN3_LICENSE.txt`](licenses/QWEN3_LICENSE.txt).
 
-It is asked in one way only: the text to be corrected is the whole message, without instructions. The answer is the corrected text, and with it how likely each piece of it was. WriteRight uses that to decide about every change (see **What a suggestion may change** in the [README](README.md#what-a-suggestion-may-change)). It was trained for nothing else and is of no use as a chat model.
+It is asked in one way only: the text to be corrected is the whole message, without instructions. Of a longer text every paragraph, and every line of a list, is a message of its own; code between fences (three backticks) is not sent. The answer is the corrected text, and with it how likely each piece of it was. WriteRight uses that to decide about every change (see **What a suggestion may change** in the [README](README.md#what-a-suggestion-may-change)). It was trained for nothing else and is of no use as a chat model.
 
 ## What it was trained on
 
