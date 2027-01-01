@@ -318,7 +318,7 @@ final class LiveModelServer {
             .map { LlamaNextWordScorer.Endpoint(port: server.port, apiKey: server.apiKey, asking: $0) }
     }
 
-    private static func modelPath(_ environment: [String: String]) -> String {
+    static func modelPath(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         environment["WRITERIGHT_LIVE_MODEL"].flatMap { $0.isEmpty ? nil : $0 } ?? AppSettings.defaultModelPath
     }
 

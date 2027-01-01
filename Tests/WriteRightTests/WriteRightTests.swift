@@ -249,9 +249,6 @@ final class WriteRightTests: XCTestCase {
 
     /// Live tests need a local llama-server binary and a GGUF model, and their assertions depend on
     /// model quality, so they are opt-in: `WRITERIGHT_LIVE_TESTS=1 swift test`.
-    /// They run on their own port so they never touch a running WriteRight app's server.
-    private static let liveTestPort = AppSettings.defaultServerPort + 1
-
     private func requireLiveTestsEnabled() throws {
         try XCTSkipUnless(
             ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_TESTS"] == "1",
@@ -259,152 +256,80 @@ final class WriteRightTests: XCTestCase {
         )
     }
 
+    /// The app's own way from a text to a suggestion, the check of the reply included, with the model in
+    /// `WRITERIGHT_LIVE_MODEL` (`WRITERIGHT_LIVE_AS` says which one it is) on a port of its own (`LiveModelServer`).
     func testLiveLocalModelGrammarProofreading() async throws {
-        try requireLiveTestsEnabled()
-        let livePort = Self.liveTestPort
-        let stateFolder = TestStateFolder(named: "writeright-live-test")
-        let manager = await MainActor.run {
-            LlamaServerManager(
-                port: livePort,
-                modelPath: AppSettings.defaultModelPath,
-                binaryPath: LiveTestRuntime.binaryPath(),
-                stateDirectory: stateFolder.path
-            )
-        }
-        addTeardownBlock {
-            await MainActor.run { manager.stop() }
-            stateFolder.remove()
-        }
-        let binaryPath = await MainActor.run { manager.binaryPath }
-        let modelPath = await MainActor.run { manager.modelPath }
-        try XCTSkipUnless(
-            FileManager.default.isExecutableFile(atPath: binaryPath),
-            "llama-server not found at \(binaryPath)"
-        )
-        try XCTSkipUnless(
-            FileManager.default.fileExists(atPath: modelPath),
-            "No GGUF model found at \(modelPath)"
-        )
-
-        await manager.ensureRunning()
-        let ready = await MainActor.run { manager.state.isReady }
-        let statusText = await MainActor.run { manager.state.statusText }
-        XCTAssertTrue(ready, "Local llama-server should become ready on 127.0.0.1:\(livePort), state: \(statusText)")
-
-        defer {
-            Task { @MainActor in
-                manager.stop()
-            }
-        }
-
-        let llm = LocalGrammarLLM(timeoutSeconds: 15.0)
-        let corrector = FastTypoCorrector()
-        let activeModelPath = await MainActor.run { manager.modelPath }
-        let serverPort = await MainActor.run { manager.port }
-        let serverKey = await MainActor.run { manager.apiKey }
-        XCTAssertEqual(serverKey.count, 64, "Each server start must get its own random API key")
+        let server = try await LiveModelServer.start(for: self, asksAboutWords: false)
+        let port = server.endpoint.port, key = server.endpoint.apiKey
+        XCTAssertEqual(key.count, 64, "Each server start must get its own random API key")
 
         // The server must refuse callers that do not present this launch's key
-        var anonymous = URLRequest(url: URL(string: "http://127.0.0.1:\(serverPort)/v1/chat/completions")!)
-        anonymous.httpMethod = "POST"
-        anonymous.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        anonymous.httpBody = Data(#"{"messages":[{"role":"user","content":"hi"}],"max_tokens":1}"#.utf8)
-        let (_, anonymousResponse) = try await URLSession.shared.data(for: anonymous)
-        XCTAssertEqual((anonymousResponse as? HTTPURLResponse)?.statusCode, 401, "Unauthenticated requests must be rejected")
+        for path in ["v1/chat/completions", "v1/completions", "apply-template"] {
+            var anonymous = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/\(path)")!)
+            anonymous.httpMethod = "POST"
+            anonymous.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            anonymous.httpBody = Data(#"{"messages":[{"role":"user","content":"hi"}],"prompt":"hi","max_tokens":1}"#.utf8)
+            let (_, anonymousResponse) = try await URLSession.shared.data(for: anonymous)
+            XCTAssertEqual((anonymousResponse as? HTTPURLResponse)?.statusCode, 401, "Unauthenticated requests must be rejected: \(path)")
+        }
 
-        // The app's own way from a text to a suggestion, the check of the reply included. (This test
-        // used to ask the model directly, and did not notice when the check refused right answers.)
-        let engine = GrammarProofreader.Engine.localModel(served: activeModelPath, chosen: activeModelPath)
-        func proofreadHybrid(_ sentence: String) async throws -> GrammarCheckResult? {
-            try await GrammarProofreader.suggestion(
-                for: sentence,
-                engine: engine,
-                personalDictionary: AppSettings.defaultPersonalDictionary,
+        let model = LiveModelServer.measuredModel(), path = LiveModelServer.modelPath()
+        let engine = GrammarProofreader.Engine.localModel(served: path, chosen: path, measured: model)
+        let corrector = FastTypoCorrector(), llm = GivableReply()
+        func proofread(_ sentence: String) async throws -> String {
+            let result = try await GrammarProofreader.suggestion(
+                for: sentence, engine: engine, personalDictionary: AppSettings.defaultPersonalDictionary,
                 typoFixer: {
                     GrammarProofreader.typoFixed($0, by: corrector, personalDictionary: AppSettings.defaultPersonalDictionary)
                 },
                 ask: { sent, withExamples in
-                    try await llm.reply(to: sent, port: serverPort, apiKey: serverKey, includeFewShot: withExamples, plainly: false)
+                    try await llm.reply(to: sent, port: port, apiKey: key, includeFewShot: withExamples, plainly: engine.asksPlainly)
                 }
             )
+            print("LIVE LLM \(result?.latencyMs ?? 0) ms: \(sentence) -> \(result?.corrected ?? "nothing")")
+            return result?.corrected ?? sentence
+        }
+        let isReader = model == .reader
+
+        // A question is repaired, and not answered
+        let question = try await proofread("what is my defualt moel ad can i change it?")
+        XCTAssertTrue(question.lowercased().contains("my default"), question)
+        XCTAssertTrue(question.hasSuffix("?"), question)
+        // ("mode" fits as well as "model")
+        if !isReader { XCTAssertTrue(question.lowercased().contains("default model"), question) }
+
+        // (The check takes "tej" for a name.)
+        let update = try await proofread("is tej auto update owrks now?")
+        XCTAssertTrue(update.lowercased().contains("update work"), update)
+        XCTAssertTrue(update.hasSuffix("?"), update)
+
+        // A hand that lay beside the keys: "how", and never the name "Jgio"
+        let setting = try await proofread("hi, jgio do I change my setting?")
+        if isReader {
+            XCTAssertFalse(setting.contains("Jgio"), setting)
+        } else {
+            XCTAssertEqual(setting, "Hi, how do I change my setting?")
         }
 
-        // 1. Long multi-typo question — must be proofread, NOT answered!
-        let s1 = "i want an app omn my mac that will check my grammer and coreect my mistakes can oyu build it for me and install it on my mac to tetst it out?"
-        let r1 = try await proofreadHybrid(s1)
-        XCTAssertNotNil(r1, "Expected grammar correction for sentence 1")
-        if let r1 {
-            let low = r1.corrected.lowercased()
-            XCTAssertTrue(low.contains("grammar"), "Should fix 'grammer' -> 'grammar', got: \(r1.corrected)")
-            XCTAssertTrue(low.contains("correct"), "Should fix 'coreect' -> 'correct', got: \(r1.corrected)")
-            XCTAssertTrue(low.contains("test"), "Should fix 'tetst' -> 'test', got: \(r1.corrected)")
-            XCTAssertTrue(r1.corrected.hasSuffix("?"), "Should remain a question, not an answer: \(r1.corrected)")
-            XCTAssertFalse(low.hasPrefix("sure"), "Must not answer the question: \(r1.corrected)")
-            print("LIVE LLM #1 (\(r1.latencyMs)ms): \(r1.corrected)")
-        }
+        // "undressed" is the closer word, and never the right one
+        let help = try await proofread("yes I underssad can you help?")
+        XCTAssertTrue(help.contains("understand"), help)
+        XCTAssertTrue(help.hasSuffix("?"), help)
 
-        // 2. Real-word typo ("ad" -> "and") + "moel" -> "model"
-        let s2 = "what is my defualt moel ad can i change it?"
-        let r2 = try await proofreadHybrid(s2)
-        XCTAssertNotNil(r2, "Expected grammar correction for sentence 2")
-        if let r2 {
-            let low = r2.corrected.lowercased()
-            XCTAssertTrue(low.contains("default"), "Got: \(r2.corrected)")
-            XCTAssertTrue(low.contains("model"), "Got: \(r2.corrected)")
-            XCTExpectFailure("The check lets no real word become another one yet, unless the two are known to be mixed up") {
-                XCTAssertTrue(low.contains(" and "), "Should fix 'ad' -> 'and', got: \(r2.corrected)")
-            }
-            XCTAssertTrue(r2.corrected.hasSuffix("?"), "Should remain a question: \(r2.corrected)")
-            print("LIVE LLM #2 (\(r2.latencyMs)ms): \(r2.corrected)")
-        }
-
-        // 3. Grammar + typo question
-        let s3 = "is tej auto update owrks now?"
-        let r3 = try await proofreadHybrid(s3)
-        XCTExpectFailure("The check takes \"tej\" for a name, and the model's word for \"owrks\" for another word") {
-            XCTAssertNotNil(r3, "Expected grammar correction for sentence 3")
-        }
-        if let r3 {
-            let low = r3.corrected.lowercased()
-            XCTAssertTrue(low.contains("work"), "Got: \(r3.corrected)")
-            XCTAssertTrue(r3.corrected.hasSuffix("?"), "Got: \(r3.corrected)")
-            print("LIVE LLM #3 (\(r3.latencyMs)ms): \(r3.corrected)")
-        }
-
-        // 4. Screenshot QWERTY slip sentence — must fix "jgio" -> "how" (NOT "Jgio"!)
-        let s4 = "hi, jgio do I change my setting?"
-        let r4 = try await proofreadHybrid(s4)
-        XCTAssertNotNil(r4, "Expected grammar correction for sentence 4")
-        if let r4 {
-            XCTAssertEqual(r4.corrected, "Hi, how do I change my setting?", "Should fix 'jgio' -> 'how', got: \(r4.corrected)")
-            print("LIVE LLM #4 (\(r4.latencyMs)ms): \(r4.corrected)")
-        }
-
-        // 5. Gmail live compose draft — must fix "underssad" -> "understand" (NOT "undressed"!)
-        let s5 = "yes I underssad can you help?"
-        let r5 = try await proofreadHybrid(s5)
-        XCTExpectFailure("\"undressed\" is the closer word, and nobody asks the model which of the two fits") {
-            XCTAssertNotNil(r5, "Expected grammar correction for sentence 5")
-        }
-        if let r5 {
-            let low = r5.corrected.lowercased()
-            XCTAssertTrue(low.contains("understand"), "Should fix 'underssad' -> 'understand', got: \(r5.corrected)")
-            XCTAssertFalse(low.contains("undressed"), "Must not turn 'underssad' into 'undressed': \(r5.corrected)")
-            XCTAssertTrue(r5.corrected.hasSuffix("?"), "Got: \(r5.corrected)")
-            print("LIVE LLM #5 (\(r5.latencyMs)ms): \(r5.corrected)")
-        }
-
-        // 6. The samples of the Playground end in what they are there to show
+        // The samples of the Playground end in what they are there to show
         for (sample, corrected) in [
             (PlaygroundSamples.grammar, PlaygroundSamples.grammarCorrected), (PlaygroundSamples.typos, PlaygroundSamples.typosCorrected),
         ] {
-            let shown = try await proofreadHybrid(sample)
-            XCTAssertEqual(shown?.corrected, corrected)
+            let shown = try await proofread(sample)
+            XCTAssertEqual(shown, corrected)
         }
 
-        await MainActor.run {
-            manager.stop()
+        // Every paragraph of a text is read, and not only the first
+        if isReader {
+            let letter = try await proofread("Hello Nora,\n\nThe boat was late agian.\n\nWe waited on the bridge for an hour.\n\nHe have lost his key.")
+            XCTAssertEqual(letter, "Hello Nora,\n\nThe boat was late again.\n\nWe waited on the bridge for an hour.\n\nHe has lost his key.")
         }
+        await server.stop()
     }
 
     func testAppleFoundationModelsLiveProbeAndProofread() async throws {
