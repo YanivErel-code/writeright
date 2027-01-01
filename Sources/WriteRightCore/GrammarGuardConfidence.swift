@@ -112,6 +112,11 @@ extension GrammarGuard {
             .punctuation: Limits(never),
         ])
 
+        /// For the 0.6B model since version 1.3.8 (`MeasuredModel.compactReader`): the limits of the one before it, whose further training
+        /// it is. This is the one place that holds them. When they are fitted to its own answers, the table goes here in the form of the
+        /// two others.
+        public static let compactReader = standard
+
         /// For the larger model (Qwen3 1.7B), fitted in the same way to what it made of 4,035 lines people typed. It is right more often, so it is
         /// believed sooner. The fit gave a strict and a loose table, and for each limit the step was taken above which right changes clearly
         /// outnumber wrong ones. On 3,336 lines the fit had not seen: 903 of 1,378 wrong lines fully repaired (66 %), and 23 of 1,958 right ones

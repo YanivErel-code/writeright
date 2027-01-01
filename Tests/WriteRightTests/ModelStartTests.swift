@@ -132,7 +132,7 @@ final class ModelStartTests: XCTestCase {
         for measured in MeasuredModel.allCases { XCTAssertTrue(arguments(measured).contains(guessing), "\(measured)") }
         XCTAssertFalse(arguments(nil).contains("--spec"))
         // The server of a reader would keep every sentence, up to 8 GB
-        for reader in [MeasuredModel.reader, .largeReader] { XCTAssertTrue(arguments(reader).contains("--cache-ram 0"), "\(reader)") }
+        for reader in MeasuredModel.allCases.filter(\.isReader) { XCTAssertTrue(arguments(reader).contains("--cache-ram 0"), "\(reader)") }
         for other in [nil, .small, .larger] as [MeasuredModel?] { XCTAssertFalse(arguments(other).contains("--cache-ram")) }
     }
 
@@ -377,6 +377,7 @@ final class ModelStartTests: XCTestCase {
 
     private let small = "writeright-gemma3-270m-gec-Q4_K_M.gguf", larger = "writeright-gemma3-1b-gec-Q4_K_M.gguf"
     private let reader = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf", largeReader = "writeright-qwen3-1.7b-gec-Q4_K_M.gguf"
+    private let compactReader = "writeright-qwen3-0.6b-v2.gguf"
 
     /// The settings name the file inside the app, which goes with the old app: from 1.3.6 to this version, and whenever
     /// another model comes inside later. Nobody has to choose anything, and there is nothing to ask.
@@ -384,9 +385,10 @@ final class ModelStartTests: XCTestCase {
     /// Fails without: the look for the file that was stored, at the start.
     @MainActor
     func testAfterAnUpdateTheModelInsideTheNewAppIsUsed() async throws {
-        for steps in [[small, reader, largeReader, reader], [small, largeReader, reader]] {
+        for steps in [[small, largeReader, compactReader], [small, compactReader], [largeReader, compactReader, largeReader, compactReader]] {
             let copy = try makeCopy()
-            // As 1.3.6 left it: with the path of its model, and no word about the version
+            // As 1.3.6 left it: with the path of its model, and no word about the version. (1.3.7 had the large one.)
+            if steps[0] == largeReader { copy.defaults.set(1, forKey: "wr.modelPathVersion") }
             copy.defaults.set(copy.resources + "/" + steps[0], forKey: "wr.modelPath")
             for (before, now) in zip([""] + steps, steps) {
                 try? FileManager.default.removeItem(atPath: copy.resources + "/" + before)
@@ -405,11 +407,11 @@ final class ModelStartTests: XCTestCase {
     @MainActor
     func testWhenTheAppIsReplacedWhileItRuns() async throws {
         let copy = try makeCopy()
-        let old = try put(reader, in: copy.resources)
+        let old = try put(largeReader, in: copy.resources)
         try await copy.begin()
         copy.assertUses(old)
         try FileManager.default.removeItem(atPath: old)
-        let new = try put(largeReader, in: copy.resources)
+        let new = try put(compactReader, in: copy.resources)
         XCTAssertTrue(copy.manager.isServing)
         copy.manager.stop()
         await copy.manager.ensureReady(engineMode: .localGGUF, settings: copy.settings)
@@ -419,17 +421,17 @@ final class ModelStartTests: XCTestCase {
     /// Fails without: the chosen file being looked for before the one inside the app.
     @MainActor
     func testAModelInTheUsersOwnFolderStaysChosenAfterAnUpdate() async throws {
-        for chosen in ["my-own-model.gguf", larger, largeReader] {
+        for chosen in ["my-own-model.gguf", larger, largeReader, reader] {
             let copy = try makeCopy()
-            try put(small, in: copy.resources)
+            try put(compactReader, in: copy.resources)
             try await copy.begin()
             // Chosen in the list in Settings
             let own = try put(chosen, in: copy.models)
             copy.settings.modelPath = own
             await copy.manager.restart(modelPath: own, settings: copy.settings)
             copy.assertUses(own)
-            try FileManager.default.removeItem(atPath: copy.resources + "/" + small)
-            try put(reader, in: copy.resources)
+            try FileManager.default.removeItem(atPath: copy.resources + "/" + compactReader)
+            try put("writeright-of-the-next-version.gguf", in: copy.resources)
             try await copy.begin()
             copy.assertUses(own, chosen)
         }
@@ -438,6 +440,27 @@ final class ModelStartTests: XCTestCase {
         lite.defaults.set(try put(larger, in: lite.models), forKey: "wr.modelPath")
         try await lite.begin()
         lite.assertUses(lite.models + "/" + larger)
+    }
+
+    /// Somebody who loaded the 0.6B in a full copy of 1.3.7, or whose Lite copy loaded the 1.7B by itself: the full copy of this version
+    /// starts with what is inside, and its settings say so. The file in the folder stays in the list.
+    ///
+    /// Fails without: `isReplaced`, and the version written with the path at the first start.
+    @MainActor
+    func testTheFirstStartAfter137GoesOnWithTheSmallModelInside() async throws {
+        for before in [reader, largeReader] {
+            let copy = try makeCopy(), loaded = try put(before, in: copy.models), inside = try put(compactReader, in: copy.resources)
+            copy.defaults.set(loaded, forKey: "wr.modelPath")
+            copy.defaults.set(1, forKey: "wr.modelPathVersion")
+            try await copy.begin()
+            copy.assertUses(inside, before)
+            XCTAssertTrue(copy.list.contains { $0.hasSuffix(before) })
+            // Taken again from the list, it stays
+            copy.settings.modelPath = loaded
+            await copy.manager.restart(modelPath: loaded, settings: copy.settings)
+            try await copy.begin()
+            copy.assertUses(loaded, before)
+        }
     }
 
     /// The settings of a Lite copy name the file of the download before it is there, and so nothing changes in them when it has
@@ -459,7 +482,7 @@ final class ModelStartTests: XCTestCase {
         var shown = copy.list
         XCTAssertEqual(shown, [])
 
-        try await copy.begin(download: spec) { _ in shown = copy.list }
+        try await copy.begin(download: spec, watch: { _ in shown = copy.list })
         copy.assertUses(copy.models + "/" + spec.filename)
         XCTAssertEqual(copy.settings.modelPath, chosen, "the path alone does not tell")
         XCTAssertEqual(shown, [chosen])

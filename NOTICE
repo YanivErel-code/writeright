@@ -15,16 +15,19 @@ models, in this repository under licenses/).
 
 Qwen3 model weights
 -------------------
-WriteRight.dmg bundles `writeright-qwen3-1.7b-gec-Q4_K_M.gguf`.
+WriteRight.dmg bundles `writeright-qwen3-0.6b-v2.gguf`.
 WriteRight-Lite.dmg bundles no model. On request it downloads the same file,
-and both apps download `writeright-qwen3-0.6b-gec-Q4_K_M.gguf`, from the release
-`model-reader-1` of the WriteRight repository.
+from the release `model-reader-2` of the WriteRight repository,
+and both apps download `writeright-qwen3-1.7b-gec-Q4_K_M.gguf`, from
+the release `model-reader-1`. (Version 1.3.7 bundled that one, and downloaded
+`writeright-qwen3-0.6b-gec-Q4_K_M.gguf` from there. A copy can still hold it.)
 
   THESE FILES HAVE BEEN MODIFIED. They are not the original models. They are
   versions of `Qwen/Qwen3-0.6B` (https://huggingface.co/Qwen/Qwen3-0.6B) and
   `Qwen/Qwen3-1.7B` (https://huggingface.co/Qwen/Qwen3-1.7B) that the
   WriteRight author trained further for correcting English and converted to
-  quantized GGUF format.
+  quantized GGUF format. Of `writeright-qwen3-0.6b-v2.gguf` the vocabulary was
+  cut as well, from 151,936 entries to 48,000.
 
 Copyright 2024 Alibaba Cloud.
 Licensed under the Apache License, Version 2.0. Full text:

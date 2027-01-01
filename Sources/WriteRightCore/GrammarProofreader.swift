@@ -41,7 +41,7 @@ public enum GrammarProofreader {
         case measuredModel(MeasuredModel)
         /// The 270M model that came with the app up to 1.3.6, in a version that was not measured.
         case bundledModel
-        /// One of the two readers, in a version that was not measured. It is asked in the
+        /// One of the readers, in a version that was not measured. It is asked in the
         /// way it was trained for (told what to do, it repeats the instructions), and the check lets it
         /// do no more than a model nothing is known about.
         case unmeasuredReader
@@ -107,7 +107,7 @@ public enum GrammarProofreader {
             case .otherModel(let latitude): return latitude
             case .measuredModel(.larger): return .measuredLarger
             case .measuredModel(.small): return .measuredSmall
-            case .measuredModel(.reader), .measuredModel(.largeReader): return .byConfidence
+            case .measuredModel(.reader), .measuredModel(.largeReader), .measuredModel(.compactReader): return .byConfidence
             }
         }
     }

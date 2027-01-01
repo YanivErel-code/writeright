@@ -2,6 +2,20 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.8
+
+**A small model inside again: a third of the memory, a quarter of the download.**
+
+- **Why.** The model of 1.3.7 (Qwen3 1.7B) found more than any before it, and its process took 1,450 MB of memory for it, all day. What it found more was not worth that much. The model that comes inside now is made from Qwen3 0.6B: a file of 265 MB and not 1,056 MB, and a process that takes about 510 MB of memory while you write. (That is **Real Memory** in Activity Monitor, with the file of the model in it. The column **Memory** leaves the file out: it says about 370 MB while you write and 190 MB a few seconds later, where it said 500 and 320.)
+- **What it finds,** on the same 3,431 lines people really typed: of the 1,644 with mistakes it puts every mistake right in 916 (1.3.7: 1,044; 1.3.6: 635). Of the 1,787 without one it changes 29 (1.3.7: 22; 1.3.6: 53), and in about half of those the change does harm. So it is a good deal better than the model of 1.3.6, and finds about an eighth less than that of 1.3.7.
+- **What it misses and the larger one finds:** mostly mistakes that only the sentence shows, such as a wrong word that is spelt right, a wrong form of a verb or a missing word. It finds about four of those where the larger one finds five. With misspelt words, apostrophes and capitals the two are nearly alike.
+- **It is faster:** a check of a line of ten words takes about 55 ms on an M4 Max, and not 85, and one of forty words about 95 and not 160.
+- **The larger model is there for whoever wants it:** **Settings → Language Model → Larger model → Download** (1,056 MB). It is the one of 1.3.7, and takes about 1,340 MB of memory.
+
+**What the update does.** There is nothing to choose. The full version goes on with the model inside it, also where the smaller model of 1.3.7 was downloaded, or where the Lite version had loaded the larger one before. If you want the larger one again, take it from the list in Settings, and it stays. The Lite version keeps the model it has, and Settings offers the small one. A model that was downloaded is never deleted: it is in the folder `~/Library/Application Support/WriteRight/models`.
+
+**Sentences in another script are not given to the model any more.** In a paragraph with a sentence in Hebrew, Russian or Japanese a small model loses its way, and then the English sentences beside it get no corrections either. Now those are checked by themselves, and the other ones stay as they are, as before.
+
 ## 1.3.7
 
 **A new language model that finds far more mistakes, in the way people really type.**

@@ -2,7 +2,7 @@ import Synchronization
 import XCTest
 @testable import WriteRightCore
 
-// The two measured models that say how sure they were (`MeasuredModel.isReader`): how they are recognised, how they are
+// The measured models that say how sure they were (`MeasuredModel.isReader`): how they are recognised, how they are
 // asked, and the way from the answer to the suggestion. A stub stands in for them. The sentences are made up.
 
 final class ReaderModelTests: XCTestCase {
@@ -11,16 +11,30 @@ final class ReaderModelTests: XCTestCase {
     private let readers: [(model: MeasuredModel, name: String, file: String)] = [
         (.reader, "WriteRight Qwen3 0.6B", "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"),
         (.largeReader, "WriteRight Qwen3 1.7B", "writeright-qwen3-1.7b-gec-Q4_K_M.gguf"),
+        (.compactReader, "WriteRight Qwen3 0.6B", "writeright-qwen3-0.6b-v2.gguf"),
     ]
 
-    func testThereAreTwoOfThem() {
+    func testTheseAreAllOfThem() {
         XCTAssertEqual(MeasuredModel.allCases.filter(\.isReader), readers.map(\.model))
+    }
+
+    /// Fails without: a name of its own for the newer one. (Copies of 1.3.7 know the old name, and one released file never takes the
+    /// place of another.)
+    func testTheSmallOneOf137IsKnownButNoLongerOffered() throws {
+        XCTAssertNotNil(MeasuredModel.marks[.reader]?.last)
+        XCTAssertNil(ModelDownloader.readerModel(.reader))
+        let old = ModelDownloader.readerFilename(.reader), new = ModelDownloader.readerFilename(.compactReader)
+        XCTAssertLessThan(old, new, "the newer one stands below it in a folder")
+        XCTAssertEqual(MeasuredModel.named(in: old), .reader)
+        XCTAssertEqual(MeasuredModel.named(in: new), .compactReader)
     }
 
     /// Before its numbers are entered (`scripts/enter_model.sh`) no file is taken for it and none is
     /// offered for download; afterwards both follow from the same lines.
     func testItsNumbersStandInOnePlace() throws {
+        let releases: [MeasuredModel: String] = [.largeReader: "model-reader-1", .compactReader: "model-reader-2"]
         for (model, name, file) in readers {
+            guard let release = releases[model] else { continue }
             let entered = try XCTUnwrap(MeasuredModel.marks[model]).last, spec = ModelDownloader.readerModel(model)
             XCTAssertEqual(entered == nil, MeasuredModel.wholeFile[model] == nil, "both lines or none")
             XCTAssertEqual(spec?.sizeBytes, entered?.bytes)
@@ -33,7 +47,7 @@ final class ReaderModelTests: XCTestCase {
             XCTAssertEqual(made.approxSizeMB, 400)
             XCTAssertEqual(made.sizeBytes, 419_430_400)
             XCTAssertEqual(made.sha256, whole)
-            XCTAssertEqual(made.url.absoluteString, "https://github.com/YanivErel-code/writeright/releases/download/model-reader-1/" + file)
+            XCTAssertEqual(made.url.absoluteString, "https://github.com/YanivErel-code/writeright/releases/download/\(release)/" + file)
             XCTAssertEqual(MeasuredModel.named(in: made.filename), model)
             XCTAssertTrue(made.terms.contains("Apache License 2.0"))
             // Of two that were entered the second is the one to download
@@ -187,6 +201,7 @@ final class ReaderModelTests: XCTestCase {
         }
         XCTAssertEqual(MeasuredModel.reader.thresholds, .standard)
         XCTAssertEqual(MeasuredModel.largeReader.thresholds, .largeReader)
+        XCTAssertEqual(MeasuredModel.compactReader.thresholds, .compactReader)
         for other in [MeasuredModel.small, .larger] { XCTAssertNil(other.thresholds) }
     }
 

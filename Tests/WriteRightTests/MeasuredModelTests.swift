@@ -141,8 +141,10 @@ final class MeasuredModelTests: XCTestCase {
         XCTAssertEqual(way(small, nil), .plain, "the version that came with the app before")
         XCTAssertEqual(way(reader, nil), .inReply)
         XCTAssertEqual(way(largeReader, nil), .inReplyOfTheLargeReader)
-        // The two are asked in the same way; how far ahead a word has to be is for each to say
-        XCTAssertEqual(WordAsking.inReplyOfTheLargeReader.opening, WordAsking.inReply.opening)
+        XCTAssertEqual(way("mine.gguf", .compactReader), .inReplyOfTheCompactReader)
+        XCTAssertEqual(way("writeright-qwen3-0.6b-v2.gguf", nil), .inReplyOfTheCompactReader)
+        // All are asked in the same way; how far ahead a word has to be is for each to say
+        for asking in [WordAsking.inReplyOfTheLargeReader, .inReplyOfTheCompactReader] { XCTAssertEqual(asking.opening, WordAsking.inReply.opening) }
         XCTAssertNil(way("mine.gguf", nil))
     }
 

@@ -27,7 +27,7 @@ final class ModelScriptsTests: XCTestCase {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
             try RepositoryFiles.text(of: "Sources/WriteRightCore/MeasuredModel.swift")
                 .replacingOccurrences(of: #"(?m)^            Mark\(bytes: .*\n"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)^        \.(reader|largeReader): "[0-9a-f]{64}",\n"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"(?m)^        \.(reader|largeReader|compactReader): "[0-9a-f]{64}",\n"#, with: "", options: .regularExpression)
                 .write(toFile: marks, atomically: true, encoding: .utf8)
             try choose(.current)
         }
@@ -42,15 +42,17 @@ final class ModelScriptsTests: XCTestCase {
             try turned.write(toFile: path + "/Sources/WriteRightCore/LargerModelPlan.swift", atomically: true, encoding: .utf8)
         }
 
-        /// A made-up file with a header as the two real ones have, a list among its values, and one tensor of `bytes` (the
+        /// A made-up file with a header as the real ones have, its table of `words` among the values, and one tensor of `bytes` (the
         /// last one to three of them belong to nothing).
-        func file(_ name: String, architecture: String = "qwen3", layers: UInt32 = 28, width: UInt32, bytes: Int) throws -> String {
+        func file(_ name: String, architecture: String = "qwen3", layers: UInt32 = 28, width: UInt32, words: Int = 2, bytes: Int) throws -> String {
             func littleEndian(_ value: some FixedWidthInteger) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
             func text(_ text: String) -> Data { littleEndian(UInt64(text.utf8.count)) + Data(text.utf8) }
             func number(_ key: String, _ value: UInt32) -> Data { text("\(architecture).\(key)") + littleEndian(UInt32(4)) + littleEndian(value) }
             var data = Data("GGUF".utf8) + littleEndian(UInt32(3)) + littleEndian(UInt64(1)) + littleEndian(UInt64(4))
             data += text("general.architecture") + littleEndian(UInt32(8)) + text(architecture)
-            data += text("tokenizer.ggml.tokens") + littleEndian(UInt32(9)) + littleEndian(UInt32(8)) + littleEndian(UInt64(2)) + text("the") + text("a")
+            data += text("tokenizer.ggml.tokens") + littleEndian(UInt32(9)) + littleEndian(UInt32(8)) + littleEndian(UInt64(words))
+            let word = text("the")
+            for _ in 0..<words { data += word }
             data += number("block_count", layers) + number("embedding_length", width)
             data += text("output_norm.weight") + littleEndian(UInt32(1)) + littleEndian(UInt64(bytes / 4)) + littleEndian(UInt32(0)) + littleEndian(UInt64(0))
             data += Data(count: (32 - data.count % 32) % 32)
@@ -108,7 +110,7 @@ final class ModelScriptsTests: XCTestCase {
 
         // (plan: the one of the two comes inside; names that say the opposite of what the files are)
         for (model, other, plan, width) in [
-            (MeasuredModel.reader, MeasuredModel.largeReader, LargerModelPlan.offered, UInt32(1024)), (.largeReader, .reader, .inside, 2048),
+            (MeasuredModel.compactReader, MeasuredModel.largeReader, LargerModelPlan.offered, UInt32(1024)), (.largeReader, .compactReader, .inside, 2048),
         ] {
             try scripts.choose(plan)
             let first = try scripts.file("\(other.fileName)-a.gguf", width: width, bytes: 5_000_011)
@@ -138,6 +140,20 @@ final class ModelScriptsTests: XCTestCase {
         XCTAssertEqual(try scripts.enter("--downloads").output.split(separator: "\n").count, 2)
     }
 
+    /// Two of the models have the same layers, and the one of 1.3.7 has the longer table of words. What is entered as the other one would be
+    /// asked and published as that.
+    ///
+    /// Fails without: the look at the table.
+    func testTheTwoSmallOnesAreToldApart() throws {
+        let scripts = try ScriptsFolder(folder)
+        for (words, model) in [(151_936, MeasuredModel.reader), (48_000, .compactReader)] {
+            let file = try scripts.file("\(words).gguf", width: 1024, words: words, bytes: 9_000), answer = try scripts.enter("--print", file)
+            XCTAssertEqual(answer.status, 0, answer.output)
+            XCTAssertTrue(answer.output.contains("to be published as \(ModelDownloader.readerFilename(model))\n"), answer.output)
+            XCTAssertTrue(answer.output.contains("in MeasuredModel.marks, under .\(model):"), answer.output)
+        }
+    }
+
     /// A large file that is still being copied, or whose copy broke off. Its header is there, and the app and the two other
     /// scripts would take it for the model from then on.
     ///
@@ -162,16 +178,21 @@ final class ModelScriptsTests: XCTestCase {
     func testTheScriptsFollowThePlan() throws {
         let scripts = try ScriptsFolder(folder)
         let files: [MeasuredModel: String] = [
-            .reader: try scripts.file("small.gguf", width: 1024, bytes: 2_000_000), .largeReader: try scripts.file("large.gguf", width: 2048, bytes: 5_000_000),
+            .compactReader: try scripts.file("small.gguf", width: 1024, bytes: 2_000_000), .largeReader: try scripts.file("large.gguf", width: 2048, bytes: 5_000_000),
         ]
+        /// As `--downloads` prints it, or as GitHub has it.
         func line(_ model: MeasuredModel, onGitHub: Bool = false) throws -> String {
             let file = try XCTUnwrap(files[model]), sha256 = try XCTUnwrap(ModelDownloader.sha256Hex(ofFileAtPath: file))
-            return "\(ModelDownloader.readerFilename(model)) \(try XCTUnwrap(ModelDownloader.fileSize(atPath: file))) \(onGitHub ? "sha256:" : "")\(sha256)"
+            return "\(ModelDownloader.readerFilename(model)) \(try XCTUnwrap(ModelDownloader.fileSize(atPath: file))) \(onGitHub ? "sha256:\(sha256)" : "\(sha256) \(try XCTUnwrap(model.release))")"
         }
-        /// Stands in for GitHub: what the release of the models holds.
-        func publish(_ lines: [String]) throws {
+        /// Stands in for GitHub: what the releases of the models hold.
+        func publish(_ lines: [String], in release: String? = nil) throws {
             let gh = scripts.path + "/bin/gh"
-            try "#!/bin/bash\n[[ \"$*\" == 'release view model-reader-1 '* ]] || exit 1\nprintf '\(lines.joined(separator: "\\n"))\\n'\n"
+            let releases = ["model-reader-1": "-1.7b-", "model-reader-2": "-0.6b-"].map { tag, size in
+                let held = lines.filter { release.map { $0 == tag } ?? ($0.contains(size) || $0.hasPrefix("another")) }
+                return "'release view \(tag) '*) printf '\(held.map { $0 + "\\n" }.joined())' ;;"
+            }
+            try "#!/bin/bash\ncase \"$*\" in\n\(releases.joined(separator: "\n"))\n*) exit 1 ;;\nesac\n"
                 .write(toFile: gh, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh)
         }
@@ -199,13 +220,13 @@ final class ModelScriptsTests: XCTestCase {
             try scripts.choose(plan)
             try build(with: plan.modelInside)
             XCTAssertEqual(try scripts.enter("--name").output, ModelDownloader.readerFilename(plan.modelInside))
-            let other: MeasuredModel = plan == .offered ? .largeReader : .reader
+            let other: MeasuredModel = plan == .offered ? .largeReader : .compactReader
             if plan == .offered {
                 XCTAssertNotEqual(try scripts.enter("--downloads").status, 0, "the one inside is not entered")
                 // Only that one: Settings does not offer the other one yet
-                XCTAssertEqual(try scripts.enter(try XCTUnwrap(files[.reader])).status, 0)
-                XCTAssertEqual(try scripts.enter("--downloads").output, try line(.reader))
-                try publish([try line(.reader, onGitHub: true)])
+                XCTAssertEqual(try scripts.enter(try XCTUnwrap(files[.compactReader])).status, 0)
+                XCTAssertEqual(try scripts.enter("--downloads").output, try line(.compactReader))
+                try publish([try line(.compactReader, onGitHub: true)])
                 XCTAssertEqual(try check().output, size)
                 XCTAssertEqual(try scripts.enter(try XCTUnwrap(files[.largeReader])).status, 0)
             }
@@ -222,6 +243,14 @@ final class ModelScriptsTests: XCTestCase {
                 let answer = try check()
                 XCTAssertNotEqual(answer.status, 0, "\(bad)")
                 XCTAssertTrue(answer.output.contains("does not hold"), answer.output)
+            }
+
+            // Each in its own release: the address of the download names it
+            for release in ["model-reader-1", "model-reader-2"] {
+                try publish([offered, inside], in: release)
+                let answer = try check()
+                XCTAssertNotEqual(answer.status, 0, release)
+                XCTAssertTrue(answer.output.contains("The release \(release == "model-reader-1" ? "model-reader-2" : "model-reader-1") does not hold"), answer.output)
             }
 
             // And the DMG has to have that one inside, as it is entered

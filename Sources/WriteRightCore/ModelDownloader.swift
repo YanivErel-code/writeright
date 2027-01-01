@@ -57,9 +57,9 @@ public final class ModelDownloader: NSObject, ObservableObject {
         terms: "It is a version of Google's Gemma trained for WriteRight, provided under the Gemma Terms of Use (gemma.ai/resources/terms)."
     )
 
-    /// One of the two models that say how sure they were (`MeasuredModel.isReader`), as a download: the one inside the full
+    /// One of the models that say how sure they were (`MeasuredModel.isReader`), as a download: the one inside the full
     /// app for a Lite copy, and the other one for whoever wants it. Nil until its numbers are entered
-    /// (`scripts/enter_model.sh`).
+    /// (`scripts/enter_model.sh`), and for one that is not offered any more.
     nonisolated public static func readerModel(_ reader: MeasuredModel) -> DownloadableModelSpec? {
         readerModel(reader, entered: MeasuredModel.marks[reader] ?? [], sha256: MeasuredModel.wholeFile[reader])
     }
@@ -67,13 +67,13 @@ public final class ModelDownloader: NSObject, ObservableObject {
     /// Of the files that were entered the newest: the release holds that one, and `wholeFile` its checksum. The ones before it
     /// are only recognised.
     nonisolated static func readerModel(_ reader: MeasuredModel, entered: [MeasuredModel.Mark], sha256: String?) -> DownloadableModelSpec? {
-        guard reader.isReader, let mark = entered.last, let sha256 else { return nil }
-        let megabytes = Int((Double(mark.bytes) / 1_048_576).rounded()), filename = readerFilename(reader)
+        guard reader.isReader, let release = reader.release, let mark = entered.last, let sha256 else { return nil }
+        let megabytes = megabytes(mark.bytes), filename = readerFilename(reader)
         return DownloadableModelSpec(
             id: reader.fileName + "-1",
             displayName: "\(readerName(reader)) (\(megabytes) MB)",
             filename: filename,
-            url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/model-reader-1/\(filename)")!,
+            url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/\(release)/\(filename)")!,
             approxSizeMB: megabytes,
             sizeBytes: mark.bytes,
             sha256: sha256,
@@ -82,7 +82,19 @@ public final class ModelDownloader: NSObject, ObservableObject {
     }
 
     nonisolated static func readerName(_ reader: MeasuredModel) -> String { "WriteRight Qwen3 " + (reader == .largeReader ? "1.7B" : "0.6B") }
-    nonisolated static func readerFilename(_ reader: MeasuredModel) -> String { reader.fileName + "-Q4_K_M.gguf" }
+    /// (The names of the first two say how the numbers in them are kept. The next file of one model may keep them in another way.)
+    nonisolated static func readerFilename(_ reader: MeasuredModel) -> String {
+        reader.fileName + (reader == .compactReader ? "" : "-Q4_K_M") + ".gguf"
+    }
+
+    /// What the list in Settings calls it: two models have the same name there, and the older one of them says so.
+    nonisolated static func readerNameInTheList(_ reader: MeasuredModel) -> String {
+        if let spec = readerModel(reader) { return spec.displayName }
+        guard reader.release == nil, let mark = MeasuredModel.marks[reader]?.last else { return readerName(reader) }
+        return "\(readerName(reader)), version 1.3.7 (\(megabytes(mark.bytes)) MB)"
+    }
+
+    nonisolated private static func megabytes(_ bytes: Int64) -> Int { Int((Double(bytes) / 1_048_576).rounded()) }
 
     @Published public private(set) var isDownloading: Bool = false
     @Published public private(set) var progress: Double = 0

@@ -413,10 +413,11 @@ public final class AppSettings: ObservableObject {
     /// two places a model is taken from, and else the best one there. The second is the way of a full copy
     /// that was updated to a version with another model inside: the old file went with the old app.
     ///
-    /// Up to 1.3.6 a copy of the 270M in the models folder was passed over in a full copy, which had the same file
-    /// inside (`isFromBefore`: the settings are from then). Such a copy goes on with the model inside the app.
-    static func modelPath(stored: String?, isFromBefore: Bool = false, resources: String?, models: String) -> String {
-        if isFromBefore, let stored, stored.hasPrefix(models), MeasuredModel.small.isNamed(in: stored), let inside = bundledModelPath(in: resources) {
+    /// `version`: how old these settings are (`modelPathVersion`). Once, with the first start of a newer version, a full copy goes
+    /// on with the model inside the app although the settings name one in the models folder (`isReplaced(stored:version:inside:models:)`).
+    static func modelPath(stored: String?, version: Int = modelPathVersion, resources: String?, models: String) -> String {
+        if let stored, stored.hasPrefix(models), let inside = bundledModelPath(in: resources),
+           isReplaced(stored: stored, version: version, inside: inside, models: models) {
             return inside
         }
         if let stored, stored.hasPrefix(models) || (resources.map { stored.hasPrefix($0) } ?? false),
@@ -426,6 +427,21 @@ public final class AppSettings: ObservableObject {
             return stored
         }
         return defaultModelPath(resources: resources, models: models)
+    }
+
+    /// 1 since 1.3.7, 2 since 1.3.8. Written beside the path, so that whoever takes one of these models again from the list keeps it.
+    static let modelPathVersion = 2
+
+    /// Whether the model inside the app has taken the place of `stored`, one in the models folder that older settings name:
+    /// - the 270M. Up to 1.3.6 a copy of it in the folder was passed over in a full copy, which had the same file inside.
+    /// - the 0.6B of 1.3.7. Whoever loaded it wanted the small model, and the one inside is the same one, made smaller.
+    /// - the 1.7B, unless the 0.6B is there as well. It was what a Lite copy of 1.3.7 loaded, and the only model it was offered: nobody
+    ///   chose its size. With both in the folder somebody has compared, and keeps it.
+    private static func isReplaced(stored: String, version: Int, inside: String, models: String) -> Bool {
+        if version < 1, MeasuredModel.small.isNamed(in: stored) { return true }
+        guard version < 2, MeasuredModel.compactReader.isNamed(in: inside) else { return false }
+        if MeasuredModel.reader.isNamed(in: stored) { return true }
+        return MeasuredModel.largeReader.isNamed(in: stored) && !availableModels(inFolders: [models]).contains { MeasuredModel.reader.isNamed(in: $0) }
     }
 
     public static let defaultPersonalDictionary: Set<String> = [
@@ -441,7 +457,7 @@ public final class AppSettings: ObservableObject {
         static let engineMode = "wr.engineMode"
         static let localServerPort = "wr.localServerPort"
         static let modelPath = "wr.modelPath"
-        /// 1 since 1.3.7: see `modelPath(stored:isFromBefore:resources:models:)`.
+        /// See `AppSettings.modelPathVersion`.
         static let modelPathVersion = "wr.modelPathVersion"
         static let ignoredApps = "wr.ignoredApps"
         static let ignoredAppsSeedVersion = "wr.ignoredAppsSeedVersion"
@@ -480,7 +496,7 @@ public final class AppSettings: ObservableObject {
     @Published public var modelPath: String {
         didSet {
             defaults.set(modelPath, forKey: Keys.modelPath)
-            defaults.set(1, forKey: Keys.modelPathVersion)
+            defaults.set(Self.modelPathVersion, forKey: Keys.modelPathVersion)
         }
     }
 
@@ -563,7 +579,7 @@ public final class AppSettings: ObservableObject {
         self.localServerPort = defaults.object(forKey: Keys.localServerPort) as? Int ?? Self.defaultServerPort
 
         self.modelPath = Self.modelPath(
-            stored: defaults.string(forKey: Keys.modelPath), isFromBefore: defaults.integer(forKey: Keys.modelPathVersion) < 1,
+            stored: defaults.string(forKey: Keys.modelPath), version: defaults.integer(forKey: Keys.modelPathVersion),
             resources: resources, models: models
         )
 
@@ -730,7 +746,7 @@ public final class AppSettings: ObservableObject {
         let file = (path as NSString).lastPathComponent
         let low = file.lowercased()
         if let model = MeasuredModel.named(in: path), model.isReader {
-            return ModelDownloader.readerModel(model)?.displayName ?? ModelDownloader.readerName(model)
+            return ModelDownloader.readerNameInTheList(model)
         }
         if MeasuredModel.small.isNamed(in: path) {
             let quant = low.contains("q8_0") ? "278 MB" : "241 MB"

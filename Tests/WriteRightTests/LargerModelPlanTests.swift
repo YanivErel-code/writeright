@@ -5,14 +5,16 @@ import XCTest
 /// inside the app, in a Lite copy, and with a model of the user's own. `LargerModelPlan.current` decides which of
 /// the two models comes inside; both ways are held here, so that it can be changed without a new test.
 final class LargerModelPlanTests: XCTestCase {
-    private let readerName = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+    private let readerName = "writeright-qwen3-0.6b-v2.gguf"
+    /// The 0.6B of 1.3.7
+    private let earlierReaderName = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
     private let largeReaderName = "writeright-qwen3-1.7b-gec-Q4_K_M.gguf"
     private let smallName = "writeright-gemma3-270m-gec-Q4_K_M.gguf"
     private let largerName = "writeright-gemma3-1b-gec-Q4_K_M.gguf"
     /// The downloads of the two, with numbers of their own.
     private func spec(_ model: MeasuredModel) -> DownloadableModelSpec? {
         ModelDownloader.readerModel(
-            model, entered: [.init(bytes: model == .reader ? 419_430_400 : 1_345_323_008, samples: "a")], sha256: String(repeating: "b", count: 64)
+            model, entered: [.init(bytes: model == .largeReader ? 1_345_323_008 : 419_430_400, samples: "a")], sha256: String(repeating: "b", count: 64)
         )
     }
 
@@ -93,6 +95,34 @@ final class LargerModelPlanTests: XCTestCase {
         XCTAssertEqual(try settings(stored: put(largerName, in: models)).0.modelPath, models + "/" + largerName)
     }
 
+    /// 1.3.7 had the 1.7B inside, and the 0.6B and the 1.7B for download. In a full copy the small one inside takes the place of whatever
+    /// nobody chose for its size: of the small one that was downloaded, and of the 1.7B that a Lite copy of 1.3.7 loaded without
+    /// a choice. Once only: what is taken from the list after that stays.
+    ///
+    /// Fails without: each of the rules in `isReplaced`, and the 2 written with a choice.
+    func testAFullCopyGoesOnWithTheSmallModelInside() throws {
+        // A Lite copy has nothing inside: it keeps what works
+        let earlier = put(earlierReaderName, in: models)
+        XCTAssertEqual(try settings(stored: earlier, version: 1).0.modelPath, earlier)
+        try FileManager.default.removeItem(atPath: earlier)
+        let large = put(largeReaderName, in: models)
+        XCTAssertEqual(try settings(stored: large, version: 1).0.modelPath, large)
+
+        let inside = put(readerName, in: resources)
+        XCTAssertEqual(try settings(stored: resources + "/" + largeReaderName, version: 1).0.modelPath, inside, "the 1.7B went with the old app")
+        let (moved, defaults) = try settings(stored: large, version: 1)
+        XCTAssertEqual(moved.modelPath, inside)
+        moved.modelPath = large
+        XCTAssertEqual(AppSettings(defaults: defaults, resources: resources, models: models).modelPath, large, "chosen from the list")
+
+        put(earlierReaderName, in: models)
+        XCTAssertEqual(try settings(stored: earlier, version: 1).0.modelPath, inside)
+        XCTAssertEqual(try settings(stored: earlier, version: 2).0.modelPath, earlier)
+        XCTAssertEqual(try settings(stored: large, version: 1).0.modelPath, large, "with both in the folder somebody has compared")
+        let own = put("my-own-model.gguf", in: models)
+        XCTAssertEqual(try settings(stored: own, version: 1).0.modelPath, own)
+    }
+
     /// What it means for the server: a file that is there is started, and nobody is asked about a download.
     @MainActor
     func testAnUpdatedFullCopyAsksNothing() {
@@ -123,14 +153,16 @@ final class LargerModelPlanTests: XCTestCase {
     }
 
     func testTheOrderOfTheModels() {
-        let readers = LargerModelPlan.current.order.filter(\.isReader).map { $0.fileName + "-Q4_K_M.gguf" }
+        let readers = LargerModelPlan.current.order.filter(\.isReader).map(ModelDownloader.readerFilename)
         for name in ["zebra.gguf", "gemma-3-1b-it-Q4_K_M.gguf", largerName, smallName] + readers.reversed() {
             let path = put(name, in: models)
             XCTAssertEqual(start(stored: nil), path, "better than every one before it")
         }
         let earlier = [smallName, largerName, "gemma-3-1b-it-Q4_K_M.gguf", "zebra.gguf"]
         // The one that comes inside the app goes first, also where a Lite copy has both in its folder
-        for (plan, readers) in [(LargerModelPlan.offered, [readerName, largeReaderName]), (.inside, [largeReaderName, readerName])] {
+        for (plan, readers) in [
+            (LargerModelPlan.offered, [readerName, earlierReaderName, largeReaderName]), (.inside, [largeReaderName, readerName, earlierReaderName]),
+        ] {
             XCTAssertEqual(
                 AppSettings.availableModels(inFolders: [models], plan: plan).map { ($0 as NSString).lastPathComponent }, readers + earlier
             )
@@ -147,10 +179,12 @@ final class LargerModelPlanTests: XCTestCase {
     }
 
     func testTheNamesInTheList() {
-        for (file, model, name) in [(readerName, MeasuredModel.reader, "WriteRight Qwen3 0.6B"), (largeReaderName, .largeReader, "WriteRight Qwen3 1.7B")] {
+        for (file, model, name) in [(readerName, MeasuredModel.compactReader, "WriteRight Qwen3 0.6B"), (largeReaderName, .largeReader, "WriteRight Qwen3 1.7B")] {
             XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/" + file), ModelDownloader.readerModel(model)?.displayName ?? name)
         }
         XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/" + smallName), "WriteRight Gemma 3 270M GEC (241 MB)")
+        // Two with one name in the list: the older one says so
+        XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/" + earlierReaderName), "WriteRight Qwen3 0.6B, version 1.3.7 (378 MB)")
     }
 
     // MARK: What is offered
@@ -160,7 +194,7 @@ final class LargerModelPlanTests: XCTestCase {
     }
 
     func testOneOfTheTwoComesInside() {
-        XCTAssertEqual(LargerModelPlan.offered.modelInside, .reader)
+        XCTAssertEqual(LargerModelPlan.offered.modelInside, .compactReader)
         XCTAssertEqual(LargerModelPlan.inside.modelInside, .largeReader)
         for plan in LargerModelPlan.allCases {
             XCTAssertEqual(plan.liteModel(spec: spec), spec(plan.modelInside), "a Lite copy downloads the one the full app has inside")
@@ -177,13 +211,19 @@ final class LargerModelPlanTests: XCTestCase {
             XCTAssertEqual(larger.title, "Larger model")
             XCTAssertEqual(larger.buttonTitle, "Download")
             XCTAssertEqual(larger.action, .download(try XCTUnwrap(spec(.largeReader))))
-            XCTAssertTrue(larger.text.hasPrefix("Finds more mistakes, and takes longer for each check. 1283 MB from github.com"), larger.text)
+            XCTAssertTrue(larger.text.hasPrefix(
+                "Finds more mistakes, uses about \(MeasuredModel.largeReader.memory) of memory instead of \(MeasuredModel.compactReader.memory), "
+                    + "and takes longer for each check. 1283 MB from github.com"
+            ), larger.text)
 
             let smaller = try XCTUnwrap(row(plan, chosen: large))
             XCTAssertEqual(smaller.title, "Smaller model")
             XCTAssertEqual(smaller.buttonTitle, "Download")
-            XCTAssertEqual(smaller.action, .download(try XCTUnwrap(spec(.reader))))
-            XCTAssertTrue(smaller.text.hasPrefix("Faster on an older Mac, and finds fewer mistakes. 400 MB from github.com"), smaller.text)
+            XCTAssertEqual(smaller.action, .download(try XCTUnwrap(spec(.compactReader))))
+            XCTAssertTrue(smaller.text.hasPrefix(
+                "Uses about \(MeasuredModel.compactReader.memory) of memory instead of \(MeasuredModel.largeReader.memory), is faster, "
+                    + "and finds fewer mistakes. 400 MB from github.com"
+            ), smaller.text)
 
             for offer in [larger, smaller] { XCTAssertTrue(offer.text.contains("Qwen3") && !offer.text.contains("Gemma"), offer.text) }
             // Both are there: the list has them
@@ -191,6 +231,26 @@ final class LargerModelPlanTests: XCTestCase {
             XCTAssertNil(row(plan, chosen: large, "/models/" + readerName))
             // An earlier model that is left from before changes nothing
             XCTAssertEqual(row(plan, chosen: small, "/models/" + largerName), larger)
+        }
+    }
+
+    /// The 0.6B of 1.3.7 was a download for whoever wanted less than the 1.7B. What is small now is another file.
+    ///
+    /// Fails without: the row for it. (It would be offered the 1.7B, or nothing.)
+    func testTheSmallModelOf137IsToldOfTheOneThatTookItsPlace() throws {
+        let old = "/models/" + earlierReaderName
+        for plan in LargerModelPlan.allCases {
+            let offer = try XCTUnwrap(row(plan, chosen: old))
+            XCTAssertEqual(offer.title, "Newer model")
+            XCTAssertEqual(offer.action, .download(try XCTUnwrap(spec(.compactReader))))
+            XCTAssertTrue(offer.text.hasPrefix("The same model made smaller: it finds as much, and uses less memory. 400 MB from github.com"), offer.text)
+            for other in ["/app/" + largeReaderName, "/models/" + largerName] { XCTAssertEqual(row(plan, chosen: old, other), offer) }
+
+            let use = try XCTUnwrap(row(plan, chosen: old, "/app/" + readerName))
+            XCTAssertEqual(use.action, .use(path: "/app/" + readerName))
+            XCTAssertEqual(use.buttonTitle, "Use It")
+            // Whoever has gone on with the newer one hears no more of the old one
+            XCTAssertEqual(row(plan, chosen: "/app/" + readerName, old)?.title, "Larger model")
         }
     }
 
@@ -210,6 +270,7 @@ final class LargerModelPlanTests: XCTestCase {
             }
             // A model of the user's own is left alone
             XCTAssertNil(row(plan, chosen: "/models/my-own-model.gguf", inside))
+            XCTAssertNil(row(plan, chosen: "/models/my-own-model.gguf", "/models/" + earlierReaderName))
         }
     }
 
@@ -218,7 +279,7 @@ final class LargerModelPlanTests: XCTestCase {
         let inside = put(readerName, in: resources), (settings, _) = try settings(stored: put(largerName, in: models))
         var loaded: [DownloadableModelSpec] = []
         try XCTUnwrap(row(.offered, chosen: settings.modelPath)).take(settings: settings) { loaded.append($0) }
-        XCTAssertEqual(loaded, [try XCTUnwrap(spec(.reader))])
+        XCTAssertEqual(loaded, [try XCTUnwrap(spec(.compactReader))])
         XCTAssertEqual(settings.modelPath, models + "/" + largerName)
         let use = try XCTUnwrap(row(.offered, chosen: settings.modelPath, inside))
         use.take(settings: settings) { loaded.append($0) }
@@ -311,7 +372,7 @@ final class LargerModelPlanTests: XCTestCase {
     ///
     /// A size or a time may still be to fill in. Once it is there it has to be the one of that model.
     func testThePapersNameTheModelInside() throws {
-        let inside = LargerModelPlan.current.modelInside, other: MeasuredModel = inside == .reader ? .largeReader : .reader
+        let inside = LargerModelPlan.current.modelInside, other: MeasuredModel = inside == .compactReader ? .largeReader : .compactReader
         let name = ModelDownloader.readerName, file = ModelDownloader.readerFilename, base = { name($0).replacingOccurrences(of: "WriteRight Qwen3 ", with: "Qwen3-") }
         func sizes(_ model: MeasuredModel) -> [String] {
             ["TO FILL IN"] + (ModelDownloader.readerModel(model).map { ["\($0.approxSizeMB)", $0.approxSizeMB.formatted(.number.locale(Locale(identifier: "en_US")))] } ?? [])

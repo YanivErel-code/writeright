@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Enters one of the two models of WriteRight, the Qwen3 0.6B (MeasuredModel.reader) or the 1.7B
-# (MeasuredModel.largeReader): its size, the checksum over its samples and the SHA-256 of the whole file, in
-# the one place that holds them, Sources/WriteRightCore/MeasuredModel.swift. The downloads, the names in
-# Settings and scripts/package_dmg.sh take them from there. Which of the two a file is, it says itself.
+# Enters one of the models of WriteRight, the Qwen3 0.6B (MeasuredModel.compactReader, and .reader for the one of
+# version 1.3.7 with its whole table of words) or the 1.7B (MeasuredModel.largeReader): its size, the checksum over
+# its samples and the SHA-256 of the whole file, in the one place that holds them,
+# Sources/WriteRightCore/MeasuredModel.swift. The downloads, the names in Settings and scripts/package_dmg.sh take
+# them from there. Which of them a file is, it says itself.
 #
 #   scripts/enter_model.sh <model.gguf>             enters the file
 #   scripts/enter_model.sh --print <model.gguf>     only prints the two lines
@@ -12,8 +13,8 @@
 # About the one that comes inside the app (LargerModelPlan.current), for the other scripts:
 #   scripts/enter_model.sh --name                   prints its file name
 #   scripts/enter_model.sh --checksum               prints the SHA-256 that is entered; fails without one
-#   scripts/enter_model.sh --downloads              prints name, bytes and SHA-256 of every file the app can
-#                                                   download, that one first; fails without its numbers
+#   scripts/enter_model.sh --downloads              prints name, bytes, SHA-256 and release of every file the app
+#                                                   can download, that one first; fails without its numbers
 #
 # Only for a file that was measured: with its lines in place the app trusts it. Afterwards the tests must
 # pass (swift test --disable-keychain), and the live ones with the file (see "TO FILL IN" below).
@@ -49,15 +50,19 @@ def stop(text):
 text = open(source, encoding="utf-8").read()
 
 class Entered:
-    """What the source says about one of the two: its lines in `marks`, and its checksum in `wholeFile`."""
+    """What the source says about one of them: its lines in `marks`, its checksum in `wholeFile`, and its release."""
     def __init__(self, case):
         self.case = case
         self.marks = re.search(r"(static let marks:.*?\n        \." + case + r": \[\n)(.*?)(        \],\n)", text, re.S)
         self.whole = re.search(r"static let wholeFile:.*?\n    \]\n", text, re.S)
         name = re.search(r"case \." + case + r': return "([^"]+)"', text)
-        if not self.marks or not self.whole or not name:
+        release = re.search(r"\n    var release: String\? \{\n(.*?)\n    \}\n", text, re.S)
+        if not self.marks or not self.whole or not name or not release:
             stop(f"{source} does not look as this script knows it: no lines for .{case}.")
-        self.name = name.group(1) + "-Q4_K_M.gguf"
+        # The same as ModelDownloader.readerFilename
+        self.name = name.group(1) + ("" if case == "compactReader" else "-Q4_K_M") + ".gguf"
+        tag = re.search(r"case \." + case + r': return "([^"]+)"', release.group(1))
+        self.release = tag.group(1) if tag else None
         line = re.search(r"\n        \." + case + r': "([0-9a-f]{64})",', self.whole.group(0))
         self.sha256 = line.group(1) if line else None
         sizes = re.findall(r"Mark\(bytes: ([0-9_]+),", self.marks.group(2))
@@ -69,7 +74,7 @@ if mode in ("name", "checksum", "downloads"):
     plan_file = os.path.join(os.path.dirname(source), "LargerModelPlan.swift")
     plan = re.search(r"static let current: LargerModelPlan = \.(\w+)\n", open(plan_file, encoding="utf-8").read())
     # The same as LargerModelPlan.modelInside
-    order = {"offered": ("reader", "largeReader"), "inside": ("largeReader", "reader")}.get(plan.group(1) if plan else "")
+    order = {"offered": ("compactReader", "largeReader"), "inside": ("largeReader", "compactReader")}.get(plan.group(1) if plan else "")
     if not order:
         stop(f"{plan_file} does not say which model comes inside the app.")
     inside, other = map(Entered, order)
@@ -83,15 +88,18 @@ if mode in ("name", "checksum", "downloads"):
     else:
         # One without numbers is not offered (ModelDownloader.readerModel)
         for entered in (inside, other):
-            if entered.sha256:
-                print(entered.name, entered.bytes, entered.sha256)
+            if entered.sha256 and entered.release:
+                print(entered.name, entered.bytes, entered.sha256, entered.release)
     sys.exit()
 
 class Header:
     """What a GGUF says about itself at its beginning: its values, and where the last one of its tensors ends."""
     NUMBERS = dict(enumerate("BbHhIif?")) | {10: "Q", 11: "q", 12: "d"}
-    # How many numbers of a tensor are kept together, and in how many bytes: what a Q4_K_M is made of, and its relatives
-    BLOCKS = {0: (1, 4), 1: (1, 2), 2: (32, 18), 6: (32, 22), 7: (32, 24), 8: (32, 34), 12: (256, 144), 13: (256, 176), 14: (256, 210)}
+    # How many numbers of a tensor are kept together, and in how many bytes: what a Q4_0 and a Q4_K_M are made of, and their relatives
+    # of two to eight bits
+    BLOCKS = {0: (1, 4), 1: (1, 2), 2: (32, 18), 3: (32, 20), 6: (32, 22), 7: (32, 24), 8: (32, 34), 10: (256, 84),
+              11: (256, 110), 12: (256, 144), 13: (256, 176), 14: (256, 210), 16: (256, 66), 17: (256, 74), 18: (256, 104),
+              20: (32, 18), 21: (256, 110), 22: (256, 82), 23: (256, 136), 30: (1, 2)}
 
     def __init__(self, file):
         self.file = file
@@ -104,7 +112,7 @@ class Header:
             name, shape = self.text(), [self.number("Q") for _ in range(self.number("I"))]
             kind, start = self.number("I"), self.number("Q")
             if kind not in self.BLOCKS:
-                raise ValueError(f"{name} is of the kind {kind}, which no Q4_K_M has")
+                raise ValueError(f"{name} is of the kind {kind}, which this script does not know")
             numbers, size = self.BLOCKS[kind]
             end = max(end, start + math.prod(shape) // numbers * size)
         step = self.values.get("general.alignment", 32)
@@ -140,9 +148,12 @@ with open(model, "rb") as file:
     kind = header.values.get("general.architecture")
     if kind != "qwen3":
         stop(f"{model} is a {kind} model and no Qwen3.")
-    # Both have 28 layers. The numbers in each of them tell the two apart
+    # All of them have 28 layers. The numbers in each layer tell the sizes apart, and the table of words the two of 0.6B: the original
+    # has 151,936 entries
     shape = header.values.get("qwen3.block_count"), header.values.get("qwen3.embedding_length")
     case = {(28, 1024): "reader", (28, 2048): "largeReader"}.get(shape)
+    if case == "reader" and len(header.values.get("tokenizer.ggml.tokens", [])) < 100_000:
+        case = "compactReader"
     if not case:
         stop(f"{model} is a Qwen3 of another size than 0.6B and 1.7B (layers, width: {shape[0]}, {shape[1]}).")
     # A copy that is still on its way has the whole header too

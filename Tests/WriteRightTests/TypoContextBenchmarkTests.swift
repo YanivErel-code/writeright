@@ -24,8 +24,8 @@ import XCTest
 /// one meant. "Unchanged" is the safe failure.
 ///
 /// `testInstantFixerOnContextCases` runs without a server. The local model's answers were
-/// recorded once (`Fixtures/typo_context_judge_recording.json` for the 270M, `..._reader.json` for the model
-/// that comes with the app now; made by `testRecordJudgeAnswers`) and are replayed through the real
+/// recorded once (`Fixtures/typo_context_judge_recording.json` for the 270M, `..._compactReader.json` for the
+/// model that comes with the app now; made by `testRecordJudgeAnswers`) and are replayed through the real
 /// confidence rule, so the test covers everything but the network. For each model it asserts:
 /// - no "clear" case becomes a wrong word and at most `maxClearLeftAsTyped` stay as typed, every "leave alone" case is
 ///   untouched and no "name" becomes another word, with the recorded model and without any model (cases marked
@@ -55,7 +55,7 @@ import XCTest
 ///   `testRecordJudgeAnswers`, the file to write.
 /// - `WRITERIGHT_TYPO_BENCH_MARGINS`: other margins than those of the model, "5,3" for sure and likely: how they
 ///   were chosen. The bounds then do not apply either.
-/// - `WRITERIGHT_LIVE_AS`: which model `WRITERIGHT_TYPO_BENCH_RECORDING` is of (`small`, `reader`, `largeReader`).
+/// - `WRITERIGHT_LIVE_AS`: which model `WRITERIGHT_TYPO_BENCH_RECORDING` is of (`small`, `reader`, `largeReader`, `compactReader`).
 /// - `WRITERIGHT_TYPO_BENCH_REPORT`: where the report goes (default
 ///   `.build/typo-context-benchmark.txt`; the live test adds `-live` to the name).
 /// - `WRITERIGHT_LIVE_MODEL`: the model file for the live tests (default: the installed model).
@@ -66,8 +66,8 @@ import XCTest
 /// made on macOS 27.3; on another version some questions differ and a few cases may too.
 final class TypoContextBenchmarkTests: XCTestCase {
     // Measured on the 430 built-in cases that are decided between close words: with the 270M 332 right and none wrong,
-    // with the reader's trial file 283 and 1, with that of the large reader 338 and none, and without a model 133 and 8
-    // (before the fixer read the sentence: 166 right, 262 wrong). The bounds leave room for a spell checker that answers
+    // with the reader's trial file 283 and 1, with that of the large reader 338 and none, with the compact reader 296 and 1, and without
+    // a model 133 and 8 (before the fixer read the sentence: 166 right, 262 wrong). The bounds leave room for a spell checker that answers
     // a little differently, not for a rule that stopped working.
     static let maxWrongWithJudge = 3
     static let minRightWithJudge = 260
@@ -210,6 +210,8 @@ final class TypoContextBenchmarkTests: XCTestCase {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: Self.recordingURL(.largeReader).path), "Its answers are not recorded yet")
         try replay(.largeReader)
     }
+
+    func testInstantFixerOnContextCasesWithTheCompactReader() throws { try replay(.compactReader) }
 
     private func replay(_ model: MeasuredModel) throws {
         let environment = ProcessInfo.processInfo.environment

@@ -39,7 +39,12 @@ public final class LlamaServerManager: ObservableObject {
     nonisolated public static let couldNotStartMessage = "The language model could not be started. Try again in WriteRight's window, or restart this Mac."
 
     /// Shown with a ready model that had to be started without the graphics processor.
-    nonisolated public static let mainProcessorNote = "It could not be started on the graphics processor, so it runs on the main processor. A check takes several times as long there. The smaller model in Settings is faster."
+    public var mainProcessorNote: String { Self.mainProcessorNote(modelPath: modelPath) }
+
+    nonisolated static func mainProcessorNote(modelPath: String) -> String {
+        "It could not be started on the graphics processor, so it runs on the main processor. A check takes several times as long there."
+            + (MeasuredModel.largeReader.isNamed(in: modelPath) ? " The smaller model in Settings is faster." : "")
+    }
 
     /// What the server computes on. Every start tries the graphics processor first.
     @Published public private(set) var device: ComputeDevice = .graphicsProcessor

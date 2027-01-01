@@ -138,7 +138,7 @@ struct ModelStatusRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if llamaManager.device == .mainProcessor && !llamaManager.isUsingAppleIntelligence {
-                        Caption(LlamaServerManager.mainProcessorNote)
+                        Caption(llamaManager.mainProcessorNote)
                     }
                 }
                 Spacer(minLength: 12)

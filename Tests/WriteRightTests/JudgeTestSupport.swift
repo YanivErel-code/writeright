@@ -306,7 +306,7 @@ final class LiveModelServer {
     static let port = ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_PORT"].flatMap(Int.init)
         ?? AppSettings.defaultServerPort + 1
 
-    /// Which model of WriteRight the file is. `WRITERIGHT_LIVE_AS` (`larger`, `small`, `reader`, `largeReader`) says so for
+    /// Which model of WriteRight the file is. `WRITERIGHT_LIVE_AS` (`larger`, `small`, `reader`, `largeReader`, `compactReader`) says so for
     /// one that was not measured yet, and without it the file does.
     static func measuredModel(environment: [String: String] = ProcessInfo.processInfo.environment) -> MeasuredModel? {
         environment["WRITERIGHT_LIVE_AS"].flatMap(MeasuredModel.init(rawValue:)) ?? MeasuredModel.recognise(atPath: modelPath(environment))

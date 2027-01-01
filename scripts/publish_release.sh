@@ -127,12 +127,12 @@ fi
 
 # What a copy can download must be there before the copy that offers it: the model inside the full app, which a
 # Lite copy starts with, and the other one, which Settings offers. Each with the size and the checksum that are entered in
-# MeasuredModel.swift (two trainings of one model have the same size), all in one release of their own.
+# MeasuredModel.swift (two trainings of one model have the same size), and in the release that is named there.
 DOWNLOADS="$("${ROOT_DIR}/scripts/enter_model.sh" --downloads)" || exit 1
-PUBLISHED_MODELS="$(gh release view model-reader-1 --repo "$REPO" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' 2>/dev/null || true)"
-while read -r MODEL_NAME MODEL_BYTES MODEL_SHA256; do
+while read -r MODEL_NAME MODEL_BYTES MODEL_SHA256 MODEL_RELEASE; do
+  PUBLISHED_MODELS="$(gh release view "$MODEL_RELEASE" --repo "$REPO" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' 2>/dev/null </dev/null || true)"
   if ! grep -qxF "${MODEL_NAME} ${MODEL_BYTES} sha256:${MODEL_SHA256}" <<< "$PUBLISHED_MODELS"; then
-    echo "ERROR: The release model-reader-1 does not hold ${MODEL_NAME} with ${MODEL_BYTES} bytes and the checksum ${MODEL_SHA256}. It holds:" >&2
+    echo "ERROR: The release ${MODEL_RELEASE} does not hold ${MODEL_NAME} with ${MODEL_BYTES} bytes and the checksum ${MODEL_SHA256}. It holds:" >&2
     echo "${PUBLISHED_MODELS:-nothing}" >&2
     echo "       A copy could not download that model. Publish the file first, as a release that is not \"latest\"." >&2
     exit 1
@@ -141,7 +141,7 @@ done <<< "$DOWNLOADS"
 
 # The model inside the full app, for the text of the release. It has to be the one that was packed: package_dmg.sh
 # takes another file when it is told to (WRITERIGHT_ANY_MODEL).
-read -r INSIDE_NAME INSIDE_BYTES INSIDE_SHA256 <<< "$DOWNLOADS"
+read -r INSIDE_NAME INSIDE_BYTES INSIDE_SHA256 _ <<< "$DOWNLOADS"
 if ! grep -qxF "model: ${INSIDE_NAME} sha256 ${INSIDE_SHA256}" "$BUILD_INFO"; then
   echo "ERROR: WriteRight.dmg does not have ${INSIDE_NAME} inside as it is entered (${INSIDE_SHA256:0:16}). It has:" >&2
   grep '^model: ' "$BUILD_INFO" >&2 || echo "no model" >&2
@@ -151,7 +151,7 @@ fi
 INSIDE_MB=$(( (INSIDE_BYTES + 524288) / 1048576 ))
 # With how long each of them takes for a line, as README.md says.
 case "$INSIDE_NAME" in
-  *-0.6b-*) INSIDE_SIZE="0.6B"; INSIDE_LINE_MS="65" ;;
+  *-0.6b-*) INSIDE_SIZE="0.6B"; INSIDE_LINE_MS="55" ;;
   *-1.7b-*) INSIDE_SIZE="1.7B"; INSIDE_LINE_MS="85" ;;
   *) echo "ERROR: ${INSIDE_NAME} is neither the 0.6B nor the 1.7B." >&2; exit 1 ;;
 esac
@@ -163,7 +163,7 @@ rm -rf "$FEED_DIR" "$PREVIOUS_DIR"
 mkdir -p "$FEED_DIR" "$PREVIOUS_DIR"
 # Both lookups stop the script when GitHub cannot be asked: carrying on would skip the check below.
 # The one marked "latest" counts, which is where installed copies look, and not the newest: a language
-# model has a release of its own (model-1b-1, model-reader-1), without an app in it.
+# model has a release of its own (model-1b-1, model-reader-1, model-reader-2), without an app in it.
 PREVIOUS_TAG="$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest -q '[.[] | select(.isLatest)][0].tagName // ""')"
 PREVIOUS_ASSETS=""
 if [[ -n "$PREVIOUS_TAG" ]]; then
