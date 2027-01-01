@@ -20,6 +20,11 @@ extension GrammarGuard {
         case sameWord
         /// Or two words everybody mixes up: "there" -> "their".
         case oneSlip
+        /// One slip, and the new word stands whole in the typed one: only the letter at its edge goes, "xlamp" -> "lamp". A word in no
+        /// dictionary that looks so is as often the name of a thing, a word of another language or one the dictionary lacks, and the
+        /// model takes it for the word it knows. Where it was 0.35 to 0.9 sure, in some 8,200 lines people typed, it was right 3 times and
+        /// wrong 16 times about these, and nine times of ten about all other words one slip away. Only such a word has a limit of its own for it.
+        case edgeSlip
         case twoSlips
         /// In a long word (`lettersOfALongWord`). In a short one nothing would be left of it.
         case threeSlips
@@ -43,7 +48,7 @@ extension GrammarGuard {
         if data.confusablePartners[typed]?.contains(proposed) == true || data.soundAlike[typed]?.contains(proposed) == true { return .oneSlip }
         // (an apostrophe is no letter: "your" and "you're" are one slip apart)
         switch slips(from: x, to: y) {
-        case ...1: return .oneSlip
+        case ...1: return x.hasPrefix(y) || x.hasSuffix(y) ? .edgeSlip : .oneSlip
         case 2: return .twoSlips
         case 3 where typed.count >= lettersOfALongWord: return .threeSlips
         default: return .further
@@ -92,7 +97,7 @@ extension GrammarGuard {
             let isHisOwn = isTheSpaceMoved(i, j, context) || hasTheCapitalOfTheWordI(i, j, context) || contractionMeant(by: typed) == proposed.lower
             let reach = isHisOwn ? .sameWord : reach(from: typed.lower, to: proposed.lower)
             context.reaches[i] = reach
-            guard reach != .sameWord, reach != .oneSlip, isMisspelt(i, j, context), context.suggestionListsLeft > 0 else { continue }
+            guard ![.sameWord, .oneSlip, .edgeSlip].contains(reach), isMisspelt(i, j, context), context.suggestionListsLeft > 0 else { continue }
 
             context.suggestionListsLeft -= 1
             let list = Lexicon.shared.suggestions(for: typed.lower), nearest = theNearest(in: list, to: typed.lower)

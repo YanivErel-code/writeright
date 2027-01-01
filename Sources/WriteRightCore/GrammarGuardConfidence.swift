@@ -91,7 +91,7 @@ extension GrammarGuard {
         /// as often as right.
         public static let standard = Thresholds(table: [
             // (the nearest spelling is the spell checker's word: how sure the model was of its own does not matter)
-            .unknownToKnown: Limits(0.5, [.twoSlips: 0.9, .threeSlips: 0.9, .further: never, .listed: 0.5, .nearest: 0]),
+            .unknownToKnown: Limits(0.5, [.edgeSlip: 0.9, .twoSlips: 0.9, .threeSlips: 0.9, .further: never, .listed: 0.5, .nearest: 0]),
             .wordForm: Limits(0.9),
             .otherWord: Limits(0.9, [.twoSlips: 0.98, .threeSlips: 0.99, .further: 0.99]),
             .meaningTurner: Limits(0.9, [.twoSlips: 0.95, .threeSlips: 0.98, .further: 0.98]),

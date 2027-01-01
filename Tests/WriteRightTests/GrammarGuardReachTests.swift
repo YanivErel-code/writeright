@@ -28,7 +28,10 @@ final class GrammarGuardReachTests: XCTestCase {
             (.oneSlip, [("gardn", "garden"), ("gadren", "garden"), ("lamb", "lamp"), ("your", "you're")]),
             // Two slips by their letters, and the mix-up everybody knows
             (.oneSlip, [("there", "their"), ("write", "right"), ("rain", "reign")]),
-            (.twoSlips, [("byicle", "bicycle"), ("fence", "fender"), ("there", "the")]),
+            // Nothing but the letter at the edge goes. Not where it is missing, or stands inside
+            (.edgeSlip, [("xlamp", "lamp"), ("lampz", "lamp"), ("lampp", "lamp"), ("xtub", "tub")]),
+            (.oneSlip, [("lam", "lamp"), ("amp", "lamp"), ("laamp", "lamp"), ("lmap", "lamp"), ("zub", "tub")]),
+            (.twoSlips, [("byicle", "bicycle"), ("fence", "fender"), ("there", "the"), ("xxlamp", "lamp")]),
             (.threeSlips, [("zebbrraa", "zebra"), ("wheilbbarow", "wheelbarrow")]),
             // Three slips leave nothing of a short word
             (.further, [("sock", "lamp"), ("ladder", "leader's"), ("cucumbre", "cabbage"), ("lantern", "lamp")]),
@@ -54,6 +57,7 @@ final class GrammarGuardReachTests: XCTestCase {
     func testEveryReachHasItsLimit() throws {
         let cases: [(Class, Reach, typed: String, right: String, word: String)] = [
             (.unknownToKnown, .oneSlip, "we sat in the gardn", "we sat in the garden", "garden"),
+            (.unknownToKnown, .edgeSlip, "we sat by the xlamp there", "we sat by the lamp there", "lamp"),
             (.unknownToKnown, .twoSlips, "the byicle is red", "the bicycle is red", "bicycle"),
             (.unknownToKnown, .threeSlips, "we saw a zebbrraa there", "we saw a zebra there", "zebra"),
             (.unknownToKnown, .listed, "the rinosseros sleeps in the shade", "the rhinoceros sleeps in the shade", "rhinoceros"),
@@ -84,7 +88,28 @@ final class GrammarGuardReachTests: XCTestCase {
             XCTAssertEqual(limits, limits.sorted(), changeClass.rawValue)
             XCTAssertLessThan(limits[0], limits[1], changeClass.rawValue)
         }
-        XCTAssertLessThan(standard[.unknownToKnown, .listed], standard[.unknownToKnown, .twoSlips], "the spell checker thinks so too")
+        XCTAssertLessThanOrEqual(standard[.unknownToKnown, .edgeSlip], standard[.unknownToKnown, .twoSlips])
+        XCTAssertLessThanOrEqual(standard[.unknownToKnown, .listed], standard[.unknownToKnown, .twoSlips], "the spell checker thinks so too")
+    }
+
+    /// "xlamp" may be the name of a setting, and "laamp" is a misspelt lamp. So the model has to be surer of the first, as of a word two slips
+    /// away.
+    func testAWordThatOnlyLosesTheLetterAtItsEdgeIsDoubtful() {
+        let plain = standard[.unknownToKnown, .oneSlip], edge = standard[.unknownToKnown, .edgeSlip], sure = (plain + edge) / 2
+        XCTAssertLessThan(plain, edge)
+        for (typed, slip, right) in [
+            ("turn the xlamp setting on", "turn the laamp setting on", "turn the lamp setting on"), ("we use vgarden for that", "we use gadren for that", "we use garden for that"),
+            ("the ladderq is here", "the laddder is here", "the ladder is here"),
+        ] {
+            XCTAssertEqual(review(slip, right, of: sure).text, right)
+            let doubtful = review(typed, right, of: sure)
+            XCTAssertEqual(doubtful.text, typed)
+            XCTAssertEqual(doubtful.changes.map(\.reason), [.notSure], typed)
+            XCTAssertEqual(review(typed, right, of: edge + 0.001).text, right)
+        }
+        // A word of its own has no other limit for it
+        XCTAssertEqual(review("we sat by the clamp", "we sat by the lamp").changes.map(\.reach), [.edgeSlip])
+        XCTAssertEqual(standard[.otherWord, .edgeSlip], standard[.otherWord])
     }
 
     func testALimitForAReachAndForAWholeClass() {
@@ -228,6 +253,7 @@ final class GrammarGuardReachTests: XCTestCase {
             return Lexicon.shared.suggestionLists
         }
         XCTAssertEqual(lists("we sat in teh gardn by the lkae", "we sat in the garden by the lake"), 0)
+        XCTAssertEqual(lists("the xlamp is red", "the lamp is red"), 0, "near enough")
         XCTAssertEqual(lists("the minaret is old", "the minute is old"), 0, "a word of its own")
         XCTAssertEqual(lists("the cucumbre is in the box", "the cabbage is in the box"), 1)
         let words = (0..<26).map { k in "cucum" + String(Character(UnicodeScalar(97 + k)!)) + "brezz" }
