@@ -81,7 +81,9 @@ public final class LlamaServerManager: ObservableObject {
     /// measured on, in the way it was measured. Nil in every other case (starting, stopped, Apple
     /// Intelligence, another model), and the fixer then decides without the model.
     public var wordJudgeEndpoint: LlamaNextWordScorer.Endpoint? {
-        Self.wordJudgeEndpoint(isServing: isServing, port: port, apiKey: apiKey, modelPath: modelPath, measured: measuredModel)
+        Self.wordJudgeEndpoint(
+            isServing: isServing, port: port, apiKey: apiKey, modelPath: modelPath, measured: measuredModel, timesWoken: timesWoken
+        )
     }
 
     /// The rule behind `wordJudgeEndpoint`, on its own. `isServing` is false with Apple
@@ -91,10 +93,11 @@ public final class LlamaServerManager: ObservableObject {
         port: Int,
         apiKey: String,
         modelPath: String,
-        measured: MeasuredModel? = nil
+        measured: MeasuredModel? = nil,
+        timesWoken: Int = 0
     ) -> LlamaNextWordScorer.Endpoint? {
         guard isServing, !apiKey.isEmpty, let asking = wordAsking(path: modelPath, measured: measured) else { return nil }
-        return LlamaNextWordScorer.Endpoint(port: port, apiKey: apiKey, asking: asking)
+        return LlamaNextWordScorer.Endpoint(port: port, apiKey: apiKey, asking: asking, timesWoken: timesWoken)
     }
 
     /// How a model is asked about single words, or nil for one that is not. Those trained for WriteRight are
@@ -121,6 +124,10 @@ public final class LlamaServerManager: ObservableObject {
     /// When the server was last told to stay awake (`stayAwake`), or started. On a clock that goes on while the Mac sleeps, as the
     /// server's does.
     private var toldToStayAwakeAt = ContinuousClock.now
+    private var lastKeyAt = ContinuousClock.now
+    private var isWarmingUp = false
+    /// See `LlamaNextWordScorer.Endpoint.timesWoken`.
+    private var timesWoken = 0
     /// The file the server was started with, to tell whether the same one is there when it wakes up.
     private var loadedFile: LoadedFile?
     private var stderrBuffer: String = ""
@@ -399,7 +406,8 @@ public final class LlamaServerManager: ObservableObject {
     /// 510 MB some 130 are left. The next question loads the model again. That took 0.1 to 0.2 s on an M4 Max, in each of more
     /// than 200 times: after two seconds and after minutes, with the graphics processor busy, on the main processor, and with
     /// a file that macOS had to read from the disk again. It begins with the first key (`stayAwake`), and no question about the first
-    /// word behind it came later than its 80 ms, also where that word had only two or three letters.
+    /// word behind it came later than its 80 ms, also where that word had only two or three letters. Where it does, on a slower Mac,
+    /// that word goes by its letters, and the next one is asked about again (`timesWoken`).
     ///
     /// People read and think for minutes between two sentences. That is no rest: the model is there then.
     nonisolated static let restBeforeSleep: TimeInterval = 600
@@ -500,6 +508,7 @@ public final class LlamaServerManager: ObservableObject {
             self.runningModelPath = modelPath
             loadedFile = LoadedFile(atPath: modelPath)
             toldToStayAwakeAt = .now
+            lastKeyAt = .now
             writePidFile(pid: proc.processIdentifier)
         } catch {
             apiKey = ""
@@ -610,31 +619,48 @@ public final class LlamaServerManager: ObservableObject {
         }
     }
 
-    /// Somebody writes or looks at a text, and the server may be asleep (`restBeforeSleep`).
+    /// After so long without a key the first one sends the model something small to do (`LlamaNextWordScorer.warmUp`).
+    nonisolated static let restBeforeWarmUp: TimeInterval = 2
+
+    /// Somebody writes or looks at a text. The first question after a rest takes the model longer than those behind it, and its
+    /// server may even be asleep (`restBeforeSleep`).
     ///
-    /// With the first key after a rest it is woken, and then told every few minutes that somebody is there, as long as keys
-    /// come. It gets a question that needs no model and holds no text, and nobody waits for the answer. (Not every question will do:
-    /// after "/tokenize" it wakes up, but goes back to sleep as if nobody had asked.) Somebody who only clicks is reading: a
-    /// question about a text that stands there wakes it by itself.
+    /// So the first key after a rest sends a question of its own: one that holds no text, whose answer nobody waits for, and never a
+    /// second one before the first is answered. On a quiet M3 Ultra the answer about the first word then came after 27 ms and not 45 when ten
+    /// seconds had passed without a key (the small reader; 29 and not 45 with the large one), and after 27 and not 34 when it was two
+    /// (32 and not 41). With less than that it made no difference, and little while other programs kept the graphics processor busy,
+    /// which keeps it awake: 24 and not 26, and 36 and not 42 with the large one.
+    /// It wakes the server as well, and while keys come without a rest there is one every few minutes, so that it knows that somebody
+    /// is there. Somebody who only clicks is reading: a question about a text that stands there wakes it by itself.
     ///
     /// A server that is awake goes on with the file it has open, whatever happens to it. One that wakes up opens it again, and ends
     /// when it is gone: the app was replaced by another version in the meantime, or the file was deleted. Then it is started
     /// anew, with the model that is there now.
     /// - Parameter isWriting: false for a click, a paste, or another app that came to the front.
     public func stayAwake(isWriting: Bool, settings: AppSettings?, now: ContinuousClock.Instant = .now) {
-        guard isServing, Self.sleeps(measuredModel) else { return }
-        let rest = now - toldToStayAwakeAt
-        if rest >= .seconds(Self.restBeforeSleep), LoadedFile(atPath: modelPath) != loadedFile {
+        guard isServing else { return }
+        let sleeps = Self.sleeps(measuredModel), rest = now - toldToStayAwakeAt
+        let mayBeAsleep = sleeps && rest >= .seconds(Self.restBeforeSleep)
+        if mayBeAsleep, LoadedFile(atPath: modelPath) != loadedFile {
             stop()
             announceStart(engineMode: .localGGUF)
             Task { await ensureReady(engineMode: .localGGUF, settings: settings) }
             return
         }
-        guard isWriting, rest >= .seconds(Self.restBeforeSleep / 4), let url = URL(string: "http://127.0.0.1:\(port)/lora-adapters") else { return }
+        guard isWriting else { return }
+        let hasRested = now - lastKeyAt >= .seconds(Self.restBeforeWarmUp)
+        lastKeyAt = now
+        guard hasRested || sleeps && rest >= .seconds(Self.restBeforeSleep / 4), !isWarmingUp,
+              let server = wordJudgeEndpoint, let question = LlamaNextWordScorer.warmUp(server)
+        else { return }
         toldToStayAwakeAt = now
-        var question = URLRequest(url: url)
-        question.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        session.dataTask(with: question).resume()
+        isWarmingUp = true
+        Task { [session] in
+            let answer = try? await session.data(for: question)
+            isWarmingUp = false
+            // Whatever was asked while it loaded its model came too late, and that is over (`ModelWordJudge.pause`)
+            if answer != nil, mayBeAsleep, apiKey == server.apiKey { timesWoken += 1 }
+        }
     }
 
     /// The server process ended on its own (crash, killed, out of memory).

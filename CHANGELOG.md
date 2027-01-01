@@ -17,7 +17,8 @@ The section of a version is copied into its release notes by `scripts/publish_re
 **Less memory beside that.**
 
 - The model's process kept room for texts twice as long as the longest one it is ever given. Without that it takes 110 MB less, with either model, and the suggestions are the same to the letter.
-- When nobody has written for ten minutes, the small model is given back: about 130 MB are left of 510 (80 MB in the column **Memory**). The first key after that loads it again, in 0.1 to 0.2 seconds on an M4 Max, and it is there before the first word is finished. In more than 200 tries no correction came too late for that, also with a busy Mac.
+- When nobody has written for ten minutes, the small model is given back: about 130 MB are left of 510 (80 MB in the column **Memory**). The first key after that loads it again, in 0.1 to 0.2 seconds on an M4 Max, and it is there before the first word is finished. On an M4 Max no correction came too late for that in more than 200 tries. On a slower or a very busy Mac it can: the first word then goes by its letters (see below), and the next one is asked about again.
+- The first answer after a shorter rest took longer as well: 45 ms after ten seconds without a key on an M3 Ultra, where it takes 27 while you type. Now the first key after two seconds or more gives the model something small to do, with nothing of your text in it, and the answer about the first word comes after 27 ms there too.
 
 **An answer that comes too late no longer leaves a clear typo behind.** When a Mac was busy and the model did not answer within 80 ms, the word stayed as typed, also one like "temprature". Now it goes by the letters there, where they leave no doubt. With every answer too late, 499 silent changes in 6,435 lines are right and 56 are wrong; before, they were 182 and 29.
 

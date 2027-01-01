@@ -111,7 +111,8 @@ public protocol NextWordScoring: AnyObject {
     /// The way of the model that is asked now.
     var asking: WordAsking { get }
 
-    /// Another one after every start of the server, which may have been with another model.
+    /// Another one after every start of the server, which may have been with another model, and each time it has loaded its model
+    /// again after a long rest.
     var serverStart: String { get }
 
     /// One score for every candidate, in the order given, for the next word after `textBefore`.
@@ -166,8 +167,9 @@ public final class ModelWordJudge: WordChoiceJudge {
     public static let defaultPauseAfterFailure: TimeInterval = 10
 
     /// The pause after so many failures in a row: 10 seconds, one minute, and six minutes from the third on. On a Mac
-    /// that is too slow for the model each failure costs a wait and leaves a word as typed, and it would cost that
-    /// every 10 seconds. An answer in time begins anew, and so does another start of the server.
+    /// that is too slow for the model each failure costs a wait, and it would cost that every 10 seconds. An answer in time
+    /// begins anew, and so does another start of the server. So does a server that was asleep: that it was late while it
+    /// loaded its model says nothing about its next answer.
     static func pause(afterFailuresInARow failures: Int, first: TimeInterval) -> TimeInterval {
         first * pow(6, Double(min(failures, 3) - 1))
     }

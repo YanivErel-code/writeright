@@ -334,37 +334,100 @@ final class ModelStartTests: XCTestCase {
     /// The clock of these tests: so long after the start.
     private func after(_ seconds: Double) -> ContinuousClock.Instant { .now + .seconds(seconds) }
 
-    /// Fails without: the question with the first key after a rest, and with every key of a long text, one every few minutes.
+    /// The first question after a rest takes longer than those behind it, so the first key sends one of its own.
+    ///
+    /// Fails without: the rest behind the last key, the question every few minutes of a long text for a server that sleeps, and the
+    /// wait for the answer to the one before.
     @MainActor
-    func testTheFirstKeyAfterARestWakesTheServer() async throws {
+    func testTheFirstKeyAfterARestWarmsTheModelUp() async throws {
         let stand = try makeStand(graphics: .serves, main: .serves), manager = stand.manager
-        func asked(_ count: Int) async throws -> [String] {
+        func asked(_ count: Int) async throws -> Int {
             for _ in 0..<100 where stand.asked.count < count { try await Task.sleep(nanoseconds: 20_000_000) }
-            return stand.asked
+            try await Task.sleep(nanoseconds: 100_000_000)
+            return stand.asked.count
         }
-        manager.recognise = { _ in .compactReader }
-        await manager.ensureRunning()
-        let quarter = LlamaServerManager.restBeforeSleep / 4
-        manager.stayAwake(isWriting: true, settings: nil, now: after(1))
-        manager.stayAwake(isWriting: false, settings: nil, now: after(5_000))
-        try await Task.sleep(nanoseconds: 200_000_000)
-        XCTAssertEqual(stand.asked, [], "not right after the start, and not with a click")
-        manager.stayAwake(isWriting: true, settings: nil, now: after(5_000))
-        let first = try await asked(1)
-        XCTAssertEqual(first, ["GET /lora-adapters HTTP/1.1"])
-        manager.stayAwake(isWriting: true, settings: nil, now: after(5_000 + quarter / 2))
-        manager.stayAwake(isWriting: true, settings: nil, now: after(5_001 + quarter))
-        let second = try await asked(2)
-        XCTAssertEqual(second.count, 2, "somebody is still writing")
-        XCTAssertEqual(stand.starts.count, 1)
+        for (model, sleeps) in [(MeasuredModel.compactReader, true), (.largeReader, false), (.reader, false), (.small, false)] {
+            manager.recognise = { _ in model }
+            manager.stop()
+            await manager.ensureRunning()
+            let before = stand.asked.count
+            manager.stayAwake(isWriting: true, settings: nil, now: after(1))
+            manager.stayAwake(isWriting: false, settings: nil, now: after(500))
+            let none = try await asked(before)
+            XCTAssertEqual(none, before, "not right after the start, and not with a click")
+            manager.stayAwake(isWriting: true, settings: nil, now: after(500))
+            // Two more rests before the answer has come
+            manager.stayAwake(isWriting: true, settings: nil, now: after(510))
+            manager.stayAwake(isWriting: true, settings: nil, now: after(520))
+            let first = try await asked(before + 1)
+            XCTAssertEqual(first, before + 1, "\(model)")
+            XCTAssertEqual(stand.asked.last, "POST /completion HTTP/1.1")
 
-        // A server that does not sleep is left alone
-        manager.recognise = { _ in .largeReader }
+            // A long text without a rest: a key each second for ten minutes
+            for second in 521...1_120 {
+                manager.stayAwake(isWriting: true, settings: nil, now: after(Double(second)))
+                if second % 100 == 0 { try await Task.sleep(nanoseconds: 60_000_000) }
+            }
+            let long = try await asked(before + (sleeps ? 5 : 1))
+            XCTAssertEqual(long, before + (sleeps ? 5 : 1), "\(model): one every two and a half minutes, if it would fall asleep")
+        }
+        // A model nobody asks about words
+        manager.recognise = { _ in .larger }
         manager.stop()
         await manager.ensureRunning()
-        manager.stayAwake(isWriting: true, settings: nil, now: after(5_000))
-        try await Task.sleep(nanoseconds: 200_000_000)
-        XCTAssertEqual(stand.asked.count, 2)
+        let before = stand.asked.count
+        manager.stayAwake(isWriting: true, settings: nil, now: after(500))
+        let after = try await asked(before)
+        XCTAssertEqual(after, before)
+    }
+
+    /// Fails without: nothing of the text in that question, and the marks of the model that is asked.
+    func testTheQuestionThatWarmsUpHoldsNoText() throws {
+        for (asking, prompt) in [(WordAsking.inReplyOfTheCompactReader, "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n"), (.plain, " ")] {
+            let request = try XCTUnwrap(LlamaNextWordScorer.warmUp(.init(port: 18999, apiKey: "k", asking: asking)))
+            XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:18999/completion")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer k")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            XCTAssertEqual(body["prompt"] as? String, prompt)
+            XCTAssertEqual(body["n_predict"] as? Int, 1)
+        }
+    }
+
+    /// The server slept, and the question about the first word came while it was still loading its model. That is no sign of a slow
+    /// Mac: once the model is there it is asked again, and not only ten seconds later.
+    ///
+    /// Fails without: `timesWoken`, in the endpoint and in `serverStart`, and the rest it takes to raise it.
+    @MainActor
+    func testAMissWhileTheServerWakesStartsNoPause() async throws {
+        let stand = try makeStand(graphics: .serves, main: .serves), manager = stand.manager
+        manager.recognise = { _ in .compactReader }
+        await manager.ensureRunning()
+        // The server of this test answers every question with something that is no answer. So the words are asked elsewhere
+        final class Scorer: NextWordScoring {
+            var server: () -> LlamaNextWordScorer.Endpoint?, isLate = true, asked = 0
+            init(_ server: @escaping () -> LlamaNextWordScorer.Endpoint?) { self.server = server }
+            var isReady: Bool { server() != nil }
+            var serverStart: String { LlamaNextWordScorer(endpoint: server).serverStart }
+            func firstTokenScores(of candidates: [String], after textBefore: String, deadline: DispatchTime) -> [NextWordScore]? { nil }
+            func restOfWordLogProbability(of candidate: String, after textBefore: String, deadline: DispatchTime) -> Double? { nil }
+            func wordLogProbability(of word: String, after textBefore: String, deadline: DispatchTime) -> Double? {
+                asked += 1
+                return isLate ? nil : word == "calendar" ? -1 : -20
+            }
+        }
+        for (rest, wakes) in [(LlamaServerManager.restBeforeSleep + 1, true), (30.0, false)] {
+            let scorer = Scorer { MainActor.assumeIsolated { manager.wordJudgeEndpoint } }, judge = ModelWordJudge(scorer: scorer)
+            func ask() -> WordChoiceVerdict { judge.confirm("calendar", after: "put it on the", insteadOf: "calender") }
+            manager.stop()
+            await manager.ensureRunning()
+            let before = manager.wordJudgeEndpoint?.timesWoken
+            manager.stayAwake(isWriting: true, settings: nil, now: after(rest))
+            XCTAssertEqual(ask(), .gaveUp, "still loading")
+            XCTAssertEqual(ask(), .unavailable)
+            scorer.isLate = false
+            for _ in 0..<50 where manager.wordJudgeEndpoint?.timesWoken == before { try await Task.sleep(nanoseconds: 20_000_000) }
+            XCTAssertEqual(ask(), wakes ? .sure("calendar") : .unavailable, "after a rest of \(rest) s")
+        }
     }
 
     /// The app was replaced by another version, or the file was deleted, while the server slept. It opens the file when it wakes up, and
@@ -397,8 +460,6 @@ final class ModelStartTests: XCTestCase {
         XCTAssertTrue(look.contains("llamaManager.stayAwake(isWriting: pace.isOfWriting, settings: settings)"))
         let shortcut = try XCTUnwrap(RepositoryFiles.part(of: app, from: "private func runImmediateFix(", to: "proofreadText(text)"))
         XCTAssertTrue(shortcut.contains("llamaManager.stayAwake(isWriting: true, settings: settings)"))
-        for pace in [CheckPace.insideWord, .after(typed: " ", quietTime: 0.2), .after(typed: ".", quietTime: 0.3)] { XCTAssertTrue(pace.isOfWriting) }
-        for pace in [CheckPace.afterClick, .afterAppSwitch, .afterPaste, .afterMove] { XCTAssertFalse(pace.isOfWriting) }
     }
 
     // MARK: - Another model

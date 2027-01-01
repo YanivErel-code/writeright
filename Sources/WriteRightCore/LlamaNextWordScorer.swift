@@ -17,12 +17,27 @@ public final class LlamaNextWordScorer: NextWordScoring {
         public let apiKey: String
         /// How the model on that server is asked.
         public let asking: WordAsking
+        /// How often it had let go of its model and has loaded it again (`LlamaServerManager.stayAwake`).
+        public let timesWoken: Int
 
-        public init(port: Int, apiKey: String, asking: WordAsking = .plain) {
+        public init(port: Int, apiKey: String, asking: WordAsking = .plain, timesWoken: Int = 0) {
             self.port = port
             self.apiKey = apiKey
             self.asking = asking
+            self.timesWoken = timesWoken
         }
+    }
+
+    /// A question for the first key after a rest: the model reads the few marks that stand in front of every sentence it is asked about,
+    /// and none of the text. Its next answer comes sooner then.
+    static func warmUp(_ server: Endpoint) -> URLRequest? {
+        request("/completion", body: [
+            "prompt": server.asking.opening.isEmpty ? " " : server.asking.opening,
+            "n_predict": 1,
+            "cache_prompt": true,
+            "temperature": 0.0,
+            "response_fields": ["stop"]
+        ], server: server)
     }
 
     private let endpoint: () -> Endpoint?
@@ -71,7 +86,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
     }
 
     public var serverStart: String {
-        endpoint()?.apiKey ?? ""
+        endpoint().map { "\($0.apiKey) \($0.timesWoken)" } ?? ""
     }
 
     public func firstTokenScores(
@@ -199,10 +214,8 @@ public final class LlamaNextWordScorer: NextWordScoring {
         var data: Data?
     }
 
-    /// One request, answered before `deadline` or not at all.
-    private func post(_ path: String, body: [String: Any], server: Endpoint, deadline: DispatchTime) -> [String: Any]? {
-        guard DispatchTime.now() < deadline,
-              (1...65535).contains(server.port),
+    private static func request(_ path: String, body: [String: Any], server: Endpoint) -> URLRequest? {
+        guard (1...65535).contains(server.port),
               let url = URL(string: "http://127.0.0.1:\(server.port)\(path)"),
               let payload = try? JSONSerialization.data(withJSONObject: body)
         else { return nil }
@@ -214,6 +227,12 @@ public final class LlamaNextWordScorer: NextWordScoring {
             request.setValue("Bearer \(server.apiKey)", forHTTPHeaderField: "Authorization")
         }
         request.httpBody = payload
+        return request
+    }
+
+    /// One request, answered before `deadline` or not at all.
+    private func post(_ path: String, body: [String: Any], server: Endpoint, deadline: DispatchTime) -> [String: Any]? {
+        guard DispatchTime.now() < deadline, let request = Self.request(path, body: body, server: server) else { return nil }
 
         let answer = Answer()
         let done = DispatchSemaphore(value: 0)
