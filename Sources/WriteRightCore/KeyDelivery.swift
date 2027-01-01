@@ -283,6 +283,17 @@ public enum CorrectionKeys {
     /// 2 of 40 lines wrong), 19 with 18 ms, 5 with 20 ms, 2 with 25 ms.
     public static let terminalPace: TimeInterval = 0.020
 
+    /// The pause between the last letter of a correction and the Return behind it, in a terminal. Programs there take a Return that
+    /// comes right behind a letter for part of a pasted text and make a new line of it: some when both arrive in one piece, which
+    /// happens while they draw, some when less than 30 ms lie between the two.
+    public static let pauseBeforeReturn: TimeInterval = 0.060
+
+    /// How long nothing follows each of `count` keys of a correction.
+    public static func pauses(behind count: Int, inTerminal: Bool, beforeReturn: Bool) -> [TimeInterval] {
+        guard inTerminal else { return Array(repeating: 0, count: count) }
+        return (1...max(count, 1)).prefix(count).map { beforeReturn && $0 == count ? pauseBeforeReturn : terminalPace }
+    }
+
     /// Keys somebody would press to turn `old`, right before the cursor, into `new`. What both begin
     /// with is left alone.
     public static func replacing(_ old: String, with new: String, layout: [Character: LayoutKey]) -> [CorrectionKey] {

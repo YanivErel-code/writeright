@@ -82,6 +82,16 @@ public final class WordLearner {
         return span
     }
 
+    /// The same for the word in front of Return (`WordBeforeReturn`), after that key was noted. A word the person put back is left alone
+    /// before the fixer is asked, and a fix that is made is not remembered: the line is gone, and nobody can reject it there.
+    public func decideBeforeReturn(
+        on text: String,
+        fixer: () -> (oldLength: Int, original: String, replacement: String)?
+    ) -> (oldLength: Int, original: String, replacement: String)? {
+        unseenLine = nil
+        return memory.wordCameBack(atTheEndOf: text) ? nil : fixer()
+    }
+
     /// True when the word at the end of `text` stands where the person put it back.
     private func leavesAsPutBack(_ text: String, buffer: KeystrokeBuffer, now: Date) -> Bool {
         guard let review = memory.reviewWordPutBack(in: text, buffer: buffer, now: now) else { return false }

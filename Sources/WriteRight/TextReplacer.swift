@@ -32,20 +32,22 @@ public final class TextReplacer {
 
     /// The keys that turn `old`, right before the cursor, into `new`; nil when macOS cannot make
     /// every one of them.
-    func keys(replacing old: String, with new: String, inTerminal: Bool) -> [OwnKey]? {
-        ownKeys(CorrectionKeys.replacing(old, with: new, layout: layoutKeys), inTerminal: inTerminal)
+    /// - Parameter beforeReturn: the key they go in front of is Return.
+    func keys(replacing old: String, with new: String, inTerminal: Bool, beforeReturn: Bool = false) -> [OwnKey]? {
+        ownKeys(CorrectionKeys.replacing(old, with: new, layout: layoutKeys), inTerminal: inTerminal, beforeReturn: beforeReturn)
     }
 
     /// Read again for every correction: the person may have switched to another keyboard layout.
     private var layoutKeys: [Character: LayoutKey] { KeyboardLayoutKeyCodes.typingKeys() }
 
-    private func ownKeys(_ keys: [CorrectionKey], inTerminal: Bool) -> [OwnKey]? {
-        let own = keys.compactMap { key in
+    private func ownKeys(_ keys: [CorrectionKey], inTerminal: Bool, beforeReturn: Bool = false) -> [OwnKey]? {
+        let pauses = CorrectionKeys.pauses(behind: keys.count, inTerminal: inTerminal, beforeReturn: beforeReturn)
+        let own = zip(keys, pauses).compactMap { key, pause in
             ownKey(
                 keyCode: key.keyCode,
                 flags: key.shift ? .maskShift : [],
                 text: key.text,
-                pauseAfter: pace(inTerminal: inTerminal)
+                pauseAfter: pause
             )
         }
         return own.count == keys.count ? own : nil

@@ -244,6 +244,8 @@ public struct RejectionMemory {
     }
 
     private var fixes: [Fix] = []
+    /// Those of the line the key seen last has ended.
+    private var lineJustEnded: [Fix] = []
     private var nextID = 0
     private var latestFix: Int?
     /// The fix whose first following key has not been seen yet.
@@ -530,6 +532,13 @@ public struct RejectionMemory {
         return Review(fixAllowed: false, outcome: outcome)
     }
 
+    /// Asked at Return about the word in front of it, right after `noteKey(.lineEnd)`: was it fixed in this place before, and stands
+    /// there as it was typed again? Then it stays. A space may fix such a word once more, because Delete takes that back. What was sent
+    /// with Return nobody takes back.
+    public func wordCameBack(atTheEndOf text: String) -> Bool {
+        lineJustEnded.contains { text.hasSuffix($0.original) && $0.place == Self.place(after: text.dropLast($0.original.count)) }
+    }
+
     // MARK: - Delete put the typed word back
 
     /// The key listener undid its latest fix because Delete was pressed right after it. Nothing is
@@ -568,6 +577,7 @@ public struct RejectionMemory {
         let run = buffer.typingRun
         var outcome: Outcome?
         lastKeyWasPlainDelete = key == .backspace
+        lineJustEnded = []
         if key != .wordDelete {
             wordDeleteChain = nil
         }
@@ -628,6 +638,7 @@ public struct RejectionMemory {
         case .lineEnd:
             outcome = noteLineEnd(in: buffer, putBackFix: putBackFix, now: now)
             // A new line, or a message that was sent: whatever is typed next stands somewhere else.
+            lineJustEnded = fixes.filter { $0.app == app }
             fixes.removeAll { $0.app == app }
         case .space, .wordCharacter, .joiningMark, .other:
             break
@@ -635,7 +646,7 @@ public struct RejectionMemory {
         return outcome
     }
 
-    /// Return is about to end the line. Return ends a word without it being looked at for typos,
+    /// Return is about to end the line. What Return itself may still fix there is not remembered,
     /// so a word that was put back and stands at the end of the line is counted here.
     private mutating func noteLineEnd(in buffer: KeystrokeBuffer, putBackFix: Int?, now: Date) -> Outcome? {
         let app = buffer.appBundleId
@@ -847,6 +858,7 @@ public struct RejectionMemory {
     /// they hold words that were rejected in ordinary text fields before.
     public mutating func forgetRecent() {
         fixes.removeAll()
+        lineJustEnded = []
         latestFix = nil
         fixAwaitingFirstKey = nil
         undoAwaitingNextKey = nil

@@ -110,8 +110,11 @@ final class SentenceCheckCallsTests: XCTestCase {
         try hold(from: "func mouseWentDown() {", to: "func decide(on event", [
             ("giveUpCheck()\n        floatingPill.hideAll()\n        if settings.isEnabled", "the check goes on after a click"),
         ])
-        try hold(from: "if keyCode == 36 || keyCode == 76 || keyCode == 48 {", to: "if keyCode == 51 {", [
-            ("lastAutoCorrection = nil\n            giveUpCheck()\n", "signs come up for a line that was sent"),
+        try hold(from: "private func lineEnded() {", to: "floatingPill.lineEnded()", [
+            ("lastAutoCorrection = nil\n        giveUpCheck()\n", "signs come up for a line that was sent"),
+        ])
+        try hold(from: "if keyCode == 48 {", to: "if keyCode == 51 {", [
+            ("lastAutoCorrection = nil\n            giveUpCheck()\n", "signs come up for a field that was left"),
         ])
         try hold(from: "guard let typed = KeyTap.typedText(of: event) else {", to: "return .pass", [
             ("inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)", "no check after an accent"),
@@ -167,7 +170,7 @@ final class SentenceCheckCallsTests: XCTestCase {
         try hold(from: "func mouseWentDown() {", to: "floatingPill.containsScreenPoint", [
             ("rhythm.interrupted()", "a click counts as writing"),
         ])
-        try hold(from: "recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo", to: "return .pass", [
+        try hold(from: "noteLiveFix(span, delimiter: typed, in: activeBundleId)", to: "return .pass", [
             ("rhythm.interrupted()\n", "the time WriteRight takes to type a correction counts as the writer's"),
         ])
         try hold(from: "func pace(afterTyping typed: String) -> CheckPace {", to: "}", [

@@ -507,25 +507,36 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             return .pass
         }
 
-        // Return (36), Enter (76), or plain Tab (48)
-        if keyCode == 36 || keyCode == 76 || keyCode == 48 {
-            if keyCode == 48 {
-                if buffer.isTerminalApp {
-                    buffer.invalidateLine() // Tab completion: the shell wrote part of this line
-                } else {
-                    buffer.reset(appBundleId: activeBundleId)
+        // Return (36) or Enter (76), and plain Tab (48) below
+        if keyCode == 36 || keyCode == 76 {
+            if mayAct && settings.liveTypoAutoCorrect {
+                let inTerminal = buffer.isTerminalApp
+                switch correctionBeforeReturn(in: activeBundleId) {
+                case .fix(let span):
+                    guard let keys = replacer.keys(replacing: span.original, with: span.replacement, inTerminal: inTerminal, beforeReturn: true)
+                    else { break }
+                    // Return itself goes on behind these, and the keys pressed since behind it.
+                    return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: inTerminal), thenEvent: true)) { [self] in
+                        noteLiveFix(span, delimiter: "", in: activeBundleId)
+                        lineEnded()
+                    }
+                case .heldBack(let reason): noteSkip(reason)
+                case .nothingToFix: break
                 }
+            }
+            lineEnded()
+            return .pass
+        }
+        if keyCode == 48 {
+            if buffer.isTerminalApp {
+                buffer.invalidateLine() // Tab completion: the shell wrote part of this line
             } else {
-                buffer.submitLine()
+                buffer.reset(appBundleId: activeBundleId)
             }
             corrector.resetCapsLockStreak()
             lastAutoCorrection = nil
             giveUpCheck()
-            if keyCode == 48 {
-                floatingPill.hideAll()
-            } else {
-                floatingPill.lineEnded()
-            }
+            floatingPill.hideAll()
             return .pass
         }
 
@@ -607,7 +618,6 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             {
                 // The delimiter is not typed again: the key itself goes on behind these.
                 return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: inTerminal), thenEvent: true)) { [self] in
-                    correctedBundleId = activeBundleId
                     lastAutoCorrection = LastAutoCorrection(
                         originalWord: span.original,
                         correctedWord: span.replacement,
@@ -615,15 +625,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                         timestamp: Date(),
                         appBundleId: activeBundleId
                     )
-                    if buffer.text.hasSuffix(span.original) {
-                        buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: typed)
-                    } else {
-                        // The fix was computed from the text in the field, which reaches further back
-                        // than the keystroke log does
-                        buffer.reset(appBundleId: activeBundleId)
-                        buffer.append(span.replacement + typed)
-                    }
-                    recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo, appName: frontmostAppName)
+                    noteLiveFix(span, delimiter: typed, in: activeBundleId)
                     // The person's next key waits for these.
                     rhythm.interrupted()
                     let typingTime = keys.reduce(0) { $0 + $1.pauseAfter }
@@ -643,6 +645,29 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         buffer.append(typed)
         inspectFocusedField(.insideWord, preferAXField: !buffer.isTerminalApp)
         return .pass
+    }
+
+    /// The keys of an instant fix are on their way: the record of what was typed follows, and the history.
+    private func noteLiveFix(_ span: LiveSpan, delimiter: String, in bundleId: String) {
+        correctedBundleId = bundleId
+        if buffer.text.hasSuffix(span.original) {
+            buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: delimiter)
+        } else {
+            // The fix was computed from the text in the field, which reaches further back
+            // than the keystroke log does
+            buffer.reset(appBundleId: bundleId)
+            buffer.append(span.replacement + delimiter)
+        }
+        recordCorrection(original: span.original, corrected: span.replacement, kind: .liveTypo, appName: frontmostAppName)
+    }
+
+    /// Return or Enter goes on: a line was sent, or a new one begins. Delete behind it takes nothing back.
+    private func lineEnded() {
+        buffer.submitLine()
+        corrector.resetCapsLockStreak()
+        lastAutoCorrection = nil
+        giveUpCheck()
+        floatingPill.lineEnded()
     }
 
     /// The key is swallowed, and all later ones wait until the suggestion is in the text.
@@ -668,8 +693,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     private typealias LiveSpan = (oldLength: Int, original: String, replacement: String)
     /// `.heldBack`: there was something to fix, and it was left alone for this reason.
     private typealias LiveCorrection = LiveCorrectionSteps.Outcome<LiveSpan, SkipReason>
-    /// Text that may be corrected, and whether a capital at its very start is wanted.
-    private typealias CorrectableText = (text: String, fieldStartCapital: Bool)
+    /// Text that may be corrected, whether a capital at its very start is wanted, and `AccessibilityContext.CaretContext.offersAList`.
+    private typealias CorrectableText = (text: String, fieldStartCapital: Bool, offersAList: Bool)
 
     /// The correction for the word just typed. A correction is typed as Backspaces followed by the
     /// new word, so it is only made with positive proof of what those Backspaces will delete:
@@ -693,16 +718,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         if delimiter == ".", (buffer.trailingToken?.count ?? 0) <= 1 { return .nothingToFix }
 
         let dictionary = settings.personalDictionary
-
-        // Places where words are left alone on purpose. It is said in the "not corrected" list,
-        // but only when there was something to fix, so the list does not fill up with every word.
-        var heldBack: SkipReason?
-        if !settings.autoCorrectInCodeEditors && AppSettings.isCodeEditor(bundleId) {
-            heldBack = .codeEditor
-        } else if let guardReason = buffer.commandGuardReason(guardEnabled: settings.smartTerminalCommandGuard) {
-            heldBack = (guardReason == .editedLine) ? .editedLine : .commandLine
-        }
-
+        let heldBack = placeLeftAlone(in: bundleId, guardsCommands: settings.smartTerminalCommandGuard)
         let inTerminal = buffer.isTerminalApp
         let typedText = buffer.text
         let streakBefore = corrector.capsLockStreakActive
@@ -742,6 +758,43 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         )
     }
 
+    /// Places where words are left alone on purpose. It is said in the "not corrected" list,
+    /// but only when there was something to fix, so the list does not fill up with every word.
+    private func placeLeftAlone(in bundleId: String, guardsCommands: Bool) -> SkipReason? {
+        if !settings.autoCorrectInCodeEditors && AppSettings.isCodeEditor(bundleId) { return .codeEditor }
+        guard let reason = buffer.commandGuardReason(guardEnabled: guardsCommands) else { return nil }
+        return reason == .editedLine ? .editedLine : .commandLine
+    }
+
+    /// The correction for the word right in front of Return or Enter, by the same steps and behind the same gates as above. What
+    /// Return sends nobody takes back, so there are more words it leaves alone (`WordBeforeReturn`), and a line that reads as a
+    /// command stays in a terminal whatever the setting says.
+    private func correctionBeforeReturn(in bundleId: String) -> LiveCorrection {
+        // With an input method the keys pressed are not the text
+        guard inputSource.isPlainKeyboardLayout else { return .nothingToFix }
+        let dictionary = settings.personalDictionary
+        let typedText = buffer.text
+        let inTerminal = buffer.isTerminalApp
+        // There all that is known of the line is what was typed. Elsewhere the field says what stands in front of the word.
+        if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return .nothingToFix }
+        let mayFix = { [corrector] in corrector.mayFixBeforeReturn(in: typedText, personalDictionary: dictionary) }
+
+        return LiveCorrectionSteps.run(
+            heldBackHere: placeLeftAlone(in: bundleId, guardsCommands: true),
+            wouldFix: mayFix,
+            firstLook: mayFix,
+            gate: {
+                inTerminal ? terminalGate(typedText) : editableFieldGate(beforeReturn: true)
+            },
+            decide: { allowed in
+                // Return may choose from the list, and every key changes what it offers
+                allowed.offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
+                    corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
+                }
+            }
+        )
+    }
+
     /// A line the terminal does not show may be a password: it is neither corrected nor shown to
     /// the model.
     private func terminalGate(_ typedText: String) -> LiveCorrectionSteps.Gate<CorrectableText, SkipReason> {
@@ -754,11 +807,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         {
             return .closed(.editedLine)
         }
-        return .open((text: typedText, fieldStartCapital: false))
+        return .open((text: typedText, fieldStartCapital: false, offersAList: false))
     }
 
-    private func editableFieldGate() -> LiveCorrectionSteps.Gate<CorrectableText, SkipReason> {
-        let caret = AccessibilityContext.caretContext()
+    private func editableFieldGate(beforeReturn: Bool = false) -> LiveCorrectionSteps.Gate<CorrectableText, SkipReason> {
+        let caret = AccessibilityContext.caretContext(looksForAList: beforeReturn)
         guard caret.kind == .editableText,
               let textBeforeCaret = caret.textBeforeCaret,
               let typedWord = buffer.trailingWordForCorrection(),
@@ -769,7 +822,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         }
         // A leading capital at the start of a field only where the field really starts here, and
         // only in multi-line text: not in a search box, address bar, user-name or file-name field.
-        return .open((text: textBeforeCaret, fieldStartCapital: caret.reachesFieldStart && caret.isMultiLineText))
+        return .open((
+            text: textBeforeCaret,
+            fieldStartCapital: caret.reachesFieldStart && caret.isMultiLineText,
+            offersAList: caret.offersAList
+        ))
     }
 
     /// Terminals do not echo secrets (sudo / ssh password prompts, `read -s`), yet those keystrokes still

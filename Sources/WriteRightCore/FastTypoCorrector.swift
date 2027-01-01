@@ -54,6 +54,8 @@ public final class FastTypoCorrector {
     enum CloseWordsHandling {
         /// Decide: ask the judge when there is one, else follow the rule for having none.
         case decide
+        /// Decide about a word nobody can take back: Return sends it. Without an answer of the judge, only what the letters settle.
+        case decideForGood
         /// Only find out whether there is anything to decide. Nobody is asked, and with a judge such a
         /// word counts as one that may be corrected.
         case probe
@@ -716,7 +718,7 @@ public final class FastTypoCorrector {
             return nil
         case .gaveUp, .unavailable:
             guard close.unoffered.isEmpty, close.caseFix == nil,
-                  let plain = Self.plainWord(among: close.words, typed: lower, leavingNoDoubt: verdict == .gaveUp)
+                  let plain = Self.plainWord(among: close.words, typed: lower, leavingNoDoubt: verdict == .gaveUp || handling == .decideForGood)
             else { return nil }
             chosen = plain
         }
@@ -783,7 +785,8 @@ public final class FastTypoCorrector {
     /// - Parameter leavingNoDoubt: only what the letters settle is changed. So it is where there is a model and its answer came too
     ///   late: the check of the sentence will show what stays as typed. In 6,435 lines people typed, with every answer too late,
     ///   that made 499 right changes and 56 wrong ones, where leaving all those words as typed made 182 and 29. The words the letters
-    ///   leave in some doubt ("nodejs", "distros") would have been 146 and 52 more.
+    ///   leave in some doubt ("nodejs", "distros") would have been 146 and 52 more. And so it is in front of Return, which nobody can
+    ///   take back (`WordBeforeReturn`).
     static func plainWord(among words: [String], typed: String, leavingNoDoubt: Bool = false) -> String? {
         guard let first = words.first else { return nil }
         func cost(_ word: String) -> Double { Slip.cost(typed: typed, meant: word) }
@@ -1053,7 +1056,7 @@ public final class FastTypoCorrector {
     /// dictionary. The rules below know such a word only as it stands in the dictionary; this
     /// keeps them from changing it in another shape ("bnext's", or a slip somebody taught as a
     /// word of their own, typed in capitals). Every way of asking the fixer goes through here.
-    private func correctTrailingSpanInternal(
+    func correctTrailingSpanInternal(
         in bufferText: String,
         allowFieldStartCapitalization: Bool,
         personalDictionary: Set<String>,

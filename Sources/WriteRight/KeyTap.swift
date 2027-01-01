@@ -297,6 +297,8 @@ final class KeyTap: @unchecked Sendable {
         switch event.getIntegerValueField(.keyboardEventKeycode) {
         case 51: return .question // Backspace may take a correction back
         case 49: return .question // Space ends a word; with Option and Shift it is a shortcut
+        // Return and Enter end the last word of a line, also with Shift or Option. With Command or Control they only send
+        case 36, 76: return event.flags.isDisjoint(with: [.maskCommand, .maskControl]) ? .question : .press
         case 48: return event.flags.contains(.maskAlternate) ? .question : .press // Option-Tab accepts a suggestion
         default:
             guard let typed = typedText(of: event) else { return .press }

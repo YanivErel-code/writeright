@@ -127,15 +127,20 @@ public enum AccessibilityContext {
         public let textBeforeCaret: String?
         /// True when `textBeforeCaret` starts at the very beginning of the element's text.
         public let reachesFieldStart: Bool
+        /// True for a field that offers a list to choose from: people to write to, pages, what was searched before. Only
+        /// looked for when asked.
+        public var offersAList = false
     }
 
     /// Reads the focused element's kind and up to `maxUTF16Length` units of text before the caret.
     /// The live typo fixer uses this, not its own record of keystrokes, to decide what to delete:
     /// the keystroke log goes stale on every click, arrow key, paste or autocomplete, and
     /// Backspaces computed from stale text delete the wrong characters.
-    public static func caretContext(maxUTF16Length: Int = 240) -> CaretContext {
+    /// - Parameter looksForAList: Return is about to be pressed, and may choose from a list (`CaretContext.offersAList`).
+    public static func caretContext(maxUTF16Length: Int = 240, looksForAList: Bool = false) -> CaretContext {
+        var offersAList = false
         func context(_ kind: FocusKind, multiLine: Bool = false, _ text: String? = nil, _ atStart: Bool = false) -> CaretContext {
-            CaretContext(kind: kind, isMultiLineText: multiLine, textBeforeCaret: text, reachesFieldStart: atStart)
+            CaretContext(kind: kind, isMultiLineText: multiLine, textBeforeCaret: text, reachesFieldStart: atStart, offersAList: offersAList)
         }
         guard AXIsProcessTrusted(),
               let element = copyFocusedElement(for: NSWorkspace.shared.frontmostApplication)
@@ -150,6 +155,12 @@ public enum AccessibilityContext {
         }
         guard isEditableTextElement(role: role, element: element) else { return context(.other) }
         let multiLine = !isPlainSingleLineTextRole(role)
+        if looksForAList {
+            // A search field and a combo box always may. A text field can say of itself that it is expanded, which is meant for a list
+            // that is open below it. One that does not say so is not recognised.
+            offersAList = role == (kAXComboBoxRole as String) || subrole == (kAXSearchFieldSubrole as String)
+                || isExpanded(element)
+        }
 
         var rangeRef: CFTypeRef?
         var selection = CFRange(location: 0, length: 0)
@@ -184,6 +195,11 @@ public enum AccessibilityContext {
             }
         }
         return context(.editableText, multiLine: multiLine)
+    }
+
+    private static func isExpanded(_ element: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        return AXUIElementCopyAttributeValue(element, kAXExpandedAttribute as CFString, &value) == .success && (value as? NSNumber)?.boolValue == true
     }
 
     public enum FocusKind: Equatable {

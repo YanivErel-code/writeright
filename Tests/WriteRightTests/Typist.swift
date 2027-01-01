@@ -25,6 +25,8 @@ final class Typist {
     private(set) var fixes: [String] = []
     /// False for a terminal that does not let other apps read what it shows.
     var terminalShowsItsText = true
+    /// The field offers a list to choose from (`AccessibilityContext.CaretContext.offersAList`).
+    var offersAList = false
     /// False while an input method (Japanese, Chinese, Korean...) is active.
     var plainKeyboardLayout = true
     /// True: the decision about the next fix takes longer than a key waits, and the word stays as typed.
@@ -77,8 +79,12 @@ final class Typist {
         }
     }
 
+    /// What was sent or stands in the line above, as it was when Return went on.
+    private(set) var lastLine = ""
+
     func pressReturn(sendsTheMessage: Bool = false, command: Bool = false) {
         keyDown(keyCode: 36, typed: "\r", command: command)
+        lastLine = field.components(separatedBy: "\n").last ?? ""
         field = sendsTheMessage ? "" : field + "\n"
     }
 
@@ -168,6 +174,17 @@ final class Typist {
             if keyCode == 48 {
                 if buffer.isTerminalApp { buffer.invalidateLine() } else { buffer.reset(appBundleId: app) }
             } else {
+                if settings.liveTypoAutoCorrect, let span = correctionBeforeReturn() {
+                    fixes.append("\(span.original)>\(span.replacement)")
+                    if buffer.text.hasSuffix(span.original) {
+                        buffer.replaceTrailingWord(oldLength: span.oldLength, with: span.replacement, delimiter: "")
+                    } else {
+                        buffer.reset(appBundleId: app)
+                        buffer.append(span.replacement)
+                    }
+                    field.removeLast(min(span.oldLength, field.count))
+                    field += span.replacement
+                }
                 buffer.submitLine()
             }
             corrector.resetCapsLockStreak()
@@ -283,6 +300,28 @@ final class Typist {
                             personalDictionary: dictionary,
                             resumingCapsLockStreak: streakBefore
                         )
+                    }
+                }
+            )
+        guard case .fix(let span) = outcome else { return nil }
+        return span
+    }
+
+    /// `EventTapController.correctionBeforeReturn`, in the same way.
+    private func correctionBeforeReturn() -> (oldLength: Int, original: String, replacement: String)? {
+        guard plainKeyboardLayout else { return nil }
+        let dictionary = settings.personalDictionary, typedText = buffer.text, inTerminal = buffer.isTerminalApp
+        if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return nil }
+        let mayFix = { [corrector] in corrector.mayFixBeforeReturn(in: typedText, personalDictionary: dictionary) }
+        let outcome: LiveCorrectionSteps.Outcome<(oldLength: Int, original: String, replacement: String), String> =
+            LiveCorrectionSteps.run(
+                heldBackHere: buffer.commandGuardReason(guardEnabled: true).map { "\($0)" },
+                wouldFix: mayFix,
+                firstLook: mayFix,
+                gate: { inTerminal ? terminalGate(typedText) : editableFieldGate() },
+                decide: { (allowed: (text: String, fieldStartCapital: Bool)) in
+                    offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
+                        corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
                     }
                 }
             )
