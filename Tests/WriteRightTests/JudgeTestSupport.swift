@@ -55,13 +55,23 @@ final class JudgeProbe: WordChoiceJudge {
 /// A judge that gives the answers a test wrote down for it.
 final class ScriptedJudge: WordChoiceJudge {
     var answer: (_ candidates: [String], _ textBefore: String) -> WordChoiceVerdict
+    /// For a word with only one close to it. Nobody is asked about those unless a test says so.
+    var confirmation: (_ word: String, _ textBefore: String, _ typed: String) -> WordChoiceVerdict
 
-    init(_ answer: @escaping (_ candidates: [String], _ textBefore: String) -> WordChoiceVerdict) {
+    init(
+        confirm: @escaping (_ word: String, _ textBefore: String, _ typed: String) -> WordChoiceVerdict = { _, _, _ in .unavailable },
+        _ answer: @escaping (_ candidates: [String], _ textBefore: String) -> WordChoiceVerdict
+    ) {
         self.answer = answer
+        confirmation = confirm
     }
 
     func choose(among candidates: [String], after textBefore: String, insteadOf typed: String?) -> WordChoiceVerdict {
         answer(candidates, textBefore)
+    }
+
+    func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+        confirmation(word, textBefore, typed)
     }
 }
 

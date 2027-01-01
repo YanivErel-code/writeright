@@ -568,8 +568,9 @@ public final class FastTypoCorrector {
     ///   the British one ("favourte");
     /// - the judge says so, from the sentence in front: which of the close words it is, and that it was not meant as
     ///   it was typed. Where it only leans to one, that one has to be the spell checker's first guess too, which follows the sentence
-    ///   as well. Nothing is changed when it is not sure, or was asked and gave up;
-    /// - or, where there is no judge or no word in front, the letters hardly leave a doubt (`plainWord`).
+    ///   as well. Nothing is changed when it is not sure;
+    /// - or, where there is no judge or no word in front, the letters hardly leave a doubt (`plainWord`), and where its answer did not
+    ///   come in time, none at all.
     ///
     /// That a word of the hand-made table ("teh") or a contraction without its apostrophe ("theyll") was a slip is settled. It is
     /// only asked whether the sentence wants another word than the one of the table.
@@ -711,10 +712,12 @@ public final class FastTypoCorrector {
             // typed without its capital.
             guard close.unoffered.isEmpty, close.caseFix == nil, picked == first else { return nil }
             chosen = first
-        case .notSure, .gaveUp:
+        case .notSure:
             return nil
-        case .unavailable:
-            guard close.unoffered.isEmpty, close.caseFix == nil, let plain = Self.plainWord(among: close.words, typed: lower) else { return nil }
+        case .gaveUp, .unavailable:
+            guard close.unoffered.isEmpty, close.caseFix == nil,
+                  let plain = Self.plainWord(among: close.words, typed: lower, leavingNoDoubt: verdict == .gaveUp)
+            else { return nil }
             chosen = plain
         }
         // "vnext" is a name and not "next"
@@ -777,7 +780,11 @@ public final class FastTypoCorrector {
     }
 
     /// Nobody can be asked about the sentence: the word of the spell checker about which the letters hardly leave a doubt.
-    static func plainWord(among words: [String], typed: String) -> String? {
+    /// - Parameter leavingNoDoubt: only what the letters settle is changed. So it is where there is a model and its answer came too
+    ///   late: the check of the sentence will show what stays as typed. In 6,435 lines people typed, with every answer too late,
+    ///   that made 499 right changes and 56 wrong ones, where leaving all those words as typed made 182 and 29. The words the letters
+    ///   leave in some doubt ("nodejs", "distros") would have been 146 and 52 more.
+    static func plainWord(among words: [String], typed: String, leavingNoDoubt: Bool = false) -> String? {
         guard let first = words.first else { return nil }
         func cost(_ word: String) -> Double { Slip.cost(typed: typed, meant: word) }
         func isNearer(_ word: String, than other: String, by lead: Double) -> Bool { cost(word) + lead <= cost(other) }
@@ -795,7 +802,8 @@ public final class FastTypoCorrector {
         // Most of what stands in the old dictionary was meant ("acidemia")
         if typed.count >= 6, WordLists.shared.isInWebster(typed) { return nil }
         // Of a short word only the small ones everybody types all the time
-        let isPlain = typed.count > 4 ? Slip.doubt(that: word, wasMeantBy: typed) != .much
+        let doubt = Slip.doubt(that: word, wasMeantBy: typed)
+        let isPlain = typed.count > 4 ? doubt == .none || doubt == .some && !leavingNoDoubt
             : GrammarGuardData.smallWordsOfEverySentence.contains(word) && (Set(typed) == Set(word) || typed.count == 4 && cost(word) <= Slip.oneSlip)
         return isPlain ? word : nil
     }

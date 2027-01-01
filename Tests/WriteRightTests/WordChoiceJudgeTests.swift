@@ -111,14 +111,29 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(fixed(war, fixer), "after the war they finally signed the peace")
     }
 
-    func testJudgeThatGaveUpLeavesTheWordAsTyped() {
-        // The key press has waited for an answer that did not come. A correction made now would
-        // be typed behind the keys pressed in the meantime, so nothing is changed, also where the
-        // rule for no judge would have changed it.
-        let fixer = corrector(with: ScriptedJudge { _, _ in .gaveUp })
-        XCTAssertEqual(fixed(war, fixer), war)
-        XCTAssertEqual(fixed(cake, fixer), cake)
-        XCTAssertEqual(fixed("let me know who is winnig", fixer), "let me know who is winnig")
+    /// On a slow or busy Mac the answer does not come within 80 ms. That is no word about the word: it is repaired by its
+    /// letters, with one word to choose ("temprature") and with several ("winnig"). Where they leave a doubt it stays as typed,
+    /// and the check of the sentence shows it.
+    ///
+    /// Fails without: `.gaveUp` beside `.unavailable` in `FastTypoCorrector.correctWord`, and `leavingNoDoubt` there.
+    func testAfterAnAnswerThatCameTooLateTheLettersDecide() {
+        let late = corrector(with: ScriptedJudge(confirm: { _, _, _ in .gaveUp }) { _, _ in .gaveUp }), none = corrector(with: nil)
+        for (text, right) in [
+            ("please put it on the calender", "please put it on the calendar"), ("let me know who is winnig", "let me know who is winning"),
+            ("please check the room temprature", "please check the room temperature"), ("he sent teh", "he sent the"),
+        ] {
+            XCTAssertEqual(fixed(text, late), right)
+            XCTAssertEqual(fixed(text, none), right)
+        }
+        // Without a model these are changed, and nobody would see them again; with one the check of the sentence does
+        for text in [war, "write code in nodejs"] {
+            XCTAssertEqual(fixed(text, late), text)
+            XCTAssertNotEqual(fixed(text, none), text)
+        }
+        // An answer that is not sure is one: the word stays
+        let unsure = corrector(with: ScriptedJudge(confirm: { _, _, _ in .notSure }) { _, _ in .notSure })
+        XCTAssertEqual(fixed("please check the room temprature", unsure), "please check the room temprature")
+        XCTAssertEqual(fixed("let me know who is winnig", unsure), "let me know who is winnig")
     }
 
     func testLikelyAnswerNeedsTheSpellCheckersFirstGuessToAgree() {
@@ -510,9 +525,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(probe.confirmed.map(\.candidates), [["temperature"]])
         XCTAssertEqual(probe.confirmed.first?.textBefore, "please check the room")
         XCTAssertEqual(probe.confirmed.first?.typed, "temprature")
-        judge.verdict = .gaveUp
-        XCTAssertEqual(fixed(typed, fixer), typed)
-        for verdict in [WordChoiceVerdict.sure("temperature"), .unavailable] {
+        for verdict in [WordChoiceVerdict.sure("temperature"), .unavailable, .gaveUp] {
             judge.verdict = verdict
             XCTAssertEqual(fixed(typed, fixer), right)
         }
@@ -545,7 +558,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(scorer.calls, 2)
     }
 
-    /// A Mac that is too slow for the model: each question it does not answer in time costs a wait and leaves a word as typed.
+    /// A Mac that is too slow for the model: each question it does not answer in time costs a wait.
     ///
     /// Fails without: the longer pause after a second failure in a row, its limit, and the end of the row with an answer.
     func testThePauseGrowsWithEveryFailureInARow() {
@@ -870,9 +883,9 @@ final class WordChoiceJudgeTests: XCTestCase {
             if took < limit + 0.12, (probe.last?.milliseconds ?? .infinity) / 1000 < limit + 0.03 { break }
         }
 
-        // The wait for the model ends at the limit, and the word is left as typed: nothing is
-        // lost, nothing is thrown, and nothing is typed behind the keys pressed while waiting.
-        // (Without a model this sentence would be corrected.)
+        // The wait for the model ends at the limit, and this word is left as typed, because its letters
+        // leave a doubt: nothing is lost, nothing is thrown, and nothing is typed behind the keys
+        // pressed while waiting. (Without a model this sentence would be corrected.)
         XCTAssertEqual(result, war)
         XCTAssertLessThan(took, limit + 0.12)
         let waited = (probe.last?.milliseconds ?? .infinity) / 1000
@@ -944,8 +957,8 @@ final class WordChoiceJudgeTests: XCTestCase {
             """)
         }, .gaveUp)
 
-        // The fixer on top of such a judge leaves the word it asked about as typed, and decides
-        // the following ones as without a model, without asking again for a while
+        // The fixer on top of such a judge leaves the word it asked about as typed, where its letters leave
+        // a doubt, and decides the following ones as without a model, without asking again for a while
         StubServer.reset { _ in .failure(.cannotConnectToHost) }
         let fixer = corrector(with: ModelWordJudge(scorer: stubbedScorer()))
         XCTAssertEqual(fixed(war, fixer), war)

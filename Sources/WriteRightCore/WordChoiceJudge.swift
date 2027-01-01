@@ -10,9 +10,9 @@ public enum WordChoiceVerdict: Equatable, Sendable {
     case likely(String)
     /// The judge read the sentence and it does not settle the matter: leave the word as typed.
     case notSure
-    /// The judge was asked and has no answer: it did not come in time, or the request failed. The
-    /// key press has waited for it, so the word is left as typed; a correction made now would
-    /// arrive late, behind keys pressed in the meantime.
+    /// The judge was asked and has no answer: it did not come in time, or the request failed. That says nothing
+    /// about the word, so the fixer goes by its letters, where they leave no doubt. (Keys pressed in the meantime
+    /// wait behind this one, see `KeyDelivery`: a correction made now still comes before them.)
     case gaveUp
     /// Nobody was asked and nobody waited: no model is running, or it is busy or pausing after a
     /// failure. The fixer decides as it does without a judge.
