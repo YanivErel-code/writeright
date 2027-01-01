@@ -104,9 +104,9 @@ final class MeasuredModelTests: XCTestCase {
     }
 
     func testEveryModelHasItsOwnMark() {
-        // (`reader` has none yet: see ReaderModelTests)
+        // (`reader` may have none yet: see ReaderModelTests)
+        for model in [MeasuredModel.larger, .small] { XCTAssertEqual(MeasuredModel.marks[model]?.isEmpty, false, "\(model)") }
         let all = MeasuredModel.allCases.flatMap { MeasuredModel.marks[$0] ?? [] }
-        XCTAssertEqual(all.count, MeasuredModel.allCases.filter { $0 != .reader }.count)
         XCTAssertEqual(Set(all.map(\.samples)).count, all.count)
         XCTAssertTrue(all.allSatisfy { $0.samples.count == 64 && $0.samples.allSatisfy(\.isHexDigit) && $0.bytes > 100_000_000 })
     }
@@ -124,16 +124,30 @@ final class MeasuredModelTests: XCTestCase {
         XCTAssertEqual(GrammarProofreader.Engine.localModel(served: "/nowhere/model.gguf", chosen: path), .bundledModel)
     }
 
-    /// The model that may be asked about single words is the small one under any name, and not the
-    /// larger one under the small one's.
-    func testTheWordJudgeIsTheSmallModelWhateverItsName() {
-        let isJudge = { (name: String, measured: MeasuredModel?) in
-            LlamaServerManager.wordJudgeEndpoint(isServing: true, port: 1, apiKey: "k", modelPath: "/models/" + name, measured: measured) != nil
+    /// The models that may be asked about single words are the two that come or came with the app, each
+    /// in its own way: under any name, and not the larger one under one of theirs.
+    func testTheWordJudgeIsAskedInItsOwnWayWhateverItsName() {
+        let way = { (name: String, measured: MeasuredModel?) in
+            LlamaServerManager.wordJudgeEndpoint(isServing: true, port: 1, apiKey: "k", modelPath: "/models/" + name, measured: measured)?.asking
         }
-        XCTAssertTrue(isJudge("mine.gguf", .small))
-        XCTAssertFalse(isJudge("writeright-gemma3-270m-gec-Q4_K_M.gguf", .larger))
-        XCTAssertTrue(isJudge("writeright-gemma3-270m-gec-Q4_K_M.gguf", nil), "the version that came with the app before")
-        XCTAssertFalse(isJudge("mine.gguf", nil))
+        let small = "writeright-gemma3-270m-gec-Q4_K_M.gguf", reader = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+        XCTAssertEqual(way("mine.gguf", .small), .plain)
+        XCTAssertEqual(way("mine.gguf", .reader), .inReply)
+        XCTAssertEqual(way(small, .reader), .inReply)
+        XCTAssertNil(way(small, .larger))
+        XCTAssertNil(way(reader, .larger))
+        XCTAssertEqual(way(small, nil), .plain, "the version that came with the app before")
+        XCTAssertEqual(way(reader, nil), .inReply)
+        XCTAssertNil(way("mine.gguf", nil))
+    }
+
+    func testAFileIsCalledAfterItsModel() {
+        for model in MeasuredModel.allCases {
+            let named = MeasuredModel.allCases.filter { $0.isNamed(in: "/models/" + model.fileName + "-Q4_K_M.gguf") }
+            XCTAssertEqual(named, [model])
+            XCTAssertFalse(model.isNamed(in: "/" + model.fileName + "/other.gguf"), "the folder does not count")
+        }
+        XCTAssertTrue(MeasuredModel.larger.isNamed(in: ModelDownloader.largerModel.filename))
     }
 
     // MARK: How it is asked

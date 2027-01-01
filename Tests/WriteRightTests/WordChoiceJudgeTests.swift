@@ -393,6 +393,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         var delay: TimeInterval = 0
         var calls = 0
         var isReady = true
+        var asking = WordAsking.plain
 
         func firstTokenScores(of candidates: [String], after textBefore: String, deadline: DispatchTime) -> [NextWordScore]? {
             calls += 1
@@ -573,9 +574,9 @@ final class WordChoiceJudgeTests: XCTestCase {
         """)
     }
 
-    private func stubbedScorer(port: Int = 18999, key: String = "test-key") -> LlamaNextWordScorer {
+    private func stubbedScorer(port: Int = 18999, key: String = "test-key", asking: WordAsking = .plain) -> LlamaNextWordScorer {
         LlamaNextWordScorer(
-            endpoint: { LlamaNextWordScorer.Endpoint(port: port, apiKey: key) },
+            endpoint: { LlamaNextWordScorer.Endpoint(port: port, apiKey: key, asking: asking) },
             protocolClasses: [StubServer.self]
         )
     }
@@ -627,6 +628,36 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual((followUp["prompt"] as? [Any])?.last as? Int, 78207)
         XCTAssertEqual((followUp["logit_bias"] as? [[Double]])?.map { Int($0[0]) }, [560])
         XCTAssertEqual(scorer.restOfWordLogProbability(of: "piece", after: sentence, deadline: deadline), 0)
+    }
+
+    /// The reader goes on with a reply that begins with the sentence. The word as typed is not in it either.
+    func testAModelIsAskedInItsOwnWay() throws {
+        StubServer.reset(Self.friendlyServer)
+        let scorer = stubbedScorer(asking: .inReply)
+        let deadline = DispatchTime.now() + 5
+        XCTAssertNotNil(scorer.firstTokenScores(of: fourWords, after: "the biggest", deadline: deadline))
+        let asked = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\nthe biggest"
+        XCTAssertEqual(StubServer.requests.last?.body["prompt"] as? String, asked)
+        XCTAssertNotNil(scorer.restOfWordLogProbability(of: "peeve", after: "the biggest", deadline: deadline))
+        XCTAssertEqual((StubServer.requests.last?.body["prompt"] as? [Any])?.first as? String, asked)
+    }
+
+    /// Each model is believed from its own margins on.
+    func testTheMarginsAreThoseOfTheModel() {
+        let scorer = FixedScorer(), judge = ModelWordJudge(scorer: scorer)
+        func verdict(behind: Double, _ asking: WordAsking) -> WordChoiceVerdict {
+            scorer.asking = asking
+            scorer.scores = [score("then", 1, -0.01), score("than", 2, -0.01 - behind)]
+            return judge.choose(among: ["then", "than"], after: "me the biggest")
+        }
+        for asking in [WordAsking.plain, .inReply] {
+            XCTAssertEqual(verdict(behind: asking.sureMargin + 0.01, asking), .sure("then"))
+            XCTAssertEqual(verdict(behind: asking.sureMargin - 0.01, asking), .likely("then"))
+            XCTAssertEqual(verdict(behind: asking.likelyMargin + 0.01, asking), .likely("then"))
+            XCTAssertEqual(verdict(behind: asking.likelyMargin - 0.01, asking), .notSure)
+        }
+        XCTAssertEqual(verdict(behind: 6, .plain), .likely("then"))
+        XCTAssertEqual(verdict(behind: 6, .inReply), .sure("then"))
     }
 
     func testJudgeWithTheLocalServerDecidesBetweenTheWords() {

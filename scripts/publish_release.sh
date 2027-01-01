@@ -94,7 +94,7 @@ fi
 # Everything that ends up inside the app or decides what does. Commits made after the build may
 # change other files (README, SECURITY.md, CHANGELOG.md, the other release scripts, tests) without a
 # rebuild; the release tag still goes on the built commit.
-PACKAGED_PATHS=(Package.swift Package.resolved Sources scripts/package_dmg.sh scripts/build_llama_runtime.sh scripts/check_min_macos.sh scripts/make_icon.swift LICENSE NOTICE licenses)
+PACKAGED_PATHS=(Package.swift Package.resolved Sources scripts/package_dmg.sh scripts/build_llama_runtime.sh scripts/check_min_macos.sh scripts/make_icon.swift LICENSE NOTICE MODEL.md licenses)
 if [[ "$BUILT_FROM" != "$(git rev-parse HEAD)" ]]; then
   if ! git merge-base --is-ancestor "$BUILT_FROM" HEAD 2>/dev/null \
     || ! git diff --quiet "$BUILT_FROM" HEAD -- "${PACKAGED_PATHS[@]}"; then
@@ -119,6 +119,25 @@ if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
   exit 1
 fi
 
+# The words are in two parts, so that this line is not one of them.
+if grep -n "TO FILL"" IN" README.md MODEL.md NOTICE SECURITY.md scripts/publish_release.sh >&2; then
+  echo "ERROR: Figures of the model are still missing in the lines above." >&2
+  exit 1
+fi
+
+# What a Lite copy downloads must be there before a Lite copy that asks for it: the file with the size that
+# is entered in MeasuredModel.swift, in a release of its own.
+if grep -q 'static let current: LargerModelPlan = .replaced' Sources/WriteRightCore/LargerModelPlan.swift; then
+  MODEL_NAME="writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+  MODEL_BYTES="$(awk '/^        \.reader: \[/ { on = 1 } on && match($0, /bytes: [0-9_]+/) { b = substr($0, RSTART + 7, RLENGTH - 7) } /^        \],/ { on = 0 } END { gsub("_", "", b); print b }' Sources/WriteRightCore/MeasuredModel.swift)"
+  PUBLISHED_BYTES="$(gh release view model-reader-1 --repo "$REPO" --json assets -q ".assets[] | select(.name == \"${MODEL_NAME}\") | .size" 2>/dev/null || true)"
+  if [[ -z "$MODEL_BYTES" || "$PUBLISHED_BYTES" != "$MODEL_BYTES" ]]; then
+    echo "ERROR: The release model-reader-1 does not hold ${MODEL_NAME} with ${MODEL_BYTES:-?} bytes (found: ${PUBLISHED_BYTES:-nothing})." >&2
+    echo "       A Lite copy could not download its model. Publish that file first, as a release that is not \"latest\"." >&2
+    exit 1
+  fi
+fi
+
 # The release before this one. If it can update itself (it has a feed), its DMGs are fetched so that
 # its copies download only what changed, and its build number is checked: an installed copy takes
 # an update only when the build number is higher than its own.
@@ -126,7 +145,7 @@ rm -rf "$FEED_DIR" "$PREVIOUS_DIR"
 mkdir -p "$FEED_DIR" "$PREVIOUS_DIR"
 # Both lookups stop the script when GitHub cannot be asked: carrying on would skip the check below.
 # The one marked "latest" counts, which is where installed copies look, and not the newest: a language
-# model has a release of its own (model-1b-1), without an app in it.
+# model has a release of its own (model-1b-1, model-reader-1), without an app in it.
 PREVIOUS_TAG="$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest -q '[.[] | select(.isLatest)][0].tagName // ""')"
 PREVIOUS_ASSETS=""
 if [[ -n "$PREVIOUS_TAG" ]]; then
@@ -187,8 +206,8 @@ NOTES="$(cat <<EOF
 ${WHATS_NEW}
 
 ### Downloads
-- **\`WriteRight.dmg\` (${FULL_MB} MB — Recommended All-in-One Offline):** Bundles our fine-tuned **WriteRight Gemma 3 270M** model (about 40 ms for a line on Metal GPU) and standalone \`llama.cpp\` runtime. No Homebrew and no internet connection needed.
-- **\`WriteRight-Lite.dmg\` (${LITE_MB} MB — Lite):** Bundles the standalone \`llama.cpp\` runtime without an embedded model (asks before downloading our larger **WriteRight Gemma 3 1B**, 769 MB, on first launch, or switch to built-in Apple Intelligence 0 MB in Settings).
+- **\`WriteRight.dmg\` (${FULL_MB} MB — Recommended All-in-One Offline):** Bundles our own model, **WriteRight Qwen3 0.6B** (TO FILL IN ms for a line on Metal GPU), and standalone \`llama.cpp\` runtime. No Homebrew and no internet connection needed.
+- **\`WriteRight-Lite.dmg\` (${LITE_MB} MB — Lite):** Bundles the standalone \`llama.cpp\` runtime without an embedded model (asks before downloading the same model, TO FILL IN MB, on first launch, or switch to built-in Apple Intelligence 0 MB in Settings).
 
 The other files of this release (\`appcast.xml\`, \`appcast-lite.xml\`, \`.delta\`) are read by the updater inside the app. You do not need them.
 
@@ -203,7 +222,7 @@ From version 1.2.0 on, WriteRight updates itself: **Settings → Updates**, or *
 - \`WriteRight.dmg\`: \`${FULL_SHA}\`
 - \`WriteRight-Lite.dmg\`: \`${LITE_SHA}\`
 
-*Includes \`llama.cpp\` / \`ggml\` (MIT), Sparkle (MIT), and fine-tuned Google Gemma 3 270M weights. Gemma is provided under and subject to the [Gemma Terms of Use](https://gemma.ai/resources/terms). Licence texts and component versions are inside the app under \`Contents/Resources/licenses/\`.*
+*Includes \`llama.cpp\` / \`ggml\` (MIT), Sparkle (MIT), and the weights of a model made from Qwen3-0.6B (Apache License 2.0), trained among other texts on the BEA-2019 learner texts, which are for non-commercial use. Licence texts and component versions are inside the app under \`Contents/Resources/licenses/\`.*
 EOF
 )"
 

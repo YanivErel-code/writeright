@@ -42,10 +42,10 @@ final class CheckTimingLiveTests: XCTestCase {
         let server = try await LiveModelServer.start(for: self, asksAboutWords: false)
         let engine = GrammarProofreader.Engine.measuredModel(try XCTUnwrap(LiveModelServer.measuredModel(), "which model is this?"))
         let model = GivableReply(), whole = LocalGrammarLLM(), corrector = FastTypoCorrector(), access = WordJudgeAccess()
-        let address = server.endpoint
+        let address = server.endpoint, wordJudge = LiveModelServer.wordJudge(at: server.endpoint)
         let whomToAsk: () -> LlamaNextWordScorer.Endpoint? = {
-            guard engine == .measuredModel(.small) else { return nil }
-            return WordJudgeAccess.onMainThread { access.endpoint(suggestionsOn: true, server: (address.port, address.apiKey)) }
+            guard wordJudge != nil else { return nil }
+            return WordJudgeAccess.onMainThread { access.endpoint(suggestionsOn: true, server: wordJudge) }
         }
         let judge = RememberingWordJudge(ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: whomToAsk)), server: whomToAsk)
         corrector.wordJudge = judge
@@ -143,6 +143,25 @@ final class CheckTimingLiveTests: XCTestCase {
         }
         try await Task.sleep(for: .seconds(20))
         line("after a rest of 20 s", [await check(Self.sentences[3], .afterWord)])
+    }
+
+    /// The reader is asked about a word as if in the middle of its reply (`WordAsking.inReply`). What stands
+    /// in front of the sentence is written in the app and must be what the template in its file makes of it.
+    ///
+    /// Fails without: a model of another family, or a template that adds something (a start token, a system
+    /// message, an empty piece of thinking).
+    @MainActor
+    func testTheOpeningOfAWordQuestionIsTheOneInTheModelFile() async throws {
+        try XCTSkipUnless(LiveModelServer.measuredModel() == .reader, "Only the reader is asked in the format of a chat")
+        let server = try await LiveModelServer.start(for: self).endpoint
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)/apply-template")))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(server.apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["messages": [["role": "user", "content": ""]]])
+        let (data, _) = try await URLSession.shared.data(for: request)
+        let answer = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(answer?["prompt"] as? String, server.asking.opening)
     }
 
     /// The word that is finished next must find the model free. The question about it has 80 ms.

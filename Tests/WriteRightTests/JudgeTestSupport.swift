@@ -135,10 +135,12 @@ final class RecordedScorer: NextWordScoring {
     private var byKey: [String: JudgeRecording.Question] = [:]
     private(set) var asked = 0
     private(set) var missing = 0
+    let asking: WordAsking
 
     var isReady: Bool { true }
 
-    init(_ recording: JudgeRecording) {
+    init(_ recording: JudgeRecording, asking: WordAsking = .plain) {
+        self.asking = asking
         for question in recording.questions {
             byKey[JudgeRecording.key(text: question.text, candidates: question.scores.map(\.word))] = question
         }
@@ -167,6 +169,7 @@ final class RecordingScorer: NextWordScoring {
     private var seen: Set<String> = []
 
     var isReady: Bool { scorer.isReady }
+    var asking: WordAsking { scorer.asking }
 
     init(_ scorer: NextWordScoring) {
         self.scorer = scorer
@@ -246,6 +249,12 @@ final class LiveModelServer {
         environment["WRITERIGHT_LIVE_AS"].flatMap(MeasuredModel.init(rawValue:)) ?? MeasuredModel.recognise(atPath: modelPath(environment))
     }
 
+    /// The address for questions about single words, asked as this model is asked; nil for one that is not.
+    static func wordJudge(at server: LlamaNextWordScorer.Endpoint) -> LlamaNextWordScorer.Endpoint? {
+        LlamaServerManager.wordAsking(path: modelPath(ProcessInfo.processInfo.environment), measured: measuredModel())
+            .map { LlamaNextWordScorer.Endpoint(port: server.port, apiKey: server.apiKey, asking: $0) }
+    }
+
     private static func modelPath(_ environment: [String: String]) -> String {
         environment["WRITERIGHT_LIVE_MODEL"].flatMap { $0.isEmpty ? nil : $0 } ?? AppSettings.defaultModelPath
     }
@@ -260,7 +269,7 @@ final class LiveModelServer {
     }
 
     /// - Parameters:
-    ///   - asksAboutWords: the test asks the way the typo fixer does, which only one model was measured for.
+    ///   - asksAboutWords: the test asks the way the typo fixer does, which not every model was measured for.
     ///   - isKnown: false starts the server as if nobody knew the model, so without guessing ahead.
     ///   - binaryPath: another program in the place of llama-server.
     static func start(
@@ -275,7 +284,7 @@ final class LiveModelServer {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: modelPath), "No GGUF model found at \(modelPath)")
         try XCTSkipUnless(
             !asksAboutWords || LlamaServerManager.isMeasuredJudgeModel(path: modelPath, measured: measured),
-            "The confidence rule was measured on the fine-tuned model only, not on \(modelPath)"
+            "The confidence rule was not measured on \(modelPath)"
         )
         // Only ever this port: if it is taken, do not let the manager pick another one. A server
         // that was stopped a moment ago (the live test before this one) keeps its port busy for
@@ -311,7 +320,7 @@ final class LiveModelServer {
         await manager.ensureRunning()
         // The address the app itself would use for these questions
         let (status, runningPort, address) = await MainActor.run {
-            let own = manager.isServing ? (port: manager.port, apiKey: manager.apiKey) : nil
+            let own = manager.isServing ? LlamaNextWordScorer.Endpoint(port: manager.port, apiKey: manager.apiKey) : nil
             return (manager.state.statusText, manager.port, asksAboutWords ? manager.wordJudgeEndpoint : own)
         }
         guard let address, runningPort == port, address.port == port else {
@@ -320,7 +329,7 @@ final class LiveModelServer {
         }
         return LiveModelServer(
             manager: manager,
-            endpoint: LlamaNextWordScorer.Endpoint(port: address.port, apiKey: address.apiKey),
+            endpoint: address,
             modelName: (modelPath as NSString).lastPathComponent
         )
     }

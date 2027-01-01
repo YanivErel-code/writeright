@@ -15,12 +15,12 @@ public enum PlaygroundSamples {
 /// tested here is what runs in the app.
 ///
 ///   1. The text is trimmed. Fewer than four characters: nothing.
-///   2. For Apple Intelligence and for the bundled model the instant typo fixer goes over the
+///   2. For Apple Intelligence and for the 270M model the instant typo fixer goes over the
 ///      text first. The larger measured model (`MeasuredModel`) and any other local model get the
 ///      text as it was typed.
 ///   3. A text with nothing to proofread (`GrammarGuard.hasSomethingToProofread`) is not sent:
 ///      neither when the text as typed has nothing, nor when what the typo fixer made of it has.
-///   4. The model is asked: a measured model, the bundled one and Apple Intelligence without
+///   4. The model is asked: a model trained for WriteRight and Apple Intelligence without
 ///      examples, any other model with them. A reply that was cut off or is not a corrected version of the text is
 ///      thrown away (`usableText`).
 ///   5. What is about to be offered (the reply; where the typo fixer went first its text when
@@ -39,16 +39,17 @@ public enum GrammarProofreader {
         case appleIntelligence
         /// A model that was trained for WriteRight and measured, whatever its file is called.
         case measuredModel(MeasuredModel)
-        /// The fine-tuned model that comes with the app, in a version that was not measured.
+        /// The 270M model that came with the app up to 1.3.6, in a version that was not measured.
         case bundledModel
+        /// The model that comes with the app now, in a version that was not measured. It is asked in the
+        /// way it was trained for (told what to do, it repeats the instructions), and the check lets it
+        /// do no more than a model nothing is known about.
+        case unmeasuredReader
         /// Any other local model file.
         case otherModel(GrammarGuard.Latitude)
 
-        /// The file name of the bundled model starts with this.
-        public static let bundledModelName = "writeright-gemma3-270m-gec"
-
         /// The engine for a local model file. `paths`: the file the server runs, and the one the
-        /// settings name (the bundled model is recognised by either).
+        /// settings name (the 270M model is recognised by either).
         public static func localModel(served: String, chosen: String) -> Engine {
             localModel(served: served, chosen: chosen, measured: MeasuredModel.recognise(atPath: served))
         }
@@ -56,7 +57,8 @@ public enum GrammarProofreader {
         /// The same with what was found out when the server was started (`LlamaServerManager.measuredModel`).
         public static func localModel(served: String, chosen: String, measured: MeasuredModel?) -> Engine {
             if let measured { return .measuredModel(measured) }
-            let isBundled = [served, chosen].contains { $0.lowercased().contains(bundledModelName) }
+            if MeasuredModel.reader.isNamed(in: served) { return .unmeasuredReader }
+            let isBundled = [served, chosen].contains { MeasuredModel.small.isNamed(in: $0) }
             return isBundled ? .bundledModel : .otherModel(GrammarGuard.Latitude.forModel(atPath: served))
         }
 
@@ -65,7 +67,7 @@ public enum GrammarProofreader {
             switch self {
             case .appleIntelligence, .bundledModel, .measuredModel(.small): return true
             // The larger one repairs more by itself, and the typo fixer's rare mistakes stay out
-            case .otherModel, .measuredModel(.larger), .measuredModel(.reader): return false
+            case .otherModel, .measuredModel(.larger), .measuredModel(.reader), .unmeasuredReader: return false
             }
         }
 
@@ -78,7 +80,7 @@ public enum GrammarProofreader {
 
         /// The model is sent the text and nothing around it: no instructions, no tags, no examples. The
         /// chat template in its file does the rest. It is also asked how sure it was of every word.
-        public var asksPlainly: Bool { self == .measuredModel(.reader) }
+        public var asksPlainly: Bool { self == .measuredModel(.reader) || self == .unmeasuredReader }
 
         /// A word the typo fixer changed that may be two words without their space ("oftea") goes to
         /// the model as it was typed: the fixer only knows words, and makes "often" of it.
@@ -95,7 +97,7 @@ public enum GrammarProofreader {
         /// How much the check lets the model change.
         public var latitude: GrammarGuard.Latitude {
             switch self {
-            case .appleIntelligence, .bundledModel: return .strict
+            case .appleIntelligence, .bundledModel, .unmeasuredReader: return .strict
             case .otherModel(let latitude): return latitude
             case .measuredModel(.larger): return .measuredLarger
             case .measuredModel(.small): return .measuredSmall

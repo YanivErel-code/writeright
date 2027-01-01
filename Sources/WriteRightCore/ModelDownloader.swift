@@ -12,6 +12,8 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
     /// running as the user, so "whatever the URL serves today" is not good enough.
     public let sizeBytes: Int64
     public let sha256: String
+    /// Whose work it is and under which terms, in one sentence.
+    public let terms: String
 
     public init(
         id: String,
@@ -20,7 +22,8 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
         url: URL,
         approxSizeMB: Int,
         sizeBytes: Int64,
-        sha256: String
+        sha256: String,
+        terms: String = ""
     ) {
         self.id = id
         self.displayName = displayName
@@ -29,13 +32,19 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
         self.approxSizeMB = approxSizeMB
         self.sizeBytes = sizeBytes
         self.sha256 = sha256
+        self.terms = terms
+    }
+
+    /// Where it comes from, for somebody who is about to download it.
+    public var source: String {
+        "\(approxSizeMB) MB from \(url.host ?? "github.com"), checked before it is installed. \(terms)"
     }
 }
 
 @MainActor
 public final class ModelDownloader: NSObject, ObservableObject {
-    /// The larger model trained for WriteRight (`MeasuredModel.larger`): what a Lite copy starts with,
-    /// and what the full app offers in Settings.
+    /// The larger model trained for WriteRight (`MeasuredModel.larger`): what a Lite copy started with up
+    /// to 1.3.6, and what the full app offered in Settings. Whether it still is: `LargerModelPlan`.
     nonisolated public static let largerModel = DownloadableModelSpec(
         id: "writeright-gemma3-1b-gec-1",
         displayName: "WriteRight Gemma 3 1B (769 MB)",
@@ -44,8 +53,33 @@ public final class ModelDownloader: NSObject, ObservableObject {
         url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/model-1b-1/writeright-gemma3-1b-gec-Q4_K_M.gguf")!,
         approxSizeMB: 769,
         sizeBytes: 806_064_992,
-        sha256: "80fc2f5aed900fa28cf31223b2054f245d59a90dace99f30e67978bd7a5b6849"
+        sha256: "80fc2f5aed900fa28cf31223b2054f245d59a90dace99f30e67978bd7a5b6849",
+        terms: "It is a version of Google's Gemma trained for WriteRight, provided under the Gemma Terms of Use (gemma.ai/resources/terms)."
     )
+
+    /// The model that comes with the full app (`MeasuredModel.reader`), as a download for a Lite copy. Nil
+    /// until its numbers are entered (`scripts/enter_model.sh`).
+    nonisolated public static let readerModel = readerModel(
+        mark: MeasuredModel.marks[.reader]?.last, sha256: MeasuredModel.wholeFile[.reader]
+    )
+
+    nonisolated static func readerModel(mark: MeasuredModel.Mark?, sha256: String?) -> DownloadableModelSpec? {
+        guard let mark, let sha256 else { return nil }
+        let megabytes = Int((Double(mark.bytes) / 1_048_576).rounded())
+        return DownloadableModelSpec(
+            id: "writeright-qwen3-0.6b-gec-1",
+            displayName: "\(readerName) (\(megabytes) MB)",
+            filename: readerFilename,
+            url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/model-reader-1/\(readerFilename)")!,
+            approxSizeMB: megabytes,
+            sizeBytes: mark.bytes,
+            sha256: sha256,
+            terms: "It is a version of Qwen3 by Alibaba Cloud trained for WriteRight, provided under the Apache License 2.0 (apache.org/licenses/LICENSE-2.0)."
+        )
+    }
+
+    nonisolated static let readerName = "WriteRight Qwen3 0.6B"
+    nonisolated static let readerFilename = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
 
     @Published public private(set) var isDownloading: Bool = false
     @Published public private(set) var progress: Double = 0
@@ -114,7 +148,7 @@ public final class ModelDownloader: NSObject, ObservableObject {
         return "Downloading \(name): \(Int(downloadedMB)) of \(Int(totalMB)) MB"
     }
 
-    public func download(_ spec: DownloadableModelSpec = ModelDownloader.largerModel) async -> String? {
+    public func download(_ spec: DownloadableModelSpec) async -> String? {
         let dir = modelsDirectory
         let fm = FileManager.default
         try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)

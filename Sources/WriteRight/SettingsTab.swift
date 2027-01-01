@@ -142,18 +142,19 @@ struct SettingsTab: View {
                     }
                 }
 
-                let larger = ModelDownloader.largerModel
-                let hasLargerModel = availableModels.contains { ($0 as NSString).lastPathComponent == larger.filename }
-                if !downloader.isDownloading && !hasLargerModel {
+                if !downloader.isDownloading,
+                   let row = LargerModelPlan.current.row(chosen: settings.modelPath, available: availableModels)
+                {
                     LabeledContent {
-                        Button("Download") { downloadLargerModel() }
+                        Button(row.buttonTitle) {
+                            switch row.action {
+                            case .download(let spec): download(spec)
+                            case .use(let path): settings.modelPath = path // the list above does the rest
+                            }
+                        }
                     } label: {
-                        // Compared only with the model that comes with the full app: a Lite copy
-                        // starts with none, and an older one has Google's own of the same size.
-                        let hasSmallModel = availableModels.contains { $0.localizedCaseInsensitiveContains("writeright-gemma3-270m") }
-                        Text(hasSmallModel ? "Larger model" : "Model trained for WriteRight")
-                        Text((hasSmallModel ? "Finds more mistakes, and takes about twice as long for each check. " : "")
-                             + "\(larger.approxSizeMB) MB from \(larger.url.host ?? "github.com"), checked before it is installed. It is a version of Google's Gemma, provided under the Gemma Terms of Use (gemma.ai/resources/terms).")
+                        Text(row.title)
+                        Text(row.text)
                     }
                 }
             }
@@ -192,9 +193,9 @@ struct SettingsTab: View {
         }
     }
 
-    private func downloadLargerModel() {
+    private func download(_ spec: DownloadableModelSpec) {
         Task {
-            if let path = await downloader.download(ModelDownloader.largerModel) {
+            if let path = await downloader.download(spec) {
                 availableModels = AppSettings.availableModels()
                 // Still the local engine? Then use the new model now. After a switch
                 // to Apple Intelligence it is only kept for later.

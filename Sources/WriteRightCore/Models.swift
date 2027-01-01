@@ -382,10 +382,10 @@ public final class AppSettings: ObservableObject {
     public static let defaultServerPort = 18495
 
     /// Looks for a bundled fine-tuned WriteRight GGUF inside `WriteRight.app/Contents/Resources/`.
-    public static func bundledModelPath() -> String? {
-        guard let resURL = Bundle.main.resourceURL else { return nil }
-        let fm = FileManager.default
-        guard let entries = try? fm.contentsOfDirectory(atPath: resURL.path) else { return nil }
+    public static func bundledModelPath() -> String? { bundledModelPath(in: Bundle.main.resourceURL?.path) }
+
+    static func bundledModelPath(in resources: String?) -> String? {
+        guard let resources, let entries = try? FileManager.default.contentsOfDirectory(atPath: resources) else { return nil }
         let preferred = entries
             .filter { $0.hasSuffix(".gguf") && !($0.hasPrefix("mmproj-") || $0.hasPrefix("mtp-") || $0.contains("-lora")) }
             .sorted { lhs, rhs in
@@ -394,31 +394,32 @@ public final class AppSettings: ObservableObject {
                 return lPref < rPref
             }
         guard let first = preferred.first else { return nil }
-        return resURL.appendingPathComponent(first).path
+        return (resources as NSString).appendingPathComponent(first)
     }
 
-    /// Resolves the best default GGUF model path:
-    /// 1) Bundled WriteRight fine-tuned 270M GGUF inside `.app/Contents/Resources/`
-    /// 2) Fine-tuned `writeright-gemma3-270m-gec` in `~/Library/Application Support/WriteRight/models`
-    /// 3) The larger fine-tuned model, then Google's own `gemma-3-1b-it` (which Lite copies up to
-    ///    1.3.5 downloaded), in the same folder
+    /// The best model on this Mac: the one inside the app, else the first of the models folder in the
+    /// order of `availableModels`. Without any, the place where a download would put one.
     public static var defaultModelPath: String {
-        if let bundled = bundledModelPath(), FileManager.default.fileExists(atPath: bundled) {
-            return bundled
+        defaultModelPath(resources: Bundle.main.resourceURL?.path, models: appSupportModelsDirectory)
+    }
+
+    static func defaultModelPath(resources: String?, models: String) -> String {
+        bundledModelPath(in: resources)
+            ?? availableModels(inFolders: [resources, models].compactMap { $0 }).first { FileManager.default.fileExists(atPath: $0) }
+            ?? (models as NSString).appendingPathComponent(LargerModelPlan.current.liteModel.filename)
+    }
+
+    /// The model a start begins with: the one the settings name, as long as its file is in one of the
+    /// two places a model is taken from, and else the best one there. The second is the way of a full copy
+    /// that was updated to a version with another model inside: the old file went with the old app.
+    static func modelPath(stored: String?, resources: String?, models: String) -> String {
+        if let stored, stored.hasPrefix(models) || (resources.map { stored.hasPrefix($0) } ?? false),
+           FileManager.default.fileExists(atPath: stored),
+           availableModels(inFolders: [resources, models].compactMap { $0 }).contains(stored)
+        {
+            return stored
         }
-        let all = availableModels()
-        if let fineTuned = all.first(where: { $0.localizedCaseInsensitiveContains("writeright-gemma3-270m") && FileManager.default.fileExists(atPath: $0) }) {
-            return fineTuned
-        }
-        for name in ["writeright-gemma3-1b", "gemma-3-1b"] {
-            if let model = all.first(where: { $0.localizedCaseInsensitiveContains(name) && FileManager.default.fileExists(atPath: $0) }) {
-                return model
-            }
-        }
-        if let existing = all.first(where: { FileManager.default.fileExists(atPath: $0) }) {
-            return existing
-        }
-        return (appSupportModelsDirectory as NSString).appendingPathComponent(ModelDownloader.largerModel.filename)
+        return defaultModelPath(resources: resources, models: models)
     }
 
     public static let defaultPersonalDictionary: Set<String> = [
@@ -545,16 +546,10 @@ public final class AppSettings: ObservableObject {
         self.engineMode = GrammarEngineMode(rawValue: rawMode) ?? .localGGUF
         self.localServerPort = defaults.object(forKey: Keys.localServerPort) as? Int ?? Self.defaultServerPort
 
-        let allowedModels = Set(Self.availableModels())
-        if let storedPath = defaults.string(forKey: Keys.modelPath),
-           (storedPath.hasPrefix(Self.appSupportModelsDirectory) || (Bundle.main.resourceURL.map { storedPath.hasPrefix($0.path) } ?? false)),
-           FileManager.default.fileExists(atPath: storedPath),
-           allowedModels.contains(storedPath)
-        {
-            self.modelPath = storedPath
-        } else {
-            self.modelPath = Self.defaultModelPath
-        }
+        self.modelPath = Self.modelPath(
+            stored: defaults.string(forKey: Keys.modelPath),
+            resources: Bundle.main.resourceURL?.path, models: Self.appSupportModelsDirectory
+        )
 
         var ignored = Set(defaults.stringArray(forKey: Keys.ignoredApps) ?? [])
         if defaults.integer(forKey: Keys.ignoredAppsSeedVersion) < 1 {
@@ -672,17 +667,12 @@ public final class AppSettings: ObservableObject {
     }
 
     public static func availableModels(in directory: String? = nil) -> [String] {
-        let fm = FileManager.default
-        var dirs: [String] = []
-        if let directory {
-            dirs.append(directory)
-        } else {
-            if let resDir = Bundle.main.resourceURL?.path {
-                dirs.append(resDir)
-            }
-            dirs.append(appSupportModelsDirectory)
-        }
+        availableModels(inFolders: directory.map { [$0] } ?? [Bundle.main.resourceURL?.path, appSupportModelsDirectory].compactMap { $0 })
+    }
 
+    /// A file name that is in two folders counts for the first one.
+    static func availableModels(inFolders dirs: [String]) -> [String] {
+        let fm = FileManager.default
         var seenFilenames: Set<String> = []
         var found: [String] = []
         for dir in dirs {
@@ -699,15 +689,15 @@ public final class AppSettings: ObservableObject {
             }
         }
 
-        // The fine-tuned models of WriteRight first, then Google's Gemma 3 1B, then others
+        // The models trained for WriteRight first, then Google's Gemma 3 1B (which Lite copies up to
+        // 1.3.5 downloaded), then others
         found.sort { a, b in
             func rank(_ p: String) -> Int {
                 let low = p.lowercased()
-                if low.contains("writeright-gemma3-270m") { return 0 }
-                if low.contains("writeright-gemma3-1b") { return 1 }
-                if low.contains("gemma-3-1b") { return 2 }
-                if low.contains("gemma-4-e4b") { return 3 }
-                return 4
+                for (place, model) in [MeasuredModel.reader, .small, .larger].enumerated() where model.isNamed(in: p) { return place }
+                if low.contains("gemma-3-1b") { return 3 }
+                if low.contains("gemma-4-e4b") { return 4 }
+                return 5
             }
             let ra = rank(a), rb = rank(b)
             return ra != rb ? ra < rb : a < b
@@ -719,11 +709,14 @@ public final class AppSettings: ObservableObject {
     public static func displayName(forModelPath path: String) -> String {
         let file = (path as NSString).lastPathComponent
         let low = file.lowercased()
-        if low.contains("writeright-gemma3-270m") {
+        if MeasuredModel.reader.isNamed(in: path) {
+            return ModelDownloader.readerModel?.displayName ?? ModelDownloader.readerName
+        }
+        if MeasuredModel.small.isNamed(in: path) {
             let quant = low.contains("q8_0") ? "278 MB" : "241 MB"
             return "WriteRight Gemma 3 270M GEC (\(quant))"
         }
-        if low.contains("writeright-gemma3-1b") {
+        if MeasuredModel.larger.isNamed(in: path) {
             return ModelDownloader.largerModel.displayName
         }
         if low.contains("gemma-3-1b") {

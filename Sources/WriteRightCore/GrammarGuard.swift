@@ -71,7 +71,7 @@ public enum GrammarGuard {
 
     /// How much a model may change. The rules that stop damage are the same for both.
     public enum Latitude: String, Sendable {
-        /// For a model that does not read the sentence: the bundled 270M model, and any model
+        /// For a model that does not read the sentence: an earlier bundled model, and any model
         /// nothing is known about.
         case strict
         /// For a larger model: a correctly spelt word may also become a word one likely slip away,
@@ -80,7 +80,7 @@ public enum GrammarGuard {
         /// For the larger model that was trained for WriteRight and measured (`MeasuredModel.larger`):
         /// every kind of change it was counted to be right in, see GrammarGuardMeasured.swift.
         case measuredLarger = "measured-larger"
-        /// The same for the small one that comes with the app (`MeasuredModel.small`): fewer kinds.
+        /// The same for the small one (`MeasuredModel.small`): fewer kinds.
         case measuredSmall = "measured-small"
         /// For the model that says how sure it was of each word (`MeasuredModel.reader`): its own
         /// confidence decides, behind a shield, see GrammarGuardConfidence.swift. Without a confidence
@@ -91,9 +91,9 @@ public enum GrammarGuard {
         public static let bytesOfALargerModel: UInt64 = 1_000_000_000
 
         /// The latitude for a local model file: wide from one gigabyte up, strict below it and
-        /// for the bundled fine-tuned model whatever its size.
+        /// for the models that come or came with the app, whatever their size.
         public static func forModel(atPath path: String) -> Latitude {
-            if path.lowercased().contains("writeright-gemma3-270m") { return .strict }
+            if MeasuredModel.small.isNamed(in: path) || MeasuredModel.reader.isNamed(in: path) { return .strict }
             let attributes = try? FileManager.default.attributesOfItem(atPath: path)
             let size = (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
             return size >= bytesOfALargerModel ? .wide : .strict
@@ -1738,7 +1738,7 @@ public enum GrammarGuard {
 
     /// The text with "it's" where "its" stands in front of a word that says whose something is
     /// ("its his bike", "its ours"). Nothing belongs to "it" and to somebody else at once, so
-    /// there is no second reading. The bundled model does not make this repair: it leaves the
+    /// there is no second reading. The 270M model does not make this repair: it leaves the
     /// apostrophe out and exchanges "his" for "my" instead.
     public static func withCertainApostrophes(_ text: String) -> String {
         guard text.range(of: "its", options: .caseInsensitive) != nil else { return text }

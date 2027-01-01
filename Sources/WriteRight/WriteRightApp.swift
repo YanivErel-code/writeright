@@ -111,7 +111,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     }
 
     private func askWhetherToDownloadModel() -> Bool {
-        let spec = ModelDownloader.largerModel
+        let spec = LargerModelPlan.current.liteModel
         let alert = NSAlert()
         alert.messageText = "Download the language model?"
         alert.informativeText = """
@@ -119,7 +119,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         from \(spec.url.host ?? "github.com") now. Apart from its own updates, this is the only thing \
         WriteRight downloads; nothing you type ever leaves this Mac.
 
-        The model is a version of Google's Gemma trained for WriteRight, provided under the Gemma Terms of Use (gemma.ai/resources/terms).
+        \(spec.terms)
 
         You can also choose Apple Intelligence in Settings instead, or download later from Settings.
         """

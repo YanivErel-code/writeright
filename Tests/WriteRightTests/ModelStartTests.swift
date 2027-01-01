@@ -174,7 +174,7 @@ final class ModelStartTests: XCTestCase {
         }
         await stand.manager.ensureRunning()
         XCTAssertEqual(stand.manager.measuredModel, .small)
-        XCTAssertNotNil(stand.manager.wordJudgeEndpoint, "the small one, though its file has another name")
+        XCTAssertEqual(stand.manager.wordJudgeEndpoint?.asking, .plain, "the small one, though its file has another name")
         XCTAssertTrue(stand.starts[0].contains("--spec-type"), "started as the model it is: \(stand.starts)")
         stand.manager.recognise = { _ in .larger }
         await stand.manager.ensureRunning()
@@ -183,6 +183,10 @@ final class ModelStartTests: XCTestCase {
         await stand.manager.ensureRunning()
         XCTAssertEqual(stand.manager.measuredModel, .larger)
         XCTAssertNil(stand.manager.wordJudgeEndpoint)
+        stand.manager.recognise = { _ in .reader }
+        stand.manager.stop()
+        await stand.manager.ensureRunning()
+        XCTAssertEqual(stand.manager.wordJudgeEndpoint?.asking, .inReply)
     }
 
     @MainActor

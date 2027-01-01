@@ -14,11 +14,25 @@ import Synchronization
 public enum MeasuredModel: String, CaseIterable, Sendable {
     /// The 1B model. It reads the text as it was typed.
     case larger
-    /// The 270M model. The instant typo fixer goes over the text first.
+    /// The 270M model, which came with the app up to 1.3.6. The instant typo fixer goes over the text first.
     case small
-    /// The model of the next generation. It is given the text as it was typed and nothing else, and
+    /// The 0.6B model that comes with the app from 1.3.7 on. It is given the text as it was typed and nothing else, and
     /// says how sure it was of every word; the check goes by that (`GrammarGuard.Latitude.byConfidence`).
     case reader
+
+    /// What the names of its files begin with. Enough to put a file in its place in a list and to say
+    /// what it claims to be; how far its suggestions are trusted never depends on it.
+    var fileName: String {
+        switch self {
+        case .larger: return "writeright-gemma3-1b-gec"
+        case .small: return "writeright-gemma3-270m-gec"
+        case .reader: return "writeright-qwen3-0.6b-gec"
+        }
+    }
+
+    func isNamed(in path: String) -> Bool {
+        (path as NSString).lastPathComponent.lowercased().contains(fileName)
+    }
 
     struct Mark: Equatable, Sendable {
         let bytes: Int64
@@ -26,17 +40,17 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
     }
 
     /// The files that were measured. A new training gets a new line here after it was measured; until
-    /// then it is treated like any other model.
+    /// then it is treated like any other model. `scripts/enter_model.sh` writes the lines of `reader`,
+    /// here and in `wholeFile`; nothing else in the repository holds its size or a checksum of it.
     static let marks: [MeasuredModel: [Mark]] = [
         .larger: [Mark(bytes: 806_064_992, samples: "d87d55527acb23c4aa7be4ba493b8ef4d89ba1a1648f35d469f582d006e0c28e")],
         .small: [Mark(bytes: 253_119_616, samples: "bcf1badbb1ecf75f9f8f2dad0126ef33c4c3abe3dd2f7d628a28f9f4942a4f68")],
-        // Still being trained: no file is taken for it until one was measured
-        .reader: [],
+        .reader: [
+        ],
     ]
 
     /// SHA-256 over the whole of the newest file of each: the one that is packed into WriteRight.dmg
-    /// (`scripts/package_dmg.sh` takes no other) and the one that is downloaded (`ModelDownloader`).
-    /// (`reader` has no line yet: there is no file of it to pack or to download.)
+    /// (`scripts/package_dmg.sh` takes no other) and those that are downloaded (`ModelDownloader`).
     static let wholeFile: [MeasuredModel: String] = [
         .larger: "80fc2f5aed900fa28cf31223b2054f245d59a90dace99f30e67978bd7a5b6849",
         .small: "40e934d11af44ee92b8c4033a7cfdea013cb6d8f8599a616de6b2d1f7c94fb68",

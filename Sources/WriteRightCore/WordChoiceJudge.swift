@@ -51,12 +51,45 @@ public struct NextWordScore: Equatable, Sendable {
     }
 }
 
+/// How a model is asked which word comes next, and how far ahead of the others a word has to be before
+/// it is believed. Both were chosen by measuring (`TypoContextBenchmarkTests`), for each model by itself:
+/// one that is asked in another's way is not wrong more often, but hardly ever sure.
+public struct WordAsking: Hashable, Sendable {
+    /// Stands in front of the sentence.
+    public let opening: String
+    /// Natural-log units: 7 is about 1,100 times as probable as every other word, 4 about 55 times.
+    public let sureMargin: Double
+    public let likelyMargin: Double
+
+    public init(opening: String, sureMargin: Double, likelyMargin: Double) {
+        self.opening = opening
+        self.sureMargin = sureMargin
+        self.likelyMargin = likelyMargin
+    }
+
+    /// The small model: it goes on with the sentence as it stands, without any format around it.
+    public static let plain = WordAsking(opening: "", sureMargin: 7, likelyMargin: 4)
+
+    /// The reader (`MeasuredModel.reader`): the sentence is the beginning of its reply to an empty message,
+    /// in the format of the chat template in its file. In a reply it writes right text, and so the word
+    /// that is right here comes first. The bare sentence leaves it in doubt: of the 430 words of
+    /// TypoContextBenchmarkTests it then settled 203, and 286 so, both with one wrong. Shown the typed word
+    /// as well it goes by the letters and not by the sentence, and makes "flight" of "they got into a flght".
+    /// The margins were set so that it makes no more wrong changes than the small model does.
+    public static let inReply = WordAsking(
+        opening: "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n", sureMargin: 5, likelyMargin: 3
+    )
+}
+
 /// The two questions `ModelWordJudge` asks a language model. Both return nil when there is no
 /// answer by `deadline`; neither may block longer than that or throw.
 public protocol NextWordScoring: AnyObject {
     /// False when there is no model to ask right now (not started, busy with something else).
     /// Then nothing is sent and nobody waits.
     var isReady: Bool { get }
+
+    /// The way of the model that is asked now.
+    var asking: WordAsking { get }
 
     /// One score for every candidate, in the order given, for the next word after `textBefore`.
     func firstTokenScores(
@@ -74,16 +107,19 @@ public protocol NextWordScoring: AnyObject {
     ) -> Double?
 }
 
+extension NextWordScoring {
+    public var asking: WordAsking { .plain }
+}
+
 /// Decides between equally close words with a local language model used as a plain next-word
 /// model: which candidate is most probable after the sentence so far, and by how much.
 ///
-/// The rule was chosen from measurements on the model the app ships (see `Tests/.../Fixtures` and
+/// The rule was chosen from measurements on the models the app ships (see `Tests/.../Fixtures` and
 /// the changelog of 1.3.1); a wrong silent change counts far more than a missed one:
 /// - at least `minimumWordsInFront` words of the same sentence stand in front of the word;
 /// - the most probable candidate is a word the model writes as a single token (a common word);
-/// - it is at least `sureMargin` (natural-log units; 7 is about 1,100 times) more probable than
-///   every other candidate: `.sure`. With a lead of at least `likelyMargin` (4 is about 55 times)
-///   it is `.likely`, which the fixer accepts only together with the spell checker's own first
+/// - it is at least the model's `WordAsking.sureMargin` more probable than every other candidate:
+///   `.sure`. With a lead of at least its `likelyMargin` it is `.likely`, which the fixer accepts only together with the spell checker's own first
 ///   guess. A candidate of several tokens is first compared by its first token, which can only
 ///   overstate it; only when that is not enough is its real probability asked for, at most
 ///   `maximumFollowUps` extra requests, the most probable first. When rivals are left after
@@ -92,8 +128,6 @@ public protocol NextWordScoring: AnyObject {
 /// not come within `timeLimit` is `.gaveUp`.
 public final class ModelWordJudge: WordChoiceJudge {
     public static let minimumWordsInFront = 3
-    public static let sureMargin = 7.0
-    public static let likelyMargin = 4.0
     public static let maximumFollowUps = 3
     /// The longest a key press may wait for the model, for all requests of one decision together.
     public static let defaultTimeLimit: TimeInterval = 0.08
@@ -132,7 +166,7 @@ public final class ModelWordJudge: WordChoiceJudge {
             return failed()
         }
         var answerMissing = false
-        let verdict = Self.verdict(scores: scores) { word in
+        let verdict = Self.verdict(scores: scores, asking: scorer.asking) { word in
             let rest = scorer.restOfWordLogProbability(of: word, after: textBefore, deadline: deadline)
             if rest == nil { answerMissing = true }
             return rest
@@ -155,8 +189,10 @@ public final class ModelWordJudge: WordChoiceJudge {
     /// it too close to the leader. Returns `.unavailable` when such an answer is needed and missing.
     public static func verdict(
         scores: [NextWordScore],
+        asking: WordAsking = .plain,
         restOfWord: (String) -> Double?
     ) -> WordChoiceVerdict {
+        let sureMargin = asking.sureMargin, likelyMargin = asking.likelyMargin
         let usable = scores.filter { !$0.firstTokenLogProbability.isNaN }
         guard usable.count == scores.count, scores.count >= 2 else { return .notSure }
 
@@ -175,8 +211,8 @@ public final class ModelWordJudge: WordChoiceJudge {
         var followUps = 0
         for rival in longer {
             // Its first token is an upper bound for the word. A rival this far behind cannot
-            // change the answer any more, and neither can the ones after it: seven for an answer
-            // that is still "sure", four once it can be "likely" at best.
+            // change the answer any more, and neither can the ones after it: the wide margin for an
+            // answer that is still "sure", the narrow one once it can be "likely" at best.
             let decisive = lead >= sureMargin ? sureMargin : likelyMargin
             if leader.firstTokenLogProbability - rival.firstTokenLogProbability >= decisive { break }
             let needed = max(1, rival.tokenCount - 1)

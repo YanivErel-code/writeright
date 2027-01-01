@@ -16,6 +16,17 @@ APP_BUILD="${WRITERIGHT_BUILD:-12}"
 # inside the app was built for a newer macOS (scripts/check_min_macos.sh).
 MIN_MACOS="${WRITERIGHT_MIN_MACOS:-26.0}"
 
+# The model in WriteRight.dmg. The app trusts the models trained for it by what is in the file, so an
+# older or a newer file would work, but less well, and nobody would notice: only the one whose checksum
+# is entered in Sources/WriteRightCore/MeasuredModel.swift is packed (scripts/enter_model.sh enters it), and
+# before one is entered nothing is built, the Lite app neither: it has to know which file to download.
+# WRITERIGHT_ANY_MODEL=1 is for tests: it packs any file, under the name that file has.
+BUNDLE_MODEL_NAME="writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+BUNDLE_MODEL_SHA256=""
+if [[ "${WRITERIGHT_ANY_MODEL:-0}" != "1" ]]; then
+  BUNDLE_MODEL_SHA256="$("${ROOT_DIR}/scripts/enter_model.sh" --checksum)" || exit 1
+fi
+
 # In-app updates. The two apps read different feeds, so each is updated with its own kind:
 #   WriteRight.dmg       -> ${UPDATE_FEED_BASE}/appcast.xml
 #   WriteRight-Lite.dmg  -> ${UPDATE_FEED_BASE}/appcast-lite.xml
@@ -112,20 +123,9 @@ sign_app_bundle() {
   fi
 }
 
-# The model in WriteRight.dmg. The app trusts the models trained for it by what is in the file
-# (Sources/WriteRightCore/MeasuredModel.swift, which names the same checksum), so an older or a newer
-# file would work, but less well, and nobody would notice. WRITERIGHT_ANY_MODEL=1 packs another one.
-BUNDLE_MODEL_SHA256="40e934d11af44ee92b8c4033a7cfdea013cb6d8f8599a616de6b2d1f7c94fb68"
 BUNDLE_MODEL="${1:-${WRITERIGHT_BUNDLE_MODEL:-}}"
-if [[ -z "$BUNDLE_MODEL" ]]; then
-  for candidate in \
-    "$HOME/Library/Application Support/WriteRight/models/writeright-gemma3-270m-gec-Q4_K_M.gguf" \
-    "$HOME/Library/Application Support/WriteRight/models/writeright-gemma3-270m-gec-Q8_0.gguf"; do
-    if [[ -f "$candidate" ]]; then
-      BUNDLE_MODEL="$candidate"
-      break
-    fi
-  done
+if [[ -z "$BUNDLE_MODEL" && -f "$HOME/Library/Application Support/WriteRight/models/${BUNDLE_MODEL_NAME}" ]]; then
+  BUNDLE_MODEL="$HOME/Library/Application Support/WriteRight/models/${BUNDLE_MODEL_NAME}"
 fi
 if [[ -n "$BUNDLE_MODEL" && "${WRITERIGHT_LITE_ONLY:-0}" != "1" && "${WRITERIGHT_ANY_MODEL:-0}" != "1" ]]; then
   if [[ ! -f "$BUNDLE_MODEL" ]]; then
@@ -239,9 +239,10 @@ assemble_app() {
     cp "${ROOT_DIR}/.build/artifacts/sparkle/Sparkle/LICENSE" "${APP_OUT}/Contents/Resources/Sparkle-LICENSE.txt"
   fi
   cp "$ICNS_PATH" "${APP_OUT}/Contents/Resources/AppIcon.icns"
-  # Licence and notice files are required in every distributed build: the Gemma Terms of Use
-  # (Section 3.1) and the MIT licences of the bundled runtime all require them.
-  for required in LICENSE NOTICE licenses/GEMMA_TERMS_OF_USE.txt; do
+  # Licence and notice files are required in every distributed build: the Apache License of the model
+  # (section 4), the Gemma Terms of Use (section 3.1) of the earlier ones, which the app still works
+  # with, and the MIT licences of the bundled runtime all require them.
+  for required in LICENSE NOTICE MODEL.md licenses/QWEN3_LICENSE.txt licenses/GEMMA_TERMS_OF_USE.txt; do
     if [[ ! -f "${ROOT_DIR}/${required}" ]]; then
       echo "ERROR: ${required} is missing; refusing to build a distributable app without it." >&2
       exit 1
@@ -249,6 +250,7 @@ assemble_app() {
   done
   cp "${ROOT_DIR}/LICENSE" "${APP_OUT}/Contents/Resources/LICENSE"
   cp "${ROOT_DIR}/NOTICE" "${APP_OUT}/Contents/Resources/NOTICE"
+  cp "${ROOT_DIR}/MODEL.md" "${APP_OUT}/Contents/Resources/MODEL.md"
   mkdir -p "${APP_OUT}/Contents/Resources/licenses"
   cp "${ROOT_DIR}/licenses/"*.txt "${APP_OUT}/Contents/Resources/licenses/"
   if [[ -f "${APP_OUT}/Contents/Resources/Sparkle-LICENSE.txt" ]]; then
@@ -257,8 +259,11 @@ assemble_app() {
   fi
 
   if [[ -n "$MODEL_TO_EMBED" && -f "$MODEL_TO_EMBED" ]]; then
-    echo "    Embedding model $(basename "$MODEL_TO_EMBED")..."
-    cp "$MODEL_TO_EMBED" "${APP_OUT}/Contents/Resources/$(basename "$MODEL_TO_EMBED")"
+    # The checked file under the name the app knows, whatever it is called on this Mac
+    local MODEL_NAME="$BUNDLE_MODEL_NAME"
+    [[ -n "$BUNDLE_MODEL_SHA256" ]] || MODEL_NAME="$(basename "$MODEL_TO_EMBED")"
+    echo "    Embedding model ${MODEL_NAME}..."
+    cp "$MODEL_TO_EMBED" "${APP_OUT}/Contents/Resources/${MODEL_NAME}"
   fi
 
   cat > "${APP_OUT}/Contents/Info.plist" <<PLIST
@@ -487,7 +492,7 @@ elif [[ -n "$BUNDLE_MODEL" && -f "$BUNDLE_MODEL" ]]; then
   create_dmg "$FULL_APP" "${DIST_DIR}/WriteRight.dmg" "WriteRight"
   APP_TO_INSTALL="$FULL_APP"
 else
-  echo "==> Note: No fine-tuned 270M GGUF found yet; skipping offline bundle DMG and installing Lite app."
+  echo "==> Note: No ${BUNDLE_MODEL_NAME} found; skipping offline bundle DMG and installing Lite app."
   APP_TO_INSTALL="$LITE_APP"
 fi
 

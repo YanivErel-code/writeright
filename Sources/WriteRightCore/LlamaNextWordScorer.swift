@@ -2,8 +2,8 @@ import Foundation
 
 /// Asks the app's own llama.cpp server how probable each candidate is as the next word.
 ///
-/// The model is used as a plain language model: the prompt is the sentence so far, with no chat
-/// format and no instructions, and exactly one token is evaluated. Nothing is generated for the
+/// The model is used as a plain language model: the prompt is the sentence so far, without
+/// instructions (`WordAsking` says what stands in front of it), and exactly one token is evaluated. Nothing is generated for the
 /// user, and nothing is kept: the sentence lives in the request and in the server's working memory
 /// like any proofread sentence.
 ///
@@ -15,10 +15,13 @@ public final class LlamaNextWordScorer: NextWordScoring {
     public struct Endpoint: Equatable, Sendable {
         public let port: Int
         public let apiKey: String
+        /// How the model on that server is asked.
+        public let asking: WordAsking
 
-        public init(port: Int, apiKey: String) {
+        public init(port: Int, apiKey: String, asking: WordAsking = .plain) {
             self.port = port
             self.apiKey = apiKey
+            self.asking = asking
         }
     }
 
@@ -63,6 +66,10 @@ public final class LlamaNextWordScorer: NextWordScoring {
         endpoint() != nil
     }
 
+    public var asking: WordAsking {
+        endpoint()?.asking ?? .plain
+    }
+
     public func firstTokenScores(
         of candidates: [String],
         after textBefore: String,
@@ -82,7 +89,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
         // A large bias on exactly these tokens removes every other one, so the answer lists how
         // probable each is relative to the others. The token that gets sampled is of no interest.
         let body: [String: Any] = [
-            "prompt": textBefore,
+            "prompt": server.asking.opening + textBefore,
             "n_predict": 1,
             "cache_prompt": true,
             "temperature": 1.0,
@@ -131,7 +138,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
         else { return nil }
         guard ids.count >= 2 else { return 0 }
 
-        var prompt: [Any] = [textBefore]
+        var prompt: [Any] = [server.asking.opening + textBefore]
         var total = 0.0
         for index in 1..<ids.count {
             prompt.append(ids[index - 1])

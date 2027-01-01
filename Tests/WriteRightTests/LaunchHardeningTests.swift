@@ -239,10 +239,14 @@ final class LaunchHardeningTests: XCTestCase {
         XCTAssertEqual(spec.sha256, MeasuredModel.wholeFile[.larger])
         XCTAssertTrue(MeasuredModel.marks[.larger, default: []].contains { $0.bytes == spec.sizeBytes })
 
-        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().appendingPathComponent("scripts/package_dmg.sh")
-        let small = try XCTUnwrap(MeasuredModel.wholeFile[.small])
-        XCTAssertTrue(try String(contentsOf: script, encoding: .utf8).contains("\nBUNDLE_MODEL_SHA256=\"\(small)\"\n"))
+        // The script has no checksum of its own, and stops before it builds anything when none is entered
+        let script = try RepositoryFiles.text(of: "scripts/package_dmg.sh")
+        XCTAssertTrue(script.contains("\nBUNDLE_MODEL_NAME=\"\(ModelDownloader.readerFilename)\"\n"))
+        let check = try XCTUnwrap(script.range(of: "BUNDLE_MODEL_SHA256=\"$(\"${ROOT_DIR}/scripts/enter_model.sh\" --checksum)\" || exit 1"))
+        for later in ["security find-identity", "swift build", "rm -rf"] {
+            XCTAssertLessThan(check.lowerBound, try XCTUnwrap(script.range(of: later), later).lowerBound, later)
+        }
+        XCTAssertNil(script.range(of: "[0-9a-f]{64}", options: .regularExpression))
     }
 
     /// A folder with both: the larger one trained for WriteRight goes before Google's own.

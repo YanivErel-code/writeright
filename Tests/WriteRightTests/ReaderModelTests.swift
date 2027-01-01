@@ -7,9 +7,31 @@ import XCTest
 final class ReaderModelTests: XCTestCase {
     private typealias Engine = GrammarProofreader.Engine
 
-    func testNoFileIsTakenForItYet() throws {
-        XCTAssertEqual(MeasuredModel.marks[.reader], [])
-        XCTAssertNil(MeasuredModel.wholeFile[.reader])
+    /// Before its numbers are entered (`scripts/enter_model.sh`) no file is taken for it and none is
+    /// offered for download; afterwards both follow from the same lines.
+    func testItsNumbersStandInOnePlace() throws {
+        let entered = try XCTUnwrap(MeasuredModel.marks[.reader]).last, spec = ModelDownloader.readerModel
+        XCTAssertEqual(entered == nil, MeasuredModel.wholeFile[.reader] == nil, "both lines or none")
+        XCTAssertEqual(spec?.sizeBytes, entered?.bytes)
+        XCTAssertEqual(spec?.sha256, MeasuredModel.wholeFile[.reader])
+
+        let whole = String(repeating: "a", count: 64)
+        let made = try XCTUnwrap(ModelDownloader.readerModel(mark: .init(bytes: 419_430_400, samples: "b"), sha256: whole))
+        XCTAssertEqual(made.displayName, "WriteRight Qwen3 0.6B (400 MB)")
+        XCTAssertEqual(made.approxSizeMB, 400)
+        XCTAssertEqual(made.sizeBytes, 419_430_400)
+        XCTAssertEqual(made.sha256, whole)
+        XCTAssertEqual(
+            made.url.absoluteString,
+            "https://github.com/YanivErel-code/writeright/releases/download/model-reader-1/writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+        )
+        XCTAssertTrue(MeasuredModel.reader.isNamed(in: made.filename))
+        XCTAssertTrue(made.terms.contains("Apache License 2.0"))
+        XCTAssertNil(ModelDownloader.readerModel(mark: nil, sha256: whole))
+        XCTAssertNil(ModelDownloader.readerModel(mark: .init(bytes: 1, samples: "b"), sha256: nil))
+    }
+
+    func testAFileIsTakenForItByItsMark() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("reader-\(UUID().uuidString).gguf")
         try Data((0..<400_000).map { UInt8(truncatingIfNeeded: $0 &* 13) }).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
@@ -17,7 +39,22 @@ final class ReaderModelTests: XCTestCase {
         let mark = MeasuredModel.Mark(bytes: 400_000, samples: try XCTUnwrap(MeasuredModel.sampleChecksum(ofFileAtPath: file.path, bytes: 400_000)))
         XCTAssertEqual(MeasuredModel.recognise(atPath: file.path, among: [.reader: [mark]]), .reader)
         XCTAssertEqual(Engine.localModel(served: file.path, chosen: "", measured: .reader), .measuredModel(.reader))
-        XCTAssertFalse(LlamaServerManager.isMeasuredJudgeModel(path: file.path, measured: .reader))
+        XCTAssertTrue(LlamaServerManager.isMeasuredJudgeModel(path: file.path, measured: .reader))
+    }
+
+    /// With its name and other contents it is asked in its own way, and trusted as little as any model
+    /// nothing is known about.
+    func testAFileWithOnlyItsNameIsNotTrusted() {
+        let path = "/models/writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+        let engine = Engine.localModel(served: path, chosen: path, measured: nil)
+        XCTAssertEqual(engine, .unmeasuredReader)
+        XCTAssertTrue(engine.asksPlainly)
+        XCTAssertFalse(engine.asksWithExamples)
+        XCTAssertFalse(engine.typoFixerGoesFirst)
+        XCTAssertEqual(engine.latitude, .strict)
+        XCTAssertEqual(GrammarGuard.Latitude.forModel(atPath: path), .strict)
+        // The name of the chosen file says nothing about another one that is running
+        XCTAssertEqual(Engine.localModel(served: "/models/other.gguf", chosen: path, measured: nil), .otherModel(.strict))
     }
 
     // MARK: How it is asked

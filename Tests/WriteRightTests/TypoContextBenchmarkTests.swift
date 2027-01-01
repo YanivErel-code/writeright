@@ -24,9 +24,9 @@ import XCTest
 /// one meant. "Unchanged" is the safe failure.
 ///
 /// `testInstantFixerOnContextCases` runs without a server. The local model's answers were
-/// recorded once (`Fixtures/typo_context_judge_recording.json`, made by `testRecordJudgeAnswers`)
-/// and are replayed through the real confidence rule, so the test covers everything but the
-/// network. It asserts:
+/// recorded once (`Fixtures/typo_context_judge_recording.json` for the 270M, `..._reader.json` for the model
+/// that comes with the app now; made by `testRecordJudgeAnswers`) and are replayed through the real
+/// confidence rule, so the test covers everything but the network. For each model it asserts:
 /// - every "clear" case comes out right, every "leave alone" case is untouched and no "name"
 ///   becomes another word, with the recorded model and without any model (cases marked
 ///   `"asserted": false` are counted only);
@@ -50,6 +50,9 @@ import XCTest
 ///   to the built-in file); "clear" and "leave alone" are still asserted.
 /// - `WRITERIGHT_TYPO_BENCH_RECORDING`: another recording to replay or, for
 ///   `testRecordJudgeAnswers`, the file to write.
+/// - `WRITERIGHT_TYPO_BENCH_MARGINS`: other margins than those of the model, "5,3" for sure and likely: how
+///   they were chosen. The bounds then do not apply either.
+/// - `WRITERIGHT_LIVE_AS`: which model `WRITERIGHT_TYPO_BENCH_RECORDING` is of (`small`, `reader`).
 /// - `WRITERIGHT_TYPO_BENCH_REPORT`: where the report goes (default
 ///   `.build/typo-context-benchmark.txt`; the live test adds `-live` to the name).
 /// - `WRITERIGHT_LIVE_MODEL`: the model file for the live tests (default: the installed model).
@@ -63,10 +66,15 @@ final class TypoContextBenchmarkTests: XCTestCase {
     // model 278 right and 1 wrong, without a model 152 right and 8 wrong (before the fixer read
     // the sentence: 166 right, 262 wrong). The bounds leave room for a spell checker that answers
     // a little differently, not for a rule that stopped working.
+    // With the reader's trial file it was 286 right and 1 wrong.
     static let maxWrongWithJudge = 3
     static let minRightWithJudge = 250
     static let maxWrongWithoutJudge = 12
     static let minRightWithoutJudge = 130
+    /// So many of the 148 clear slips may be left as typed because the model is in doubt ("a small peice"
+    /// could be a price); none may become a wrong word. The model of the first recording settled all of them,
+    /// the 270M of version 1.3.6 leaves 3 and the reader's trial file 2.
+    static let maxClearLeftAsTyped = 4
 
     // Live test: at most this share of the ambiguous cases may be changed into the wrong word, and
     // a decision may take this long at the 95th percentile and never longer than the hard limit
@@ -178,15 +186,24 @@ final class TypoContextBenchmarkTests: XCTestCase {
 
     // MARK: - With the recorded model (no server)
 
-    func testInstantFixerOnContextCases() throws {
+    func testInstantFixerOnContextCases() throws { try replay(.small) }
+
+    func testInstantFixerOnContextCasesWithTheReader() throws { try replay(.reader) }
+
+    private func replay(_ model: MeasuredModel) throws {
+        let environment = ProcessInfo.processInfo.environment
+        if let only = environment["WRITERIGHT_LIVE_AS"], !only.isEmpty { try XCTSkipUnless(only == model.rawValue) }
+        var asking = try XCTUnwrap(LlamaServerManager.wordAsking(path: "", measured: model))
+        let margins = (environment["WRITERIGHT_TYPO_BENCH_MARGINS"] ?? "").split(separator: ",").compactMap { Double($0) }
+        if margins.count == 2 { asking = WordAsking(opening: asking.opening, sureMargin: margins[0], likelyMargin: margins[1]) }
         let casesURL = Self.casesURL()
-        let builtInCases = casesURL == Self.builtInCasesURL
+        let builtInCases = casesURL == Self.builtInCasesURL && margins.isEmpty
         let cases = try Self.loadCases(from: casesURL)
         try Self.checkCases(cases, fileName: casesURL.lastPathComponent)
 
-        let recordingURL = Self.recordingURL()
+        let recordingURL = Self.recordingURL(model)
         let recorded = RecordedScorer(
-            (try? JudgeRecording.load(from: recordingURL)) ?? JudgeRecording(model: "", questions: [])
+            (try? JudgeRecording.load(from: recordingURL)) ?? JudgeRecording(model: "", questions: []), asking: asking
         )
         // No pause after a question the recording does not hold: the next one is asked all the same
         let judge = ModelWordJudge(scorer: recorded, timeLimit: 30, pauseAfterFailure: 0)
@@ -200,11 +217,11 @@ final class TypoContextBenchmarkTests: XCTestCase {
             ]
         )
         print(report.summary)
-        let reportURL = Self.reportURL(suffix: "")
+        let reportURL = Self.reportURL(suffix: model == .small ? "" : "-\(model.rawValue)")
         try Self.write(report, to: reportURL)
         print("Written to \(reportURL.path)")
 
-        Self.assertClearNamesAndLeaveAlone(measured)
+        Self.assertClearNamesAndLeaveAlone(measured, clearLeftAsTyped: model == .small ? 0 : Self.maxClearLeftAsTyped)
 
         guard builtInCases else { return }
         XCTAssertGreaterThan(recorded.asked, 300, "The model must be asked about the words with several close corrections")
@@ -311,13 +328,13 @@ final class TypoContextBenchmarkTests: XCTestCase {
 
         // A question the model did not answer in time leaves the word as typed. How often that
         // happens is limited above; it is not a wrong answer of the rule.
-        Self.assertClearNamesAndLeaveAlone(second.filter { $0.question?.verdict != .gaveUp })
+        Self.assertClearNamesAndLeaveAlone(second.filter { $0.question?.verdict != .gaveUp }, clearLeftAsTyped: Self.maxClearLeftAsTyped)
     }
 
     /// Asks the real model every question the cases lead to and writes the answers down, so that
     /// `testInstantFixerOnContextCases` can replay them. Run it again when the cases, the model or
     /// the way candidates are chosen change:
-    /// `WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_TYPO_BENCH_RECORDING=Tests/WriteRightTests/Fixtures/typo_context_judge_recording.json swift test --disable-keychain --filter testRecordJudgeAnswers`
+    /// `WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_MODEL=model.gguf WRITERIGHT_TYPO_BENCH_RECORDING=Tests/WriteRightTests/Fixtures/typo_context_judge_recording_reader.json swift test --disable-keychain --filter testRecordJudgeAnswers`
     func testRecordJudgeAnswers() async throws {
         let target = ProcessInfo.processInfo.environment["WRITERIGHT_TYPO_BENCH_RECORDING"] ?? ""
         try XCTSkipUnless(!target.isEmpty, "Set WRITERIGHT_TYPO_BENCH_RECORDING to the file to write")
@@ -367,14 +384,16 @@ final class TypoContextBenchmarkTests: XCTestCase {
     }
 
     /// What held before the fixer read the sentence has to keep holding, with and without a model.
-    private static func assertClearNamesAndLeaveAlone(_ measured: [Measured]) {
+    private static func assertClearNamesAndLeaveAlone(_ measured: [Measured], clearLeftAsTyped: Int) {
+        let left = measured.filter { $0.benchCase.asserted != false && $0.benchCase.category == "clear" && $0.outcome == .unchanged }
+        XCTAssertLessThanOrEqual(left.count, clearLeftAsTyped, "left as typed: " + left.map { "\($0.benchCase.id) \($0.benchCase.typed)" }.joined(separator: ", "))
         for item in measured where item.benchCase.asserted != false {
             let benchCase = item.benchCase
             let sentence = "\"\(benchCase.before)\(benchCase.typed)\""
             switch benchCase.category {
             case "clear":
-                XCTAssertEqual(
-                    item.outcome, .right,
+                XCTAssertNotEqual(
+                    item.outcome, .wrong,
                     "\(benchCase.id): \(sentence) should become \"\(benchCase.expected ?? "")\", got \"\(item.got)\""
                 )
                 XCTAssertEqual(
@@ -415,13 +434,13 @@ final class TypoContextBenchmarkTests: XCTestCase {
         return builtInCasesURL
     }
 
-    static func recordingURL() -> URL {
+    static func recordingURL(_ model: MeasuredModel = .small) -> URL {
         if let path = ProcessInfo.processInfo.environment["WRITERIGHT_TYPO_BENCH_RECORDING"], !path.isEmpty {
             return URL(fileURLWithPath: path)
         }
         return URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/typo_context_judge_recording.json")
+            .appendingPathComponent("Fixtures/typo_context_judge_recording\(model == .small ? "" : "_\(model.rawValue)").json")
     }
 
     private static func reportURL(suffix: String) -> URL {

@@ -39,8 +39,8 @@ final class GuessingAheadLiveTests: XCTestCase {
         init(_ engine: GrammarProofreader.Engine, _ server: LlamaNextWordScorer.Endpoint) {
             self.engine = engine
             self.server = server
-            if engine == .measuredModel(.small) {
-                corrector.wordJudge = ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: { server }))
+            if let judge = LiveModelServer.wordJudge(at: server) {
+                corrector.wordJudge = ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: { judge }))
             }
         }
 

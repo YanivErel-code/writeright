@@ -72,10 +72,10 @@ public final class LlamaServerManager: ObservableObject {
     }
 
     /// Where the instant typo fixer may ask which of several equally close words a sentence calls
-    /// for: this app's own server while it is running, and only with the fine-tuned model the
-    /// confidence rule was measured on. Nil in every other case (starting, stopped, Apple
+    /// for: this app's own server while it is running, and only with a model the confidence rule was
+    /// measured on, in the way it was measured. Nil in every other case (starting, stopped, Apple
     /// Intelligence, another model), and the fixer then decides without the model.
-    public var wordJudgeEndpoint: (port: Int, apiKey: String)? {
+    public var wordJudgeEndpoint: LlamaNextWordScorer.Endpoint? {
         Self.wordJudgeEndpoint(isServing: isServing, port: port, apiKey: apiKey, modelPath: modelPath, measured: measuredModel)
     }
 
@@ -87,16 +87,27 @@ public final class LlamaServerManager: ObservableObject {
         apiKey: String,
         modelPath: String,
         measured: MeasuredModel? = nil
-    ) -> (port: Int, apiKey: String)? {
-        guard isServing, !apiKey.isEmpty, isMeasuredJudgeModel(path: modelPath, measured: measured) else { return nil }
-        return (port, apiKey)
+    ) -> LlamaNextWordScorer.Endpoint? {
+        guard isServing, !apiKey.isEmpty, let asking = wordAsking(path: modelPath, measured: measured) else { return nil }
+        return LlamaNextWordScorer.Endpoint(port: port, apiKey: apiKey, asking: asking)
     }
 
-    /// The small model of WriteRight, whatever its file is called; and a version of it that was not
-    /// recognised, by its name.
+    /// How a model is asked about single words, or nil for one that is not. The two that come or came
+    /// with the app are, whatever their files are called; and a version of them that was not recognised,
+    /// by its name. (The larger one was never measured for it.)
+    nonisolated static func wordAsking(path: String, measured: MeasuredModel?) -> WordAsking? {
+        switch measured {
+        case .reader: return .inReply
+        case .small: return .plain
+        case .larger: return nil
+        case nil:
+            if MeasuredModel.reader.isNamed(in: path) { return .inReply }
+            return MeasuredModel.small.isNamed(in: path) ? .plain : nil
+        }
+    }
+
     nonisolated public static func isMeasuredJudgeModel(path: String, measured: MeasuredModel? = nil) -> Bool {
-        if let measured { return measured == .small }
-        return (path as NSString).lastPathComponent.lowercased().contains("writeright-gemma3-270m-gec")
+        wordAsking(path: path, measured: measured) != nil
     }
 
     /// Which measured model the server was started with. Asked once per start and not of the file at
@@ -151,7 +162,7 @@ public final class LlamaServerManager: ObservableObject {
         modelPath: String = AppSettings.defaultModelPath,
         binaryPath: String? = nil,
         stateDirectory: String = AppSettings.appSupportRunDirectory,
-        liteModel: DownloadableModelSpec = ModelDownloader.largerModel,
+        liteModel: DownloadableModelSpec = LargerModelPlan.current.liteModel,
         startTimeLimit: TimeInterval = 150,
         slowStartAfter: TimeInterval = 3,
         otherInstalledModels: @escaping @MainActor () -> [String] = LlamaServerManager.bundledAndDownloadedModels
@@ -184,8 +195,8 @@ public final class LlamaServerManager: ObservableObject {
     }
 
     /// Unified startup:
-    /// - `localGGUF` (default): uses the bundled/installed local GGUF (~44 ms Metal GPU, 100% offline);
-    ///   when no local GGUF is installed yet (Lite DMG), downloads the larger fine-tuned model via `ModelDownloader`.
+    /// - `localGGUF` (default): uses the bundled/installed local GGUF (Metal GPU, 100% offline);
+    ///   when no local GGUF is installed yet (Lite DMG), downloads one (`LargerModelPlan`) via `ModelDownloader`.
     /// - `appleIntelligence` (optional): uses Apple's built-in 0 MB FoundationModels engine.
     public func ensureReady(
         engineMode: GrammarEngineMode,
@@ -209,7 +220,7 @@ public final class LlamaServerManager: ObservableObject {
             }
         }
 
-        // 2. Check for an existing bundled or installed local GGUF model (fastest: ~46 ms on Metal GPU)
+        // 2. Check for an existing bundled or installed local GGUF model (the fastest)
         if let resolvedLocalModel = installedLocalModelPath() {
             isUsingAppleIntelligence = false
             modelPath = resolvedLocalModel

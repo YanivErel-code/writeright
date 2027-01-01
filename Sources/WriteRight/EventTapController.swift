@@ -840,7 +840,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         // Without one the fixer never asks about a word, and then no answer is better than this one.
         let hasWordJudge = llamaManager.wordJudgeEndpoint != nil
         var mayGetBetter = false
-        // Every step from here to the suggestion (the typo fixer first for the bundled model,
+        // Every step from here to the suggestion (the typo fixer first for some models,
         // what is sent and how, the check of the reply) is GrammarProofreader.suggestion.
         let result = try await GrammarProofreader.suggestion(
             for: text,

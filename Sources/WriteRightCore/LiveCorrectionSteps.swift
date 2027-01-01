@@ -121,10 +121,10 @@ public final class WordJudgeAccess {
     ///     (`LlamaServerManager.wordJudgeEndpoint`).
     public func endpoint(
         suggestionsOn: Bool,
-        server: (port: Int, apiKey: String)?
+        server: LlamaNextWordScorer.Endpoint?
     ) -> LlamaNextWordScorer.Endpoint? {
-        guard suggestionsOn || cleaningForProofread > 0, proofreadsInFlight == 0, let server else { return nil }
-        return LlamaNextWordScorer.Endpoint(port: server.port, apiKey: server.apiKey)
+        guard suggestionsOn || cleaningForProofread > 0, proofreadsInFlight == 0 else { return nil }
+        return server
     }
 
     /// For the scorer, which asks from whatever thread it is called on: off the main thread

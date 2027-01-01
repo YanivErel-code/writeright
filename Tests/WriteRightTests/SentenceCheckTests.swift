@@ -378,7 +378,7 @@ final class SentenceCheckTests: XCTestCase {
     func testTheTypoFixerGoesFirst() async {
         let desk = Desk()
         desk.modelTime = 0.5
-        let server = (port: 18999, apiKey: "key-of-this-start")
+        let server = LlamaNextWordScorer.Endpoint(port: 18999, apiKey: "key-of-this-start")
         await desk.type("we was late ", every: 0)
         await desk.time.pass(0.3)
         XCTAssertEqual(desk.running, 1)
