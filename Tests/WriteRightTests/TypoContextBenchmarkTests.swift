@@ -38,7 +38,8 @@ import XCTest
 /// - "peece" after a sentence about cake comes out as "piece" with the model and never as
 ///   "peace" without it.
 /// The hand-made table of slips is checked before anything else, and without a model it ignores the sentence; its
-/// cases are counted in a row of their own.
+/// ambiguous cases are counted in a row of their own, and have limits of their own, and so have its clear ones: at most
+/// `maxTableSlipsLeftAsTyped` of them stay as typed.
 ///
 /// `testLiveModelOnContextCases` (opt-in, `WRITERIGHT_LIVE_TESTS=1`) starts its own model server
 /// and runs the same cases through it, checking the share of wrong silent changes and how long a
@@ -72,10 +73,17 @@ final class TypoContextBenchmarkTests: XCTestCase {
     static let minRightWithJudge = 260
     static let maxWrongWithoutJudge = 12
     static let minRightWithoutJudge = 115
-    /// So many of the 148 clear slips may be left as typed because the model is in doubt ("a small peice"
+    /// So many of the 196 clear slips may be left as typed because the model is in doubt ("a small peice"
     /// could be a price) or the letters are; none may become a wrong word. The 270M leaves 3, the reader's trial file 4, that of
     /// the large reader 5, and without a model it is 1 ("tabl").
     static let maxClearLeftAsTyped = 6
+    /// The 80 clear slips of the hand-made table ("teh", "nto"): that the model knows such a slip must not keep it. None is left as
+    /// typed with any of the three.
+    static let maxTableSlipsLeftAsTyped = 1
+    /// Of the 30 words of the table that stand for another word as well ("the first agenda tiem") the 270M and the reader get 21 right
+    /// and 4 wrong, the large reader 24 and 4. Without a model the table is right in 15 and wrong in 15.
+    static let maxWrongOfTheTableWithJudge = 5
+    static let minRightOfTheTableWithJudge = 19
     /// Of the 40 rare words none is changed, with any model or without. (It was 1 and 9.)
     static let maxRareChanged = 1
 
@@ -284,6 +292,15 @@ final class TypoContextBenchmarkTests: XCTestCase {
             "Without a model, hardly any of these words is corrected any more"
         )
 
+        // The words of the table that stand for two
+        let ofTheTable = measured.filter { $0.benchCase.category == "ambiguous" && $0.benchCase.table == true }
+        let wrongOfTheTable = ofTheTable.filter { $0.outcome == .wrong }
+        XCTAssertLessThanOrEqual(
+            wrongOfTheTable.count, Self.maxWrongOfTheTableWithJudge,
+            "The table against the sentence: " + wrongOfTheTable.map { "\"\($0.benchCase.before)\($0.benchCase.typed)\" -> \"\($0.got)\"" }.joined(separator: ", ")
+        )
+        XCTAssertGreaterThanOrEqual(ofTheTable.filter { $0.outcome == .right }.count, Self.minRightOfTheTableWithJudge, "Words of the table")
+
         // "piece" where the spell checker's first choice is "peace", in two spellings of the typo
         for id in ["amb-001", "amb-003"] {
             let item = try XCTUnwrap(measured.first { $0.benchCase.id == id }, id)
@@ -418,6 +435,11 @@ final class TypoContextBenchmarkTests: XCTestCase {
             let left = measured.filter { $0.benchCase.asserted != false && $0.benchCase.category == "clear" && $0[keyPath: outcome] == .unchanged }
             XCTAssertLessThanOrEqual(
                 left.count, maxClearLeftAsTyped, "left as typed \(with) the model: " + left.map { "\($0.benchCase.id) \($0.benchCase.typed)" }.joined(separator: ", ")
+            )
+            let ofTheTable = left.filter { $0.benchCase.table == true }
+            XCTAssertLessThanOrEqual(
+                ofTheTable.count, maxTableSlipsLeftAsTyped,
+                "left as typed \(with) the model, though they stand in the table: " + ofTheTable.map(\.benchCase.typed).joined(separator: ", ")
             )
         }
         for item in measured where item.benchCase.asserted != false {

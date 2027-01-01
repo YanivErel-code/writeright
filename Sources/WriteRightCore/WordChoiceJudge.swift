@@ -29,8 +29,8 @@ public protocol WordChoiceJudge: AnyObject {
     /// - Parameters:
     ///   - candidates: two or more words, each one edit away from what was typed.
     ///   - textBefore: the current sentence up to, but not including, the typed word.
-    ///   - typed: that word.
-    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict
+    ///   - typed: that word, which may have been meant as it stands. Nil where it is settled that it was a slip.
+    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String?) -> WordChoiceVerdict
 
     /// The same for a word with only one real word close to it, where there is nothing to choose: `.sure` when
     /// it may be changed, `.notSure` when it may have been meant as it was typed ("webhook").
@@ -148,7 +148,7 @@ extension NextWordScoring {
 ///   that, the answer is `.likely` at best;
 /// - it is more probable than the word as it was typed, by as much as the letters ask for (`lead`). A model knows many a
 ///   name and many a word of a trade that the spell checker does not: "cola" fits better than any other word close to
-///   "colab", and is not what was meant.
+///   "colab", and is not what was meant. (Not asked about a word that was a slip for certain: the model knows "teh" as well.)
 /// Anything less is `.notSure`. No word in front or no model is `.unavailable`; an answer that does
 /// not come within `timeLimit` is `.gaveUp`.
 public final class ModelWordJudge: WordChoiceJudge {
@@ -184,7 +184,7 @@ public final class ModelWordJudge: WordChoiceJudge {
         self.pauseAfterFailure = pauseAfterFailure
     }
 
-    public func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+    public func choose(among candidates: [String], after textBefore: String, insteadOf typed: String?) -> WordChoiceVerdict {
         guard candidates.count >= 2, Set(candidates).count == candidates.count else { return .unavailable }
         return ask(after: textBefore) { deadline in
             guard let scores = scorer.firstTokenScores(of: candidates, after: textBefore, deadline: deadline),
@@ -197,6 +197,7 @@ public final class ModelWordJudge: WordChoiceJudge {
                 return rest
             }
             if answerMissing { return nil }
+            guard let typed else { return verdict }
             switch verdict {
             case .sure(let word), .likely(let word):
                 return mayReplace(typed, by: word, after: textBefore, deadline).map { $0 ? verdict : .notSure }

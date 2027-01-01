@@ -506,7 +506,8 @@ enum GrammarGuardData {
         "ill": "i'll", "id": "i'd", "well": "we'll", "were": "we're", "wed": "we'd",
         "hell": "he'll", "shell": "she'll", "shed": "she'd", "oclock": "o'clock",
         "hed": "he'd", "itd": "it'd", "thatll": "that'll", "couldve": "could've",
-        "wouldve": "would've", "shouldve": "should've", "mightve": "might've",
+        "wouldve": "would've", "shouldve": "should've", "mightve": "might've", "mustve": "must've",
+        "neednt": "needn't", "whod": "who'd", "wholl": "who'll", "whatll": "what'll", "thatd": "that'd",
     ]
 
     /// What people type for an apostrophe: the key beside it, and an accent of its own.
@@ -1286,6 +1287,14 @@ enum GrammarGuardData {
         ("is(?=e$|es$|ed$|ing$|er$|ers$|ation$|ations$)", "iz"), ("ys(?=e$|es$|ed$|ing$)", "yz"), ("c(?=e$|es$|ed$|ing$)", "s"),
         ("ae|oe", "e"), ("ogue", "og"), ("gement", "gment"), ("geing$", "ging"), ("ph", "f"),
     ]
+    /// How an American word may be written in Britain: "color", "center", "realized", "traveled", "license". (Only guesses:
+    /// of "organizer" one is "ourganizer".)
+    static func british(_ american: String) -> [String] {
+        [
+            ("or", "our"), ("er$", "re"), ("ers$", "res"), ("iz(?=(e[sdr]?|ers|ing|ations?)$)", "is"), ("yz(?=(e[sd]?|ing)$)", "ys"),
+            ("(?<=[aeiou])l(?=(ed|ing|ers?)$)", "ll"), ("ense(?=s?$)", "ence"),
+        ].map { american.replacingOccurrences(of: $0, with: $1, options: .regularExpression) }.filter { $0 != american }
+    }
     static let writtenBothWays: Set<Set<String>> = [
         ["grey", "gray"], ["greys", "grays"], ["mum", "mom"], ["mums", "moms"], ["tyre", "tire"], ["tyres", "tires"],
         ["kerb", "curb"], ["mould", "mold"], ["moulds", "molds"], ["sceptic", "skeptic"], ["sceptical", "skeptical"],

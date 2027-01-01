@@ -471,6 +471,17 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(scorer.wordsAsked, [])
     }
 
+    /// A model finds "teh" likely too: it is not asked about a word that was a slip for certain.
+    func testASettledSlipIsNotComparedWithTheTypedWord() {
+        let scorer = FixedScorer(), judge = ModelWordJudge(scorer: scorer)
+        scorer.scores = [score("the", 1, -0.01), score("tech", 2, -9)]
+        scorer.words = ["the": -2, "teh": -2.1]
+        XCTAssertEqual(judge.choose(among: ["the", "tech"], after: "we went to", insteadOf: "teh"), .notSure)
+        scorer.wordsAsked = []
+        XCTAssertEqual(judge.choose(among: ["the", "tech"], after: "we went to", insteadOf: nil), .sure("the"))
+        XCTAssertEqual(scorer.wordsAsked, [])
+    }
+
     func testWithoutAnAnswerAboutTheTypedWordTheJudgeGaveUp() {
         for words in [[:], ["cola": -12.7]] {
             let scorer = FixedScorer(), judge = ModelWordJudge(scorer: scorer)
@@ -489,7 +500,7 @@ final class WordChoiceJudgeTests: XCTestCase {
     func testAWordWithOneCloseWordIsChangedOnlyIfTheJudgeDoesNotKnowIt() {
         final class Judge: WordChoiceJudge {
             var verdict = WordChoiceVerdict.notSure
-            func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict { .notSure }
+            func choose(among candidates: [String], after textBefore: String, insteadOf typed: String?) -> WordChoiceVerdict { .notSure }
             func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict { verdict }
         }
         let judge = Judge(), probe = JudgeProbe(judge)

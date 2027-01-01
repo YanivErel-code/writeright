@@ -492,7 +492,9 @@ public final class FastTypoCorrector {
         "relevent": "relevant", "rember": "remember", "shedule": "schedule", "scedule": "schedule", "similiar": "similar",
         "sincerly": "sincerely", "strenght": "strength", "succesful": "successful", "successfull": "successful",
         "suprised": "surprised", "togehter": "together", "truely": "truly", "unfortunatly": "unfortunately",
-        "usefull": "useful", "vegtable": "vegetable", "writen": "written", "yesturday": "yesterday"
+        "usefull": "useful", "vegtable": "vegetable", "writen": "written", "yesturday": "yesterday",
+        // (These stand in the dictionary of 1934, see `plainWord`)
+        "belive": "believe", "accidently": "accidentally", "tomatos": "tomatoes", "potatos": "potatoes", "themselfs": "themselves"
     ]
 
     /// Remove any accidental valid English words from curatedSlips at runtime lookup.
@@ -562,11 +564,15 @@ public final class FastTypoCorrector {
     /// finds that one a moment later, and shows it. What the spell checker does not know is as often a name, initials or a word of a
     /// trade as a slip, and its nearest word as often far-fetched. So a word comes in only if
     /// - what was typed is no word elsewhere: not in British spelling, not among the words in use (`WordLists`), no known name of a tool;
-    /// - it is a word in use itself, written as one word without a hyphen;
+    /// - it is a word in use itself, written as one word without a hyphen, and not the American way of a word that was typed in
+    ///   the British one ("favourte");
     /// - the judge says so, from the sentence in front: which of the close words it is, and that it was not meant as
     ///   it was typed. Where it only leans to one, that one has to be the spell checker's first guess too, which follows the sentence
     ///   as well. Nothing is changed when it is not sure, or was asked and gave up;
     /// - or, where there is no judge or no word in front, the letters hardly leave a doubt (`plainWord`).
+    ///
+    /// That a word of the hand-made table ("teh") or a contraction without its apostrophe ("theyll") was a slip is settled. It is
+    /// only asked whether the sentence wants another word than the one of the table.
     ///
     /// Two kinds of words keep that first guess from counting, because the spell checker's order says
     /// nothing about them: a word it never offers (`UnofferedWords`) that is as close as its
@@ -645,6 +651,11 @@ public final class FastTypoCorrector {
             return styled == word ? nil : styled
         }
 
+        // A contraction without its apostrophe, or with it in the wrong place: these letters are nothing else ("theyll", "did'nt")
+        if let meant = Self.contraction(lower), isMisspelt(word, endOf: Self.text(sentenceContext, endingWith: word)) {
+            return applyCaseStyle(from: word, to: meant)
+        }
+
         // A word typed with a capital letter that the dictionary does not know is far more often a
         // name, a product or a place than a typo. Only the curated table above may change one;
         // silently turning somebody's surname into a different word is the worst thing this can do.
@@ -653,13 +664,15 @@ public final class FastTypoCorrector {
         // 2. The spell checker's words, for words >= 3 characters
         let text = Self.text(sentenceContext, endingWith: word)
         guard word.count >= 3, isMisspelt(word, endOf: text) else { return nil }
-        // The lists of words have no "government's"
-        if word.hasSuffix("'s") {
-            return correctWord(
-                String(word.dropLast(2)), inSentence: String(text.dropLast(2)), personalDictionary: personalDictionary, closeWords: handling
-            ).map { $0 + "'s" }
-        }
         let close = closeWords(to: word, endOf: text)
+        // Besides "there's" and "CEO's" the lists of words have none with an 's, no "government's": the word in front of it is looked
+        // at, and what comes in for that has to be one that can have an 's. "Hsa's" is not "has's", and "dont's" not "don't's"
+        if word.hasSuffix("'s"), close.words.isEmpty, close.caseFix == nil {
+            let owner = correctWord(
+                String(word.dropLast(2)), inSentence: String(text.dropLast(2)), personalDictionary: personalDictionary, closeWords: handling
+            )
+            return owner.flatMap { $0.contains("'") || GrammarGuardData.notANoun.contains($0) ? nil : $0 + "'s" }
+        }
 
         // The same letters with a capital ("france" -> "France"), where no other word comes first
         if let name = close.caseFix, close.caseFixLeads || close.words.isEmpty { return name }
@@ -668,7 +681,7 @@ public final class FastTypoCorrector {
               !isSpelledRight(lower, language: "en_GB")
         else { return nil }
 
-        let candidates = close.candidates
+        let candidates = Self.contractionByItsLetters(among: close.words, typed: lower).map { [$0] } ?? close.candidates
         if candidates.count >= 2 { decidedBetweenWords = true }
         var verdict = WordChoiceVerdict.unavailable
         if let judge = wordJudge {
@@ -722,7 +735,9 @@ public final class FastTypoCorrector {
     }
 
     /// The word of the table, or another one the letters stand for as well, if the sentence asks for that: "I have no idea
-    /// wnat", "the first agenda tiem". Nil where the model is in doubt between them. Without an answer the table holds.
+    /// wnat", "the first agenda tiem". That it was a slip is settled, so nobody is asked about the typed letters: a model that
+    /// has read much knows "teh" too. The table holds unless the model is sure of the other word; where it only leans to that
+    /// one, the word stays as typed.
     private func wordOfTheTable(_ mapped: String, typed: String, in sentenceContext: String) -> String? {
         let text = Self.text(sentenceContext, endingWith: typed)
         guard sentenceAllowance == nil, let judge = wordJudge, Self.isPlainLowercaseWord(mapped), !mapped.contains("'"),
@@ -730,11 +745,29 @@ public final class FastTypoCorrector {
         else { return mapped }
         let others = closeWords(to: typed, endOf: text).words.filter { $0 != mapped }
         guard !others.isEmpty else { return mapped }
-        switch judge.choose(among: [mapped] + others, after: sentence, insteadOf: typed) {
+        switch judge.choose(among: [mapped] + others, after: sentence, insteadOf: nil) {
         case .sure(let picked) where others.contains(picked): return picked
-        case .sure(mapped), .likely(mapped), .gaveUp, .unavailable: return mapped
-        default: return nil
+        case .likely(let picked) where others.contains(picked): return nil
+        default: return mapped
         }
+    }
+
+    /// The contraction of these letters, if they are no word of their own ("well", "shell").
+    static func contraction(_ typed: String) -> String? {
+        let letters = typed.filter { $0 != "'" }
+        // ("whos" is "whose" as well, and only the word behind it tells. The check of the sentence sees that one)
+        guard letters != "whos", let meant = GrammarGuardData.contractionsWithoutApostrophe[letters], meant != typed,
+              !GrammarGuardData.contractionsThatAreWords.contains(letters)
+        else { return nil }
+        return meant.hasPrefix("i'") ? "I" + meant.dropFirst() : meant
+    }
+
+    /// The model writes a contraction in several pieces and is never sure of one ("dosn't": doesn't or don't?). Where that is
+    /// the nearest word the letters decide between them.
+    static func contractionByItsLetters(among words: [String], typed: String) -> String? {
+        func cost(_ word: String) -> Double { Slip.cost(typed: typed, meant: word) }
+        guard let nearest = words.min(by: { cost($0) < cost($1) }), nearest.contains("'") else { return nil }
+        return words.allSatisfy { $0 == nearest || cost(nearest) + Slip.mark <= cost($0) + 0.001 } ? nearest : nil
     }
 
     /// Nobody can be asked about the sentence: the word of the spell checker about which the letters hardly leave a doubt.
@@ -753,6 +786,8 @@ public final class FastTypoCorrector {
         }
         // Nothing is wrong but a letter more at the edge ("bnext"): a name of something new as often as a slip
         if cost(word) > Slip.doubled, GrammarGuard.losesTheLetterAtItsEdge(typed, as: word) { return nil }
+        // Most of what stands in the old dictionary was meant ("acidemia")
+        if typed.count >= 6, WordLists.shared.isInWebster(typed) { return nil }
         // Of a short word only the small ones everybody types all the time
         let isPlain = typed.count > 4 ? Slip.doubt(that: word, wasMeantBy: typed) != .much
             : GrammarGuardData.smallWordsOfEverySentence.contains(word) && (Set(typed) == Set(word) || typed.count == 4 && cost(word) <= Slip.oneSlip)
@@ -805,7 +840,7 @@ public final class FastTypoCorrector {
         let sc = NSSpellChecker.shared, range = Self.range(of: word, endOf: text), lower = word.lowercased()
         let guesses = sc.guesses(forWordRange: range, in: text, language: "en_US", inSpellDocumentWithTag: spellDocumentTag) ?? []
         let firstChoice = sc.correction(forWordRange: range, in: text, language: "en_US", inSpellDocumentWithTag: spellDocumentTag)
-        let near = Self.wordsInUse(among: guesses, closeTo: lower)
+        let near = Self.wordsInUse(among: guesses, firstChoice: firstChoice, closeTo: lower) { self.isSpelledRight($0, language: "en_GB") }
         func isCaseFix(_ text: String) -> Bool { text.lowercased() == lower && text != word }
         let name = guesses.firstIndex(where: isCaseFix)
         return CloseWords(
@@ -818,12 +853,30 @@ public final class FastTypoCorrector {
 
     /// Those of the spell checker's guesses that may come in: words in use, which are written as one and without a hyphen. Some
     /// that it offers hardly anybody writes ("whit"). "Friday" is in use too, and only a capital for "friday" (`CloseWords.caseFix`).
-    static func wordsInUse(among guesses: [String], closeTo typed: String) -> [String] {
-        let known = guesses.filter {
-            $0 != typed && isPlainLowercaseWord($0)
+    /// Whoever typed an 's meant one. Its first choice is not always among its guesses: for "importent" it lists only "impotent".
+    ///
+    /// The guesses are American, and so are the words in use. Where the British way of writing one is a slip away, the letters say
+    /// which of the two was meant: "favourte" is "favourite". If they do not ("neighbur", "centr"), nothing comes in.
+    static func wordsInUse(
+        among guesses: [String], firstChoice: String? = nil, closeTo typed: String, isBritish: (String) -> Bool = { _ in false }
+    ) -> [String] {
+        func cost(_ word: String) -> Double { Slip.cost(typed: typed, meant: word) }
+        func isNear(_ word: String) -> Bool { damerauLevenshteinDistance(typed, word) <= 1 || cost(word) <= Slip.oneSlip }
+        var known = (guesses + [firstChoice].compactMap { $0 }.filter { !guesses.contains($0) }).filter {
+            $0 != typed && isPlainLowercaseWord($0) && (!typed.hasSuffix("'s") || $0.contains("'"))
                 && (WordLists.shared.isInUse($0) || GrammarGuardData.contractionsWithoutApostrophe.values.contains($0))
         }
-        let near = known.filter { damerauLevenshteinDistance(typed, $0) <= 1 || Slip.cost(typed: typed, meant: $0) <= Slip.oneSlip }
+        for (k, american) in known.enumerated() {
+            guard let british = GrammarGuardData.british(american).first(where: {
+                damerauLevenshteinDistance(typed, $0) <= 1 && !known.contains($0) && isBritish($0)
+            }) else { continue }
+            if cost(british) < cost(american) {
+                known[k] = british
+            } else if cost(british) < cost(american) + Slip.doubled {
+                return []
+            }
+        }
+        let near = known.filter(isNear)
         // Two slips in a long word, when it can only be this one
         return near.isEmpty && typed.count >= 7 && known.count == 1 && damerauLevenshteinDistance(typed, known[0]) == 2 ? known : near
     }

@@ -2809,11 +2809,10 @@ enum Slip {
     /// For a change nobody gets to see. Of 521 words the spell checker had another one for, in lines people typed, that one was right
     /// 191 times in 202 up to `likely`, 88 in 128 up to `oneSlip`, and 30 in 86 further away, 24 of them in words of eight letters and
     /// more. In words of four and less, where the initials are ("gpt"), it was 29 in 105. A word that loses its s is another one nine times
-    /// of ten ("chatbots" is not "chatbot"), and so is most of what stands in the old dictionary ("acidemia").
+    /// of ten ("chatbots" is not "chatbot").
     static func doubt(that meant: String, wasMeantBy typed: String) -> Doubt {
         let cost = cost(typed: typed, meant: meant)
-        if typed.count <= 4 || cost > (typed.count >= 8 ? wrongLetter : oneSlip) || typed.hasSuffix("s") && !meant.hasSuffix("s")
-            || typed.count >= 6 && WordLists.shared.isInWebster(typed) { return .much }
+        if typed.count <= 4 || cost > (typed.count >= 8 ? wrongLetter : oneSlip) || typed.hasSuffix("s") && !meant.hasSuffix("s") { return .much }
         return cost > likely ? .some : .none
     }
 
