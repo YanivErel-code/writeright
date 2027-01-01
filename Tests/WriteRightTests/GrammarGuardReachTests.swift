@@ -24,7 +24,7 @@ final class GrammarGuardReachTests: XCTestCase {
     func testHowFarTwoWordsAre() {
         let cases: [(Reach, [(String, String)])] = [
             // Another form of the word, also one with the wrong ending, and a contraction: whatever letters they share
-            (.sameWord, [("go", "went"), ("buyed", "bought"), ("dont", "don't"), ("well", "we'll"), ("is", "are")]),
+            (.sameWord, [("go", "went"), ("buyed", "bought"), ("dont", "don't"), ("well", "we'll"), ("is", "are"), ("five", "fifth")]),
             (.oneSlip, [("gardn", "garden"), ("gadren", "garden"), ("lamb", "lamp"), ("your", "you're")]),
             // Two slips by their letters, and the mix-up everybody knows
             (.oneSlip, [("there", "their"), ("write", "right"), ("rain", "reign")]),
@@ -53,7 +53,7 @@ final class GrammarGuardReachTests: XCTestCase {
     }
 
     /// The table: the further, the more is asked. Each change is kept at the limit of its class and reach, and dropped just
-    /// below it.
+    /// below it. Where the limit is `never` it is dropped however sure the model was.
     func testEveryReachHasItsLimit() throws {
         let cases: [(Class, Reach, typed: String, right: String, word: String)] = [
             (.unknownToKnown, .oneSlip, "we sat in the gardn", "we sat in the garden", "garden"),
@@ -71,14 +71,15 @@ final class GrammarGuardReachTests: XCTestCase {
             (.wordForm, .sameWord, "she go to school by bus", "she goes to school by bus", "goes"),
         ]
         for (changeClass, reach, typed, right, word) in cases {
-            let limit = standard[changeClass, reach], enough = review(typed, right, [word: min(1, limit + 0.001)]), tooLittle = review(typed, right, [word: limit - 0.001])
-            XCTAssertEqual(enough.text, right)
+            let limit = standard[changeClass, reach], isNever = limit == GrammarGuard.Thresholds.never
+            let enough = review(typed, right, [word: min(1, limit + 0.001)]), tooLittle = review(typed, right, [word: min(1, limit - 0.001)])
+            XCTAssertEqual(enough.text, isNever ? typed : right)
             XCTAssertEqual(tooLittle.text, typed)
             for result in [enough, tooLittle] {
                 XCTAssertEqual(result.changes.map(\.changeClass), [changeClass], typed)
                 XCTAssertEqual(result.changes.map(\.reach), [reach], typed)
             }
-            XCTAssertEqual(tooLittle.changes.map(\.reason), [.notSure], typed)
+            XCTAssertEqual(tooLittle.changes.map(\.reason), [isNever ? .notClose : .notSure], typed)
         }
     }
 
@@ -150,7 +151,7 @@ final class GrammarGuardReachTests: XCTestCase {
             ("the minaret is old", "the minute is old"), ("we saw the lamp beside the umbrella", "we saw the lamp beside the umbrage"),
             ("the fife is out of tune", "the fire is out of tune"), ("we ate a quince", "we ate a quiche"),
         ] {
-            let result = review(typed, reply, of: 0.85)
+            let result = review(typed, reply, of: standard[.otherWord, .oneSlip] - 0.01)
             XCTAssertEqual(result.text, typed)
             XCTAssertEqual(result.changes.map(\.reason), [.notSure])
         }

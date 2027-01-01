@@ -87,20 +87,24 @@ extension GrammarGuard {
             reach.flatMap { table[changeClass]?.byReach[$0] } ?? self[changeClass]
         }
 
-        /// Set by hand from the changes the model made in some 6,400 lines people typed: below a limit it was wrong about
-        /// as often as right.
+        /// Fitted to what the trained model (Qwen3 0.6B) made of 6,435 lines people typed, which it had never seen: to one half of them, so that
+        /// at most 1.5 % of the right lines are changed, and then as many wrong lines as possible fully repaired. On the other half (3,244
+        /// lines), which no limit was fitted to, 531 of 976 wrong lines were fully repaired (54 %) and 34 of 2,268 right lines changed (1.5 %).
+        /// About a quarter of such changes are mistakes the right text had missed. With one limit for a class, and lower ones, it was 59 % and 5.3 %.
+        ///
+        /// `never`: no confidence the model had made such a change worth its risk. Another model needs a table of its own.
         public static let standard = Thresholds(table: [
             // (the nearest spelling is the spell checker's word: how sure the model was of its own does not matter)
-            .unknownToKnown: Limits(0.5, [.edgeSlip: 0.9, .twoSlips: 0.9, .threeSlips: 0.9, .further: never, .listed: 0.5, .nearest: 0]),
+            .unknownToKnown: Limits(0.35, [.edgeSlip: 0.9, .twoSlips: 0.98, .threeSlips: 0.98, .further: never, .listed: 0.85, .nearest: 0]),
             .wordForm: Limits(0.9),
-            .otherWord: Limits(0.9, [.twoSlips: 0.98, .threeSlips: 0.99, .further: 0.99]),
-            .meaningTurner: Limits(0.9, [.twoSlips: 0.95, .threeSlips: 0.98, .further: 0.98]),
+            .otherWord: Limits(0.8, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
+            .meaningTurner: Limits(0.9, [.twoSlips: 0.99, .threeSlips: 0.99, .further: never]),
             .wordAdded: Limits(0.95),
-            .wordRemoved: Limits(0.9),
-            .joined: Limits(0.8),
-            .split: Limits(0.9),
+            .wordRemoved: Limits(0.95),
+            .joined: Limits(0.9),
+            .split: Limits(0.95),
             .apostrophe: Limits(0.5),
-            .capital: Limits(0.9),
+            .capital: Limits(0.98),
             .punctuation: Limits(never),
         ])
     }

@@ -15,7 +15,7 @@ import Foundation
 extension GrammarGuard {
     /// Counted in slips of the finger: a letter too many, one left out, a wrong one, two that changed places.
     public enum Reach: String, CaseIterable, Sendable {
-        /// Another form of the same word ("go" -> "went"), a contraction, the writer's own letters with the space in
+        /// Another form of the same word ("go" -> "went"), of a number too ("five" -> "fifth"), a contraction, the writer's own letters with the space in
         /// its place ("fi xit" -> "fix it"): the letters say nothing about how far it is.
         case sameWord
         /// Or two words everybody mixes up: "there" -> "their".
@@ -45,6 +45,7 @@ extension GrammarGuard {
     static func reach(from typed: String, to proposed: String) -> Reach {
         let data = GrammarGuardData.self, x = without("'", in: typed), y = without("'", in: proposed)
         if x == y || !Inflection.relations(from: typed, to: proposed).isEmpty { return .sameWord }
+        if let value = data.valueOfANumber[typed], value == data.valueOfANumber[proposed] { return .sameWord }
         if data.confusablePartners[typed]?.contains(proposed) == true || data.soundAlike[typed]?.contains(proposed) == true { return .oneSlip }
         // (an apostrophe is no letter: "your" and "you're" are one slip apart)
         switch slips(from: x, to: y) {
