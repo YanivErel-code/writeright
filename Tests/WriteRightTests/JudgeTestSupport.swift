@@ -8,12 +8,15 @@ final class JudgeProbe: WordChoiceJudge {
     struct Asked {
         let candidates: [String]
         let textBefore: String
+        let typed: String
         let verdict: WordChoiceVerdict
         let milliseconds: Double
     }
 
     private let judge: WordChoiceJudge
     private(set) var all: [Asked] = []
+    /// What was asked about words with only one close to them.
+    private(set) var confirmed: [Asked] = []
     /// The latest question; set it to nil before a call to see whether that call asked.
     var last: Asked?
 
@@ -23,17 +26,28 @@ final class JudgeProbe: WordChoiceJudge {
 
     func forgetAll() {
         all = []
+        confirmed = []
         last = nil
     }
 
-    func choose(among candidates: [String], after textBefore: String) -> WordChoiceVerdict {
-        let start = DispatchTime.now().uptimeNanoseconds
-        let verdict = judge.choose(among: candidates, after: textBefore)
-        let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
-        let asked = Asked(candidates: candidates, textBefore: textBefore, verdict: verdict, milliseconds: milliseconds)
+    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+        let asked = time(candidates, textBefore, typed) { judge.choose(among: candidates, after: textBefore, insteadOf: typed) }
         all.append(asked)
         last = asked
-        return verdict
+        return asked.verdict
+    }
+
+    func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+        let asked = time([word], textBefore, typed) { judge.confirm(word, after: textBefore, insteadOf: typed) }
+        confirmed.append(asked)
+        return asked.verdict
+    }
+
+    private func time(_ candidates: [String], _ textBefore: String, _ typed: String, _ ask: () -> WordChoiceVerdict) -> Asked {
+        let start = DispatchTime.now().uptimeNanoseconds
+        let verdict = ask()
+        let milliseconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
+        return Asked(candidates: candidates, textBefore: textBefore, typed: typed, verdict: verdict, milliseconds: milliseconds)
     }
 }
 
@@ -45,7 +59,7 @@ final class ScriptedJudge: WordChoiceJudge {
         self.answer = answer
     }
 
-    func choose(among candidates: [String], after textBefore: String) -> WordChoiceVerdict {
+    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
         answer(candidates, textBefore)
     }
 }
@@ -63,6 +77,9 @@ struct JudgeRecording {
 
     var model: String
     var questions: [Question]
+    /// How probable a whole word is after a text (`NextWordScoring.wordLogProbability`), by `key`. Empty for a
+    /// model that is not asked about that.
+    var words: [String: Double] = [:]
 
     static func key(text: String, candidates: [String]) -> String {
         text + "\u{1}" + candidates.joined(separator: "\u{1}")
@@ -87,7 +104,12 @@ struct JudgeRecording {
             let rest = (entry["rest"] as? [String: NSNumber] ?? [:]).mapValues(\.doubleValue)
             return Question(text: text, scores: scores, restOfWord: rest)
         }
-        return JudgeRecording(model: root["model"] as? String ?? "", questions: questions)
+        var words: [String: Double] = [:]
+        for entry in root["words"] as? [[String: Any]] ?? [] {
+            guard let text = entry["text"] as? String, let values = entry["logp"] as? [String: NSNumber] else { continue }
+            for (word, value) in values { words[key(text: text, candidates: [word])] = value.doubleValue }
+        }
+        return JudgeRecording(model: root["model"] as? String ?? "", questions: questions, words: words)
     }
 
     /// One question per line, so that a change to the recording reads as a change to those lines.
@@ -116,15 +138,25 @@ struct JudgeRecording {
                 "rest": question.restOfWord.mapValues(rounded)
             ])))
         }
+        // By text, so that a text stands there once
+        var byText: [String: [String: NSDecimalNumber]] = [:]
+        for (key, value) in words {
+            let parts = key.components(separatedBy: "\u{1}")
+            byText[parts[0], default: [:]][parts[1]] = rounded(value)
+        }
+        let wordLines = try byText.sorted { $0.key < $1.key }.map { "  " + (try line(["text": $0.key, "logp": $0.value] as [String: Any])) }
         let about = "Answers of the local model to the questions the instant typo fixer asks on the cases in "
             + "typo_context_cases.json, replayed by TypoContextBenchmarkTests. text: the sentence in front of the "
             + "word; candidates: the words asked about, each with its first token, its number of tokens and the "
             + "natural logarithm of that token's probability relative to the others (null: none measurable); "
             + "rest: for a candidate of several tokens, the logarithm of the probability of the rest of the word. "
+            + (words.isEmpty ? "" : "words: the logarithm of the probability of a whole word behind a text, among everything that "
+                + "could stand there. ")
             + "Written by testRecordJudgeAnswers."
         let text = "{\n \"about\": \(try line([about]).dropFirst().dropLast()),\n"
             + " \"model\": \(try line([model]).dropFirst().dropLast()),\n"
-            + " \"questions\": [\n" + lines.joined(separator: ",\n") + "\n ]\n}\n"
+            + " \"questions\": [\n" + lines.joined(separator: ",\n") + "\n ]"
+            + (words.isEmpty ? "" : ",\n \"words\": [\n" + wordLines.joined(separator: ",\n") + "\n ]") + "\n}\n"
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
@@ -135,12 +167,16 @@ final class RecordedScorer: NextWordScoring {
     private var byKey: [String: JudgeRecording.Question] = [:]
     private(set) var asked = 0
     private(set) var missing = 0
+    private let words: [String: Double]
+    private(set) var wordsAsked = 0
+    private(set) var wordsMissing = 0
     let asking: WordAsking
 
     var isReady: Bool { true }
 
     init(_ recording: JudgeRecording, asking: WordAsking = .plain) {
         self.asking = asking
+        words = recording.words
         for question in recording.questions {
             byKey[JudgeRecording.key(text: question.text, candidates: question.scores.map(\.word))] = question
         }
@@ -158,6 +194,13 @@ final class RecordedScorer: NextWordScoring {
     func restOfWordLogProbability(of candidate: String, after textBefore: String, deadline: DispatchTime) -> Double? {
         byKey.values.first { $0.text == textBefore && $0.restOfWord[candidate] != nil }?.restOfWord[candidate]
     }
+
+    func wordLogProbability(of word: String, after textBefore: String, deadline: DispatchTime) -> Double? {
+        wordsAsked += 1
+        let value = words[JudgeRecording.key(text: textBefore, candidates: [word])]
+        if value == nil { wordsMissing += 1 }
+        return value
+    }
 }
 
 /// Passes every question on to a real scorer and keeps the answers, including the rest-of-word
@@ -165,6 +208,8 @@ final class RecordedScorer: NextWordScoring {
 final class RecordingScorer: NextWordScoring {
     private let scorer: NextWordScoring
     private(set) var questions: [JudgeRecording.Question] = []
+    /// See `JudgeRecording.words`.
+    private(set) var words: [String: Double] = [:]
     private(set) var failures = 0
     private var seen: Set<String> = []
 
@@ -196,6 +241,24 @@ final class RecordingScorer: NextWordScoring {
 
     func restOfWordLogProbability(of candidate: String, after textBefore: String, deadline: DispatchTime) -> Double? {
         scorer.restOfWordLogProbability(of: candidate, after: textBefore, deadline: deadline)
+    }
+
+    func wordLogProbability(of word: String, after textBefore: String, deadline: DispatchTime) -> Double? {
+        let value = scorer.wordLogProbability(of: word, after: textBefore, deadline: deadline)
+        if let value { words[JudgeRecording.key(text: textBefore, candidates: [word])] = value } else { failures += 1 }
+        return value
+    }
+
+    /// Everything that could be asked about these words, also what the rule of today does not ask, so that
+    /// the recording can be replayed with another one.
+    func recordWords(of asked: [JudgeProbe.Asked], deadline: DispatchTime) {
+        guard asking.typedMargin != nil else { return }
+        for question in asked where question.verdict != .unavailable {
+            for word in question.candidates + [question.typed]
+            where words[JudgeRecording.key(text: question.textBefore, candidates: [word])] == nil {
+                _ = wordLogProbability(of: word, after: question.textBefore, deadline: deadline)
+            }
+        }
     }
 }
 

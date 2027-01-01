@@ -113,6 +113,7 @@ public final class RememberingWordJudge: WordChoiceJudge {
     private struct Question: Hashable {
         let candidates: [String]
         let textBefore: String
+        let typed: String
     }
 
     private let judge: WordChoiceJudge
@@ -126,11 +127,23 @@ public final class RememberingWordJudge: WordChoiceJudge {
         self.server = server
     }
 
-    public func choose(among candidates: [String], after textBefore: String) -> WordChoiceVerdict {
-        guard let server = server() else { return judge.choose(among: candidates, after: textBefore) }
-        let question = Question(candidates: candidates, textBefore: textBefore)
+    public func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+        answer(to: Question(candidates: candidates, textBefore: textBefore, typed: typed)) {
+            judge.choose(among: candidates, after: textBefore, insteadOf: typed)
+        }
+    }
+
+    /// (There are always two candidates or more in the other question.)
+    public func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+        answer(to: Question(candidates: [word], textBefore: textBefore, typed: typed)) {
+            judge.confirm(word, after: textBefore, insteadOf: typed)
+        }
+    }
+
+    private func answer(to question: Question, _ ask: () -> WordChoiceVerdict) -> WordChoiceVerdict {
+        guard let server = server() else { return ask() }
         if let known = memory.answer(to: question, under: server) { return known }
-        let verdict = judge.choose(among: candidates, after: textBefore)
+        let verdict = ask()
         switch verdict {
         case .sure, .likely, .notSure: memory.remember(verdict, to: question, under: server)
         case .gaveUp, .unavailable: break // no answer, and the next time there may be one

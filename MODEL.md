@@ -1,6 +1,6 @@
 # The model
 
-WriteRight comes with one language model, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf` (TO FILL IN MB). It does two things, both on your Mac: it writes the corrected form of a sentence, and it tells the instant typo fixer which of several words fits the sentence so far.
+WriteRight comes with one language model, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf` (TO FILL IN MB). It does two things, both on your Mac: it writes the corrected form of a sentence, and it tells the instant typo fixer which of several words fits the sentence so far and whether an unusual word was meant as it was typed.
 
 ## What it is
 

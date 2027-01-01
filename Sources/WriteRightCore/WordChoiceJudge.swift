@@ -19,7 +19,8 @@ public enum WordChoiceVerdict: Equatable, Sendable {
     case unavailable
 }
 
-/// Picks one of several real words from the sentence in front of them.
+/// Picks one of several real words from the sentence in front of them, and says whether what was typed
+/// was a slip at all.
 ///
 /// The instant typo fixer asks while a key press is being handled, so an implementation must answer
 /// within a fixed, short time and must never throw: whatever goes wrong is `.gaveUp` (it was asked
@@ -28,7 +29,16 @@ public protocol WordChoiceJudge: AnyObject {
     /// - Parameters:
     ///   - candidates: two or more words, each one edit away from what was typed.
     ///   - textBefore: the current sentence up to, but not including, the typed word.
-    func choose(among candidates: [String], after textBefore: String) -> WordChoiceVerdict
+    ///   - typed: that word.
+    func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict
+
+    /// The same for a word with only one real word close to it, where there is nothing to choose: `.sure` when
+    /// it may be changed, `.notSure` when it may have been meant as it was typed ("webhook").
+    func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict
+}
+
+extension WordChoiceJudge {
+    public func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict { .unavailable }
 }
 
 /// How probable a language model finds one candidate as the next word.
@@ -60,11 +70,18 @@ public struct WordAsking: Hashable, Sendable {
     /// Natural-log units: 7 is about 1,100 times as probable as every other word, 4 about 55 times.
     public let sureMargin: Double
     public let likelyMargin: Double
+    /// From which lead on over the word as it was typed another one may take its place. Nil for a model
+    /// that is not asked about that.
+    public let typedMargin: Double?
+    /// A word that is at least this probable in the sentence is what the sentence asks for, and is not
+    /// compared with what was typed.
+    static let expected = log(0.0001)
 
-    public init(opening: String, sureMargin: Double, likelyMargin: Double) {
+    public init(opening: String, sureMargin: Double, likelyMargin: Double, typedMargin: Double? = nil) {
         self.opening = opening
         self.sureMargin = sureMargin
         self.likelyMargin = likelyMargin
+        self.typedMargin = typedMargin
     }
 
     /// The small model: it goes on with the sentence as it stands, without any format around it.
@@ -76,13 +93,18 @@ public struct WordAsking: Hashable, Sendable {
     /// TypoContextBenchmarkTests it then settled 203, and 286 so, both with one wrong. Shown the typed word
     /// as well it goes by the letters and not by the sentence, and makes "flight" of "they got into a flght".
     /// The margins were set so that it makes no more wrong changes than the small model does.
+    ///
+    /// It knows many a name and many a word of a trade that the spell checker does not, and so it is asked about
+    /// the typed word too: "cola" fits better than any other word close to "colab", and is not what was meant. Of 31
+    /// such words that became another one, 21 stay as typed by this, and of 2,361 right repairs 22 are left out.
+    /// Where only one word is close, 142 of 156 stay ("webhook", "ansible"), for 1 of 468 right repairs.
     public static let inReply = WordAsking(
-        opening: "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n", sureMargin: 5, likelyMargin: 3
+        opening: "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n", sureMargin: 5, likelyMargin: 3, typedMargin: 8
     )
 }
 
-/// The two questions `ModelWordJudge` asks a language model. Both return nil when there is no
-/// answer by `deadline`; neither may block longer than that or throw.
+/// The questions `ModelWordJudge` asks a language model. They return nil when there is no
+/// answer by `deadline`; none may block longer than that or throw.
 public protocol NextWordScoring: AnyObject {
     /// False when there is no model to ask right now (not started, busy with something else).
     /// Then nothing is sent and nobody waits.
@@ -105,6 +127,10 @@ public protocol NextWordScoring: AnyObject {
         after textBefore: String,
         deadline: DispatchTime
     ) -> Double?
+
+    /// The natural logarithm of the probability of the whole word after `textBefore`, among everything
+    /// that could stand there.
+    func wordLogProbability(of word: String, after textBefore: String, deadline: DispatchTime) -> Double?
 }
 
 extension NextWordScoring {
@@ -123,7 +149,11 @@ extension NextWordScoring {
 ///   guess. A candidate of several tokens is first compared by its first token, which can only
 ///   overstate it; only when that is not enough is its real probability asked for, at most
 ///   `maximumFollowUps` extra requests, the most probable first. When rivals are left after
-///   that, the answer is `.likely` at best.
+///   that, the answer is `.likely` at best;
+/// - where the model is asked about it (`WordAsking.typedMargin`), the word is what the sentence asks for, or
+///   far more probable than the word as it was typed. And it is not only `.likely` while a letter would have to
+///   go that was no doubled one ("thre" is "three" and not "the"): that slip is rare, a letter left out is not. Of
+///   20 such answers 8 were wrong, of the other likely ones 9 in 377.
 /// Anything less is `.notSure`. Too few words or no model is `.unavailable`; an answer that does
 /// not come within `timeLimit` is `.gaveUp`.
 public final class ModelWordJudge: WordChoiceJudge {
@@ -150,8 +180,50 @@ public final class ModelWordJudge: WordChoiceJudge {
         self.pauseAfterFailure = pauseAfterFailure
     }
 
-    public func choose(among candidates: [String], after textBefore: String) -> WordChoiceVerdict {
+    public func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
         guard candidates.count >= 2, Set(candidates).count == candidates.count else { return .unavailable }
+        return ask(after: textBefore) { deadline in
+            guard let scores = scorer.firstTokenScores(of: candidates, after: textBefore, deadline: deadline),
+                  scores.map(\.word) == candidates
+            else { return nil }
+            var answerMissing = false
+            let verdict = Self.verdict(scores: scores, asking: scorer.asking) { word in
+                let rest = scorer.restOfWordLogProbability(of: word, after: textBefore, deadline: deadline)
+                if rest == nil { answerMissing = true }
+                return rest
+            }
+            if answerMissing { return nil }
+            guard scorer.asking.typedMargin != nil else { return verdict }
+            switch verdict {
+            case .likely(let word) where Slip.hasALetterTooMany(typed, for: word): return .notSure
+            case .sure(let word), .likely(let word):
+                return mayReplace(typed, by: word, after: textBefore, deadline).map { $0 ? verdict : .notSure }
+            case .notSure, .gaveUp, .unavailable: return verdict
+            }
+        }
+    }
+
+    public func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+        guard scorer.asking.typedMargin != nil else { return .unavailable }
+        return ask(after: textBefore) { deadline in
+            mayReplace(typed, by: word, after: textBefore, deadline).map { $0 ? .sure(word) : .notSure }
+        }
+    }
+
+    /// Whether the word is what the sentence asks for, or else far more probable than what was typed. Nil
+    /// without an answer.
+    private func mayReplace(_ typed: String, by word: String, after textBefore: String, _ deadline: DispatchTime) -> Bool? {
+        // The same letters with a capital: no other word
+        guard let margin = scorer.asking.typedMargin, word.lowercased() != typed.lowercased() else { return true }
+        guard let new = scorer.wordLogProbability(of: word, after: textBefore, deadline: deadline) else { return nil }
+        if new >= WordAsking.expected { return true }
+        guard let old = scorer.wordLogProbability(of: typed, after: textBefore, deadline: deadline) else { return nil }
+        return new - old >= margin
+    }
+
+    /// One decision: everything it asks the model has to be answered within the limit. `question` returns nil
+    /// when an answer is missing.
+    private func ask(after textBefore: String, _ question: (_ deadline: DispatchTime) -> WordChoiceVerdict?) -> WordChoiceVerdict {
         guard Self.wordCount(textBefore) >= Self.minimumWordsInFront else { return .unavailable }
         guard scorer.isReady else { return .unavailable }
         if let pausedUntil {
@@ -160,27 +232,12 @@ public final class ModelWordJudge: WordChoiceJudge {
         }
 
         let deadline = DispatchTime.now() + timeLimit
-        guard let scores = scorer.firstTokenScores(of: candidates, after: textBefore, deadline: deadline),
-              scores.map(\.word) == candidates
-        else {
-            return failed()
-        }
-        var answerMissing = false
-        let verdict = Self.verdict(scores: scores, asking: scorer.asking) { word in
-            let rest = scorer.restOfWordLogProbability(of: word, after: textBefore, deadline: deadline)
-            if rest == nil { answerMissing = true }
-            return rest
-        }
         // An answer that arrives after the limit is not used either: the key has waited long enough.
-        if answerMissing || DispatchTime.now() > deadline + 0.005 {
-            return failed()
+        guard let verdict = question(deadline), DispatchTime.now() <= deadline + 0.005 else {
+            pausedUntil = DispatchTime.now() + pauseAfterFailure
+            return .gaveUp
         }
         return verdict
-    }
-
-    private func failed() -> WordChoiceVerdict {
-        pausedUntil = DispatchTime.now() + pauseAfterFailure
-        return .gaveUp
     }
 
     /// The confidence rule on its own, without a model.

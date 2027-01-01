@@ -39,7 +39,7 @@ final class AnswerMemoryTests: XCTestCase {
         var verdict = WordChoiceVerdict.sure("piece")
         var server: LlamaNextWordScorer.Endpoint? = .init(port: 1, apiKey: "first start")
         let judge = RememberingWordJudge(ScriptedJudge { _, _ in asked += 1; return verdict }, server: { server })
-        func choose(_ before: String = "I ate a") -> WordChoiceVerdict { judge.choose(among: ["piece", "peace"], after: before) }
+        func choose(_ before: String = "I ate a") -> WordChoiceVerdict { judge.choose(among: ["piece", "peace"], after: before, insteadOf: "peece") }
 
         XCTAssertEqual(choose(), .sure("piece"))
         verdict = .notSure
@@ -66,6 +66,28 @@ final class AnswerMemoryTests: XCTestCase {
         XCTAssertEqual(choose("a new"), .unavailable)
     }
 
+    /// Fails without: the typed word as a part of the question, or the memory for a word with one close to it.
+    func testAnotherTypedWordIsAnotherQuestion() {
+        final class Judge: WordChoiceJudge {
+            var asked: [String] = []
+            func choose(among candidates: [String], after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+                asked.append(typed); return .sure(candidates[0])
+            }
+            func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
+                asked.append("only \(typed)"); return .notSure
+            }
+        }
+        let inner = Judge()
+        let judge = RememberingWordJudge(inner, server: { .init(port: 1, apiKey: "k") })
+        for _ in 1...2 {
+            for typed in ["peece", "pieace"] {
+                XCTAssertEqual(judge.choose(among: ["piece", "peace"], after: "I ate a", insteadOf: typed), .sure("piece"))
+            }
+            for typed in ["colab", "colaa"] { XCTAssertEqual(judge.confirm("cola", after: "I drank a", insteadOf: typed), .notSure) }
+        }
+        XCTAssertEqual(inner.asked, ["peece", "pieace", "only colab", "only colaa"])
+    }
+
     /// Fails without: the bound, and `forget`.
     func testAJudgeRemembersAFewAnswersAndForgetsThem() {
         var asked: [String] = []
@@ -73,7 +95,7 @@ final class AnswerMemoryTests: XCTestCase {
             ScriptedJudge { _, before in asked.append(before); return .notSure },
             server: { .init(port: 1, apiKey: "k") }
         )
-        func choose(_ number: Int) { _ = judge.choose(among: ["piece", "peace"], after: "slice number \(number) is a") }
+        func choose(_ number: Int) { _ = judge.choose(among: ["piece", "peace"], after: "slice number \(number) is a", insteadOf: "peece") }
         for number in 1...100 { choose(number) }
         XCTAssertEqual(asked.count, 100)
         for number in 61...100 { choose(number) }

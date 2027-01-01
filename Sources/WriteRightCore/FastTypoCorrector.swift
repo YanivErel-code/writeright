@@ -6,7 +6,7 @@ public final class FastTypoCorrector {
     private let spellDocumentTag: Int
 
     /// Asked when several real words are equally close to what was typed ("peece": piece or
-    /// peace?). Without one, see `correctWord`. Only `correctTrailingSpan`, `correctWord` and
+    /// peace?), and whether a word with one close to it was a slip at all. Without one, see `correctWord`. Only `correctTrailingSpan`, `correctWord` and
     /// `applyLiveCorrectionsToSentence` ever ask it; `mayCorrectTrailingSpan` and
     /// `wouldCorrectTrailingSpan` never do.
     public var wordJudge: WordChoiceJudge?
@@ -567,6 +567,8 @@ public final class FastTypoCorrector {
     ///   checker's two own answers agree: its first choice, which ignores the sentence, and the
     ///   first close word of its guess list. Where they differ, the first choice was the wrong
     ///   word in almost every measured case, and nothing is changed.
+    /// And where only one word is close, a judge that knows many words is asked whether what was typed is one
+    /// of its own (`WordChoiceJudge.confirm`): then it stays. The same is asked about the word a judge picked.
     /// Two kinds of words keep an agreement from counting, because the spell checker's order says
     /// nothing about them: a word it never offers (`UnofferedWords`) that is as close as its
     /// guesses, and the typed letters themselves when they are a name without its capital ("ann",
@@ -778,7 +780,7 @@ public final class FastTypoCorrector {
                     {
                         if mayAsk {
                             let asked = DispatchTime.now().uptimeNanoseconds
-                            verdict = judge.choose(among: candidates, after: sentence)
+                            verdict = judge.choose(among: candidates, after: sentence, insteadOf: word)
                             if let allowance = sentenceAllowance {
                                 let waited = Double(DispatchTime.now().uptimeNanoseconds - asked) / 1_000_000_000
                                 sentenceAllowance = (allowance.questions - 1, allowance.seconds - waited)
@@ -837,6 +839,17 @@ public final class FastTypoCorrector {
         guard let candidate = chosen else { return nil }
         // "vnext" is a name and not "next"
         if Slip.isALetterInFront(of: candidate.lowercased(), typed: lower) { return nil }
+        // That no other word is close does not say that this one was meant: "webhook", "ansible" and "saskia"
+        // are words the spell checker does not know. A model that knows more of them is asked. (Not while a whole
+        // sentence is cleaned for a model: that one reads it all.)
+        if handling == .decide, sentenceAllowance == nil, candidate.lowercased() != lower, let judge = wordJudge,
+           let sentence = WordChoiceContext.sentenceInFront(ofTrailingWord: word, in: contextString)
+        {
+            switch judge.confirm(candidate, after: sentence, insteadOf: word) {
+            case .notSure, .gaveUp: return nil
+            case .sure, .likely, .unavailable: break
+            }
+        }
         let styled = applyCaseStyle(from: word, to: candidate)
         return styled == word ? nil : styled
     }

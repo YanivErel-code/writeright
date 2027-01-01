@@ -186,7 +186,7 @@ final class LiveCorrectionStepsTests: XCTestCase {
         // With nobody to ask, the judge does not wait and nothing is sent
         let judge = ModelWordJudge(scorer: scorer)
         let start = Date()
-        XCTAssertEqual(judge.choose(among: ["piece", "peace"], after: "she gave me the biggest"), .unavailable)
+        XCTAssertEqual(judge.choose(among: ["piece", "peace"], after: "she gave me the biggest", insteadOf: "peece"), .unavailable)
         XCTAssertLessThan(Date().timeIntervalSince(start), 0.02)
     }
 

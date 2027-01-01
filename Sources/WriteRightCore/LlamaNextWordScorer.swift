@@ -133,15 +133,23 @@ public final class LlamaNextWordScorer: NextWordScoring {
         after textBefore: String,
         deadline: DispatchTime
     ) -> Double? {
+        logProbability(of: candidate, fromToken: 1, after: textBefore, deadline: deadline)
+    }
+
+    public func wordLogProbability(of word: String, after textBefore: String, deadline: DispatchTime) -> Double? {
+        logProbability(of: word, fromToken: 0, after: textBefore, deadline: deadline)
+    }
+
+    /// That the word goes on as it does from this one of its tokens on, when the ones before it stand there.
+    private func logProbability(of word: String, fromToken first: Int, after textBefore: String, deadline: DispatchTime) -> Double? {
         guard !textBefore.isEmpty, let server = endpoint(),
-              let ids = tokenIDs(of: candidate, server: server, deadline: deadline)
+              let ids = tokenIDs(of: word, server: server, deadline: deadline)
         else { return nil }
-        guard ids.count >= 2 else { return 0 }
 
         var prompt: [Any] = [server.asking.opening + textBefore]
+        prompt += ids.prefix(first).map { $0 as Any }
         var total = 0.0
-        for index in 1..<ids.count {
-            prompt.append(ids[index - 1])
+        for index in ids.indices.dropFirst(first) {
             // With the next token forced and no sampling, the server reports that token's own
             // probability among all tokens, as the model computed it before the bias.
             let body: [String: Any] = [
@@ -160,6 +168,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
                   !value.isNaN, value <= 0.0001
             else { return nil }
             total += min(0, value)
+            prompt.append(ids[index])
         }
         return total
     }

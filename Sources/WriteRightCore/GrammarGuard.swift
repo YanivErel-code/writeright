@@ -2820,6 +2820,14 @@ enum Slip {
         return extra != second && !keysAreNeighbours(extra, second)
     }
 
+    /// What was typed is the word with one letter more, and not with a letter twice ("thre" and "the").
+    static func hasALetterTooMany(_ typed: String, for word: String) -> Bool {
+        let x = Array(typed), y = Array(word)
+        guard x.count == y.count + 1 else { return false }
+        let same = zip(x, y).prefix { $0 == $1 }.count
+        return x[(same + 1)...] == y[same...] && (same == 0 || x[same] != x[same - 1])
+    }
+
     /// The hand lay beside the right keys: every key that was pressed is a key of `meant` or lies
     /// next to one, in the order of the word, and at most one letter is missing ("jgio" for "how":
     /// j and g lie beside h, i beside o). Letter by letter such a word looks like nothing at all.

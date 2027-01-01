@@ -30,6 +30,8 @@ import XCTest
 /// - every "clear" case comes out right, every "leave alone" case is untouched and no "name"
 ///   becomes another word, with the recorded model and without any model (cases marked
 ///   `"asserted": false` are counted only);
+/// - of the "rare word" cases, words that the spell checker does not know and that were meant, at most
+///   `maxRareChanged` become another word with the model that is asked about them;
 /// - of the ambiguous cases decided between close words, at most `maxWrongWithJudge` come out
 ///   wrong with the model and `maxWrongWithoutJudge` without it, and at least
 ///   `minRightWithJudge` and `minRightWithoutJudge` come out right;
@@ -50,8 +52,8 @@ import XCTest
 ///   to the built-in file); "clear" and "leave alone" are still asserted.
 /// - `WRITERIGHT_TYPO_BENCH_RECORDING`: another recording to replay or, for
 ///   `testRecordJudgeAnswers`, the file to write.
-/// - `WRITERIGHT_TYPO_BENCH_MARGINS`: other margins than those of the model, "5,3" for sure and likely: how
-///   they were chosen. The bounds then do not apply either.
+/// - `WRITERIGHT_TYPO_BENCH_MARGINS`: other margins than those of the model, "5,3" for sure and likely or
+///   "5,3,8" with the one over the word as typed: how they were chosen. The bounds then do not apply either.
 /// - `WRITERIGHT_LIVE_AS`: which model `WRITERIGHT_TYPO_BENCH_RECORDING` is of (`small`, `reader`).
 /// - `WRITERIGHT_TYPO_BENCH_REPORT`: where the report goes (default
 ///   `.build/typo-context-benchmark.txt`; the live test adds `-live` to the name).
@@ -66,7 +68,9 @@ final class TypoContextBenchmarkTests: XCTestCase {
     // model 278 right and 1 wrong, without a model 152 right and 8 wrong (before the fixer read
     // the sentence: 166 right, 262 wrong). The bounds leave room for a spell checker that answers
     // a little differently, not for a rule that stopped working.
-    // With the reader's trial file it was 286 right and 1 wrong.
+    // With the reader's trial file it was 277 right and 1 wrong. (Nine more would be right if a likely answer
+    // were enough where a letter has to go: see `ModelWordJudge`. In these cases every such slip is there as
+    // often as the others, which it is not where people type.)
     static let maxWrongWithJudge = 3
     static let minRightWithJudge = 250
     static let maxWrongWithoutJudge = 12
@@ -75,6 +79,9 @@ final class TypoContextBenchmarkTests: XCTestCase {
     /// could be a price); none may become a wrong word. The model of the first recording settled all of them,
     /// the 270M of version 1.3.6 leaves 3 and the reader's trial file 2.
     static let maxClearLeftAsTyped = 4
+    /// Of the 40 rare words the reader's trial file changes 1 ("zsofia"). Without the question about the typed
+    /// word it would be 8, and without a model 9.
+    static let maxRareChanged = 4
 
     // Live test: at most this share of the ambiguous cases may be changed into the wrong word, and
     // a decision may take this long at the 95th percentile and never longer than the hard limit
@@ -119,9 +126,11 @@ final class TypoContextBenchmarkTests: XCTestCase {
         let gotWithoutJudge: String
         /// What the judge was asked and said; nil when it was not asked.
         let question: JudgeProbe.Asked?
+        /// The same for a word with only one close to it.
+        let confirmation: JudgeProbe.Asked?
     }
 
-    private static let categories = ["ambiguous", "clear", "name", "leave alone"]
+    private static let categories = ["ambiguous", "clear", "name", "leave alone", "rare word"]
 
     // MARK: - The code under test
 
@@ -148,6 +157,8 @@ final class TypoContextBenchmarkTests: XCTestCase {
             } else {
                 outcome = (after == original) ? .unchanged : .wrong
             }
+        } else if item.category == "rare word" {
+            outcome = (after.lowercased() == original.lowercased()) ? .right : .wrong // "Ikea" is right too
         } else {
             outcome = (after == original) ? .right : .wrong
         }
@@ -163,13 +174,13 @@ final class TypoContextBenchmarkTests: XCTestCase {
         let withoutJudge = FastTypoCorrector()
 
         return cases.map { item in
-            probe.last = nil
+            probe.forgetAll()
             let after = textAfterInstantFix(before: item.before, typed: item.typed, corrector: withJudge)
             let (outcome, got) = Self.outcome(of: after, for: item)
-            let question = probe.last
+            let question = probe.last, confirmation = probe.confirmed.last
             var outcomeWithout = outcome
             var gotWithout = got
-            if question != nil {
+            if question != nil || confirmation != nil {
                 let plain = textAfterInstantFix(before: item.before, typed: item.typed, corrector: withoutJudge)
                 (outcomeWithout, gotWithout) = Self.outcome(of: plain, for: item)
             }
@@ -179,7 +190,8 @@ final class TypoContextBenchmarkTests: XCTestCase {
                 got: got,
                 outcomeWithoutJudge: outcomeWithout,
                 gotWithoutJudge: gotWithout,
-                question: question
+                question: question,
+                confirmation: confirmation
             )
         }
     }
@@ -195,11 +207,18 @@ final class TypoContextBenchmarkTests: XCTestCase {
         if let only = environment["WRITERIGHT_LIVE_AS"], !only.isEmpty { try XCTSkipUnless(only == model.rawValue) }
         var asking = try XCTUnwrap(LlamaServerManager.wordAsking(path: "", measured: model))
         let margins = (environment["WRITERIGHT_TYPO_BENCH_MARGINS"] ?? "").split(separator: ",").compactMap { Double($0) }
-        if margins.count == 2 { asking = WordAsking(opening: asking.opening, sureMargin: margins[0], likelyMargin: margins[1]) }
+        if margins.count >= 2 {
+            asking = WordAsking(
+                opening: asking.opening, sureMargin: margins[0], likelyMargin: margins[1],
+                typedMargin: margins.count > 2 ? margins[2] : asking.typedMargin
+            )
+        }
         let casesURL = Self.casesURL()
         let builtInCases = casesURL == Self.builtInCasesURL && margins.isEmpty
-        let cases = try Self.loadCases(from: casesURL)
+        var cases = try Self.loadCases(from: casesURL)
         try Self.checkCases(cases, fileName: casesURL.lastPathComponent)
+        // Nobody is asked about them where the model is not
+        if asking.typedMargin == nil { cases.removeAll { $0.category == "rare word" } }
 
         let recordingURL = Self.recordingURL(model)
         let recorded = RecordedScorer(
@@ -213,7 +232,8 @@ final class TypoContextBenchmarkTests: XCTestCase {
             measured,
             title: "Instant typo fixer on \(casesURL.lastPathComponent), model answers replayed from \(recordingURL.lastPathComponent)",
             extra: [
-                "Questions for the model: \(recorded.asked), of which not in the recording: \(recorded.missing)"
+                "Questions for the model: \(recorded.asked), of which not in the recording: \(recorded.missing)",
+                "Whole words asked about: \(recorded.wordsAsked), of which not in the recording: \(recorded.wordsMissing)"
             ]
         )
         print(report.summary)
@@ -224,6 +244,14 @@ final class TypoContextBenchmarkTests: XCTestCase {
         Self.assertClearNamesAndLeaveAlone(measured, clearLeftAsTyped: model == .small ? 0 : Self.maxClearLeftAsTyped)
 
         guard builtInCases else { return }
+        if asking.typedMargin != nil {
+            let changed = measured.filter { $0.benchCase.category == "rare word" && $0.outcome == .wrong }
+            XCTAssertLessThanOrEqual(
+                changed.count, Self.maxRareChanged, changed.map { "\($0.benchCase.typed) -> \($0.got)" }.joined(separator: ", ")
+            )
+            XCTAssertGreaterThan(recorded.wordsAsked, 300, "The model must be asked about the word that was typed")
+            XCTAssertLessThanOrEqual(Double(recorded.wordsMissing), 0.05 * Double(recorded.wordsAsked), "Record it again")
+        }
         XCTAssertGreaterThan(recorded.asked, 300, "The model must be asked about the words with several close corrections")
         // The ordinary typos must reach the model too: in a short phrase it is never asked, and
         // a rule that leaves them as typed in longer sentences would go unnoticed.
@@ -287,13 +315,18 @@ final class TypoContextBenchmarkTests: XCTestCase {
 
         var extra: [String] = []
         for (name, run) in [("first run", first), ("second run", second)] {
-            let asked = run.compactMap(\.question)
-            let answered = asked.filter { $0.verdict != .unavailable && $0.verdict != .gaveUp }.map(\.milliseconds).sorted()
+            let asked = run.compactMap { $0.question ?? $0.confirmation }.filter { $0.verdict != .unavailable }
+            let answered = asked.filter { $0.verdict != .gaveUp }.map(\.milliseconds).sorted()
+            let confirmed = run.compactMap(\.confirmation).filter { $0.verdict != .unavailable && $0.verdict != .gaveUp }.map(\.milliseconds).sorted()
             let noAnswer = asked.filter { $0.verdict == .gaveUp }
             extra.append(
                 "\(name): model asked \(asked.count) times, answered \(answered.count); time for a decision in ms: "
                     + "median \(Self.format(Self.percentile(answered, 0.5))), 95th percentile \(Self.format(Self.percentile(answered, 0.95))), "
                     + "longest \(Self.format(answered.last ?? 0)); gave up (too slow or failed): \(noAnswer.count)"
+            )
+            extra.append(
+                "\(name): of these, words with only one close to them \(confirmed.count): "
+                    + "median \(Self.format(Self.percentile(confirmed, 0.5))), 95th percentile \(Self.format(Self.percentile(confirmed, 0.95)))"
             )
 
             XCTAssertGreaterThan(answered.count, 300 * cases.count / 766, "\(name): the model was hardly asked")
@@ -328,7 +361,7 @@ final class TypoContextBenchmarkTests: XCTestCase {
 
         // A question the model did not answer in time leaves the word as typed. How often that
         // happens is limited above; it is not a wrong answer of the rule.
-        Self.assertClearNamesAndLeaveAlone(second.filter { $0.question?.verdict != .gaveUp }, clearLeftAsTyped: Self.maxClearLeftAsTyped)
+        Self.assertClearNamesAndLeaveAlone(second.filter { ($0.question ?? $0.confirmation)?.verdict != .gaveUp }, clearLeftAsTyped: Self.maxClearLeftAsTyped)
     }
 
     /// Asks the real model every question the cases lead to and writes the answers down, so that
@@ -345,11 +378,12 @@ final class TypoContextBenchmarkTests: XCTestCase {
         let recorder = RecordingScorer(LlamaNextWordScorer(endpoint: { endpoint }))
         // Every answer is wanted here, however long it takes
         let judge = ModelWordJudge(scorer: recorder, timeLimit: 30, pauseAfterFailure: 0)
-        _ = Self.measure(cases, judge: judge)
+        let measured = Self.measure(cases, judge: judge)
+        recorder.recordWords(of: measured.compactMap { $0.question ?? $0.confirmation }, deadline: .now() + 600)
         await server.stop()
 
         XCTAssertEqual(recorder.failures, 0, "The model did not answer every question")
-        let recording = JudgeRecording(model: server.modelName, questions: recorder.questions)
+        let recording = JudgeRecording(model: server.modelName, questions: recorder.questions, words: recorder.words)
         try recording.write(to: URL(fileURLWithPath: target))
         print("Recorded \(recording.questions.count) questions to \(target)")
     }
@@ -369,8 +403,8 @@ final class TypoContextBenchmarkTests: XCTestCase {
                 XCTAssertNotEqual(item.expected, item.typed, "\(item.id): the expected name has a capital")
             }
             XCTAssertEqual(
-                item.expected == nil, item.category == "leave alone",
-                "\(item.id): only \"leave alone\" cases have no expected word"
+                item.expected == nil, ["leave alone", "rare word"].contains(item.category),
+                "\(item.id): only \"leave alone\" and \"rare word\" cases have no expected word"
             )
         }
         // No fixed answer per typo may pass: every ambiguous typo asks for two words or more
@@ -409,6 +443,8 @@ final class TypoContextBenchmarkTests: XCTestCase {
                     item.outcomeWithoutJudge, .wrong,
                     "\(benchCase.id): the name in \(sentence) must not become another word without a model, got \"\(item.gotWithoutJudge)\""
                 )
+            case "rare word":
+                break // counted: only a model that is asked about them can keep them
             case "leave alone":
                 XCTAssertEqual(item.outcome, .right, "\(benchCase.id): \"\(benchCase.typed)\" in \(sentence) must not be changed, got \"\(item.got)\"")
                 XCTAssertEqual(
@@ -507,7 +543,7 @@ final class TypoContextBenchmarkTests: XCTestCase {
                 + pad("unchanged", 11) + pad("wrong %", 9))
             for category in categories {
                 let items = measured.filter { $0.benchCase.category == category }
-                lines.append(row(category, items.map(pick), leaveAlone: category == "leave alone"))
+                lines.append(row(category, items.map(pick), leaveAlone: ["leave alone", "rare word"].contains(category)))
             }
             let ambiguous = measured.filter { $0.benchCase.category == "ambiguous" }
             if !ambiguous.isEmpty {
