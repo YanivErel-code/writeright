@@ -207,14 +207,14 @@ struct PlaygroundTab: View {
            newValue.count == oldValue.count + 1,
            newValue.hasPrefix(oldValue),
            let lastChar = newValue.last,
-           " .,?!;:".contains(lastChar)
+           " .,?!;:\n".contains(lastChar)
         {
             let beforeDelim = String(newValue.dropLast())
-            if let span = controller.corrector.correctTrailingSpan(
-                in: beforeDelim,
-                allowFieldStartCapitalization: true,
-                personalDictionary: settings.personalDictionary
-            ) {
+            let dictionary = settings.personalDictionary
+            if let span = lastChar == "\n"
+                ? controller.corrector.fixBeforeReturn(in: beforeDelim, personalDictionary: dictionary)
+                : controller.corrector.correctTrailingSpan(in: beforeDelim, allowFieldStartCapitalization: true, personalDictionary: dictionary)
+            {
                 let updated = String(beforeDelim.dropLast(span.oldLength)) + span.replacement + String(lastChar)
                 session.text = updated
                 controller.recordCorrection(

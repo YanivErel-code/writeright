@@ -23,7 +23,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 **Return and Enter fix the word in front of them,** as a space does. The last word of a message has no space behind it, and so it was sent as you typed it. The correction goes first and Return follows it, in a terminal 0.06 seconds later, because programs there can take a Return right behind a letter for part of a pasted text.
 
 - It only looks at a word of letters with a sentence in front of it: two ordinary words on the same line, one of them such as "the", "is" or "to". A name, a search or an answer of a word or two, a line that reads as a command, and everything in a search field stay as they are, and Return adds no capital.
-- `⌫` cannot take back what was sent. So a word you have put back is never changed by Return, and without an answer of the model it changes only what the letters leave no doubt about.
+- `⌫` cannot take back what was sent. So a word you have put back is not changed by Return, also when it was Return that changed it and you went back and typed it again, and without an answer of the model it changes only what the letters leave no doubt about.
 - Of 3,310 lines people typed that end with a word, Return now puts the last one right in 82 and changes it wrongly in 9 (with the larger model 81 and 4, without a model 48 and 4).
 
 **An answer that comes too late no longer leaves a clear typo behind.** When a Mac was busy and the model did not answer within 80 ms, the word stayed as typed, also one like "temprature". Now it goes by the letters there, where they leave no doubt. With every answer too late, 499 silent changes in 6,435 lines are right and 56 are wrong; before, they were 182 and 29.

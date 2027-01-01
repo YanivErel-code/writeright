@@ -15,6 +15,8 @@ public enum WordBeforeReturn {
         let tokens = text[(text.lastIndex(where: \.isNewline).map { text.index(after: $0) } ?? text.startIndex)...]
             .split(whereSeparator: \.isWhitespace).map(String.init)
         let front = tokens.dropLast()
+        // A line of Python, in a terminal: "from numpy import arange"
+        if front.first == "from", front.contains("import") { return false }
         // "@dana lev", ":thumbs": a list of people or pictures is likely to be open
         if let last = front.last, last.count > 1, "@#:/".contains(last.prefix(1)) { return false }
         guard front.lazy.filter(isOrdinary).prefix(ordinaryWordsInFront).count == ordinaryWordsInFront else { return false }

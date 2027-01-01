@@ -75,9 +75,9 @@ final class WordBeforeReturnTests: XCTestCase {
         // A line that was recalled with an arrow key, and one that is not shown
         let recalled = try typist(app: terminal)
         recalled.arrow(caretAfter: "echo ")
-        recalled.type("the calender")
+        recalled.type("put the calender")
         recalled.pressReturn()
-        XCTAssertEqual(recalled.lastLine, "echo the calender")
+        XCTAssertEqual(recalled.lastLine, "echo put the calender", "enough words in front: it stays because the line was edited")
         let hidden = try typist(app: terminal)
         hidden.terminalShowsItsText = false
         hidden.type("sudo ls")
@@ -85,6 +85,14 @@ final class WordBeforeReturnTests: XCTestCase {
         hidden.type("this is my calender")
         hidden.pressReturn(sendsTheMessage: true)
         XCTAssertEqual(hidden.lastLine, "this is my calender", "it may be a password")
+    }
+
+    /// Fails without: the line of Python in `mayBeFixed`.
+    func testReturnNeverChangesALineOfPython() throws {
+        for line in ["from numpy import arange", "from bisect import insort", "from the_shop import calender"] {
+            XCTAssertEqual(try sent(line, in: terminal), line)
+        }
+        XCTAssertEqual(try sent("It is from the import calender", in: terminal), "It is from the import calendar")
     }
 
     /// Fails without: `withoutANewCapital`.
@@ -136,6 +144,39 @@ final class WordBeforeReturnTests: XCTestCase {
         again.type("So it is on the calender")
         again.pressReturn(sendsTheMessage: true)
         XCTAssertEqual(again.lastLine, "So it is on the calendar")
+    }
+
+    /// Return changed the word, the person went back and typed it as before: it was meant so. ⌫ cannot say that here.
+    ///
+    /// Fails without: `lineFixedByReturn` in `decideBeforeReturn`, and its end in `forgetRecent`.
+    func testAWordTypedAgainAfterReturnChangedItStays() throws {
+        for app in ["com.example.notes", terminal] {
+            let typist = try typist(app: app)
+            typist.type("The new library is called calender")
+            typist.pressReturn()
+            XCTAssertEqual(typist.lastLine, "The new library is called calendar")
+            guard app != terminal else { continue }
+            for _ in 0..<2 {
+                typist.wait(3)
+                typist.delete(1 + "calendar".count)
+                XCTAssertEqual(typist.field, "The new library is called ")
+                typist.type("calender")
+                typist.pressReturn()
+                XCTAssertEqual(typist.lastLine, "The new library is called calender")
+            }
+            // Another line is looked at as ever
+            typist.type("Please put it on the calender")
+            typist.pressReturn()
+            XCTAssertEqual(typist.lastLine, "Please put it on the calendar")
+        }
+        // What was typed is forgotten (the switch in Settings, secure keyboard entry): the line with it
+        let typist = try typist()
+        typist.type("The new library is called calender")
+        typist.pressReturn(sendsTheMessage: true)
+        typist.learner.forgetRecent()
+        typist.type("The new library is called calender")
+        typist.pressReturn(sendsTheMessage: true)
+        XCTAssertEqual(typist.lastLine, "The new library is called calendar")
     }
 
     /// The words of the dictionary stay, and so does everything with the switch off or with an input method.
@@ -236,5 +277,15 @@ final class WordBeforeReturnTests: XCTestCase {
 
         let tap = try RepositoryFiles.code(of: "Sources/WriteRight/KeyTap.swift")
         XCTAssertTrue(tap.contains("case 36, 76: return event.flags.isDisjoint(with: [.maskCommand, .maskControl]) ? .question : .press"))
+    }
+
+    /// The Playground shows what WriteRight does elsewhere.
+    ///
+    /// Fails without: Return among the marks that end a word there, and its own fix.
+    func testReturnFixesTheWordInThePlayground() throws {
+        let code = try RepositoryFiles.code(of: "Sources/WriteRight/PlaygroundTab.swift")
+        let part = try XCTUnwrap(RepositoryFiles.part(of: code, from: "private func handleTextChanged(", to: "recordCorrection("))
+        XCTAssertTrue(part.contains(#"" .,?!;:\n".contains(lastChar)"#))
+        XCTAssertTrue(part.contains("lastChar == \"\\n\"\n                ? controller.corrector.fixBeforeReturn(in: beforeDelim"))
     }
 }
