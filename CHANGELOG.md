@@ -13,7 +13,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - **Left as typed:** names, numbers, codes, commands, addresses and the words of your dictionary, as before. Now also British spelling beside American, words said twice on purpose ("so so good"), and words written as they are spoken ("yall", "coulda").
 - **Each paragraph is checked by itself,** and so is each line of a list that has two words or more. A mistake in the last line of a long text is found as well as one in the first.
 
-**The instant typo fixer no longer changes right words behind your back.** It replaced every word macOS does not know by the nearest one it does: "colour" by "color", names typed small, initials, product names. In 4,035 lines people really typed it made 395 wrong silent changes; now it makes 43, and 401 right ones (before: 422).
+**The instant typo fixer no longer changes right words behind your back.** It replaced every word macOS does not know by the nearest one it does: "colour" by "color", names typed small, initials, product names. In 4,035 lines people really typed it made 394 wrong silent changes; now it makes 43, and 401 right ones (before: 422).
 
 - It changes a word only when a slip is likely: the new word has to be one in common use and to fit the sentence clearly better than the word as you typed it. The model is asked about both. On a Mac that cannot answer within 80 ms it goes by the letters alone and corrects less; the check of the sentence finds the rest.
 - No capital any more after a short form with a stop: "10 a.m. instead" became "10 a.m. Instead", and so did the word after "the U.S." and "Inc."
