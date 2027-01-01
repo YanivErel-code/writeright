@@ -112,9 +112,9 @@ extension GrammarGuard {
             .punctuation: Limits(never),
         ])
 
-        /// For the 0.6B model since version 1.3.8 (`MeasuredModel.compactReader`): the limits of the one before it, whose further training
-        /// it is.
-        // WITH ANOTHER FILE: its limits. This is the one place that holds them; fitted ones go here as a table, like the two others.
+        /// For the 0.6B model since version 1.3.8 (`MeasuredModel.compactReader`): the limits of the one before it. It
+        /// is the same model in a smaller file, with fewer words in its table, and was not trained further.
+        // WITH ANOTHER FILE: its limits, and the sentence in README.md about what they were fitted to. This is the one place that holds them; fitted ones go here as a table, like the two others.
         public static let compactReader = standard
 
         /// For the larger model (Qwen3 1.7B), fitted in the same way to what it made of 4,035 lines people typed. It is right more often, so it is
