@@ -47,11 +47,36 @@ final class ModelStartTests: XCTestCase {
         let manager: LlamaServerManager
         let log: String
 
+        /// The models that were started so far.
+        var models: [String] {
+            starts.compactMap { start in start.range(of: #"(?<=-m ).*?\.gguf(?= )"#, options: .regularExpression).map { String(start[$0]) } }
+        }
+
         /// The setting for the graphics processor and the argument list of every start so far.
         var starts: [String] {
             ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "")
                 .split(separator: "\n").map(String.init)
         }
+    }
+
+    /// An empty folder with the stand-in server in it.
+    private func makeFolder(graphics: Behaviour, main: Behaviour) throws -> (path: String, binary: String, log: String) {
+        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: Self.perl), "The stand-in server needs \(Self.perl)")
+        let folder = (NSTemporaryDirectory() as NSString).appendingPathComponent("writeright-start-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: folder) }
+        let binary = folder + "/stand-in-server", log = folder + "/starts.txt"
+        try Self.standIn(graphics: graphics, main: main, log: log).write(toFile: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary)
+        return (folder, binary, log)
+    }
+
+    /// Only its name matters: the stand-in does not open it.
+    @discardableResult
+    private func put(_ name: String, in folder: String) throws -> String {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        XCTAssertTrue(FileManager.default.createFile(atPath: folder + "/" + name, contents: Data("not a model".utf8)))
+        return folder + "/" + name
     }
 
     @MainActor
@@ -61,30 +86,18 @@ final class ModelStartTests: XCTestCase {
         startTimeLimit: TimeInterval = 20,
         slowStartAfter: TimeInterval = 10
     ) throws -> Stand {
-        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: Self.perl), "The stand-in server needs \(Self.perl)")
-        let folder = (NSTemporaryDirectory() as NSString).appendingPathComponent("writeright-start-test-\(UUID().uuidString)")
-        let inFolder = { (name: String) in (folder as NSString).appendingPathComponent(name) }
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let binary = inFolder("stand-in-server")
-        let log = inFolder("starts.txt")
-        try Self.standIn(graphics: graphics, main: main, log: log).write(toFile: binary, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary)
-        // Only its name matters: the stand-in does not open it
-        XCTAssertTrue(FileManager.default.createFile(atPath: inFolder("model.gguf"), contents: Data("not a model".utf8)))
+        let folder = try makeFolder(graphics: graphics, main: main)
         let manager = LlamaServerManager(
             // A port the system picks: never the app's own
             port: try XCTUnwrap(LlamaServerManager.availableLoopbackPort(preferred: 0)),
-            modelPath: inFolder("model.gguf"),
-            binaryPath: binary,
-            stateDirectory: inFolder("state"),
+            modelPath: try put("model.gguf", in: folder.path),
+            binaryPath: folder.binary,
+            stateDirectory: folder.path + "/state",
             startTimeLimit: startTimeLimit,
             slowStartAfter: slowStartAfter
         )
-        addTeardownBlock {
-            await MainActor.run { manager.stop() }
-            try? FileManager.default.removeItem(atPath: folder)
-        }
-        return Stand(manager: manager, log: log)
+        addTeardownBlock { await MainActor.run { manager.stop() } }
+        return Stand(manager: manager, log: folder.log)
     }
 
     // MARK: - The decision
@@ -276,6 +289,149 @@ final class ModelStartTests: XCTestCase {
         await start.value
         XCTAssertEqual(stand.manager.state, .stopped)
         XCTAssertEqual(stand.starts.count, 1)
+    }
+
+    // MARK: - Another model
+
+    /// Settings say it twice when a download is done: the download loads its model, and so does the change of the chosen one.
+    /// A model of more than a gigabyte is loaded once for that.
+    ///
+    /// Fails without: the look at what runs already, in `restart`.
+    @MainActor
+    func testOneChangeLoadsTheModelOnce() async throws {
+        let stand = try makeStand(graphics: .slow, main: .serves), manager = stand.manager
+        await manager.ensureRunning()
+        let other = try put("other.gguf", in: (manager.modelPath as NSString).deletingLastPathComponent)
+        let first = Task { @MainActor in await manager.restart(modelPath: other) }
+        for _ in 0..<200 where stand.starts.count < 2 { try await Task.sleep(nanoseconds: 20_000_000) }
+        // It is still loading
+        XCTAssertFalse(manager.isServing)
+        await manager.restart(modelPath: other)
+        await first.value
+        XCTAssertTrue(manager.isServing, manager.state.statusText)
+        // And when it is there
+        await manager.restart(modelPath: other)
+        XCTAssertTrue(manager.isServing)
+        XCTAssertEqual(stand.models.map { ($0 as NSString).lastPathComponent }, ["model.gguf", "other.gguf"])
+
+        // Another port is another start
+        await manager.restart(modelPath: other, port: try XCTUnwrap(LlamaServerManager.availableLoopbackPort(preferred: 0)))
+        XCTAssertEqual(stand.starts.count, 3)
+        XCTAssertTrue(manager.isServing, manager.state.statusText)
+    }
+
+    // MARK: - After an update
+
+    /// A copy of the app with its settings and both places a model is taken from. `begin` is what a start of the app does
+    /// (`WriteRightAppDelegate`).
+    @MainActor
+    private final class Copy {
+        let defaults = MemoryDefaults()
+        let resources: String, models: String
+        private let folder: (path: String, binary: String, log: String)
+        private(set) var settings: AppSettings!
+        private(set) var manager: LlamaServerManager!
+
+        init(_ folder: (path: String, binary: String, log: String)) {
+            self.folder = folder
+            resources = folder.path + "/WriteRight.app/Contents/Resources"
+            models = folder.path + "/models"
+        }
+
+        func begin() async throws {
+            manager?.stop()
+            settings = AppSettings(defaults: defaults, resources: resources, models: models)
+            manager = LlamaServerManager(
+                port: try XCTUnwrap(LlamaServerManager.availableLoopbackPort(preferred: 0)), modelPath: settings.modelPath,
+                binaryPath: folder.binary, stateDirectory: folder.path + "/state",
+                otherInstalledModels: { [resources, models] in LlamaServerManager.bundledAndDownloadedModels(resources: resources, models: models) }
+            )
+            await manager.ensureReady(engineMode: settings.engineMode, settings: settings)
+        }
+
+        /// The models in the list in Settings.
+        var list: [String] { AppSettings.availableModels(inFolders: AppSettings.modelFolders(resources: resources, models: models)) }
+
+        func assertUses(_ path: String, _ message: String = "", line: UInt = #line) {
+            XCTAssertTrue(manager.isServing, manager.state.statusText + message, line: line)
+            XCTAssertEqual(Stand(manager: manager, log: folder.log).models.last, path, "started " + message, line: line)
+            XCTAssertEqual(manager.modelPath, path, "in use " + message, line: line)
+            XCTAssertEqual(settings.modelPath, path, "shown as chosen " + message, line: line)
+            XCTAssertTrue(list.contains(path), "in the list " + message, line: line)
+            XCTAssertEqual(defaults.string(forKey: "wr.modelPath"), path, "kept " + message, line: line)
+        }
+    }
+
+    @MainActor
+    private func makeCopy() throws -> Copy {
+        let copy = Copy(try makeFolder(graphics: .serves, main: .serves))
+        addTeardownBlock { await MainActor.run { copy.manager?.stop() } }
+        return copy
+    }
+
+    private let small = "writeright-gemma3-270m-gec-Q4_K_M.gguf", larger = "writeright-gemma3-1b-gec-Q4_K_M.gguf"
+    private let reader = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf", largeReader = "writeright-qwen3-1.7b-gec-Q4_K_M.gguf"
+
+    /// The settings name the file inside the app, which goes with the old app: from 1.3.6 to this version, and whenever
+    /// another model comes inside later. Nobody has to choose anything, and there is nothing to ask.
+    ///
+    /// Fails without: the look for the file that was stored, at the start.
+    @MainActor
+    func testAfterAnUpdateTheModelInsideTheNewAppIsUsed() async throws {
+        for steps in [[small, reader, largeReader, reader], [small, largeReader, reader]] {
+            let copy = try makeCopy()
+            // As 1.3.6 left it: with the path of its model, and no word about the version
+            copy.defaults.set(copy.resources + "/" + steps[0], forKey: "wr.modelPath")
+            for (before, now) in zip([""] + steps, steps) {
+                try? FileManager.default.removeItem(atPath: copy.resources + "/" + before)
+                let inside = try put(now, in: copy.resources)
+                try await copy.begin()
+                copy.assertUses(inside, "\(before) -> \(now)")
+                XCTAssertFalse(copy.list.contains { $0.hasSuffix(before) && !before.isEmpty })
+            }
+        }
+    }
+
+    /// The app is replaced under a running one: its server goes on with the file it has open, and the next start of the
+    /// server finds the new one.
+    ///
+    /// Fails without: the look for another model in `ensureReady`, and the settings being told.
+    @MainActor
+    func testWhenTheAppIsReplacedWhileItRuns() async throws {
+        let copy = try makeCopy()
+        let old = try put(reader, in: copy.resources)
+        try await copy.begin()
+        copy.assertUses(old)
+        try FileManager.default.removeItem(atPath: old)
+        let new = try put(largeReader, in: copy.resources)
+        XCTAssertTrue(copy.manager.isServing)
+        copy.manager.stop()
+        await copy.manager.ensureReady(engineMode: .localGGUF, settings: copy.settings)
+        copy.assertUses(new)
+    }
+
+    /// Fails without: the chosen file being looked for before the one inside the app.
+    @MainActor
+    func testAModelInTheUsersOwnFolderStaysChosenAfterAnUpdate() async throws {
+        for chosen in ["my-own-model.gguf", larger, largeReader] {
+            let copy = try makeCopy()
+            try put(small, in: copy.resources)
+            try await copy.begin()
+            // Chosen in the list in Settings
+            let own = try put(chosen, in: copy.models)
+            copy.settings.modelPath = own
+            await copy.manager.restart(modelPath: own, settings: copy.settings)
+            copy.assertUses(own)
+            try FileManager.default.removeItem(atPath: copy.resources + "/" + small)
+            try put(reader, in: copy.resources)
+            try await copy.begin()
+            copy.assertUses(own, chosen)
+        }
+        // A Lite copy has no other than the one in the folder
+        let lite = try makeCopy()
+        lite.defaults.set(try put(larger, in: lite.models), forKey: "wr.modelPath")
+        try await lite.begin()
+        lite.assertUses(lite.models + "/" + larger)
     }
 
     /// The first start on a Mac has to translate the model's graphics code: half a minute was

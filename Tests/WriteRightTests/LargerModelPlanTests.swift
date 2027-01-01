@@ -267,6 +267,11 @@ final class LargerModelPlanTests: XCTestCase {
                                     await llamaManager.restart(
                                         modelPath: newPath,
         """), "another model in the settings is not loaded")
+        XCTAssertTrue(
+            try RepositoryFiles.code(of: "Sources/WriteRight/MainWindowView.swift")
+                .contains(".onChange(of: settings.modelPath) { _, _ in availableModels = AppSettings.availableModels() }"),
+            "a model a start found or downloaded is not in the list"
+        )
         let app = try RepositoryFiles.code(of: "Sources/WriteRight/WriteRightApp.swift")
         XCTAssertTrue(app.contains("let spec = LargerModelPlan.current.liteModel"))
         XCTAssertTrue(app.contains("\\(spec.terms)"))

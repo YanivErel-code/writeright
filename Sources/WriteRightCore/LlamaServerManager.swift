@@ -262,11 +262,12 @@ public final class LlamaServerManager: ObservableObject {
 
     /// The model shipped inside the app (full build), then the ones in the models folder.
     public static func bundledAndDownloadedModels() -> [String] {
-        var paths: [String] = []
-        if let bundled = AppSettings.bundledModelPath() {
-            paths.append(bundled)
-        }
-        return paths + AppSettings.availableModels()
+        bundledAndDownloadedModels(resources: Bundle.main.resourceURL?.path, models: AppSettings.appSupportModelsDirectory)
+    }
+
+    static func bundledAndDownloadedModels(resources: String?, models: String) -> [String] {
+        [AppSettings.bundledModelPath(in: resources)].compactMap { $0 }
+            + AppSettings.availableModels(inFolders: AppSettings.modelFolders(resources: resources, models: models))
     }
 
     public func ensureRunning() async {
@@ -510,6 +511,10 @@ public final class LlamaServerManager: ObservableObject {
         return "On the \(place), llama-server \(whatHappened).\n\(lastLines)"
     }
 
+    /// Another model, or another port: ends the server and starts one with the new one. Nothing happens when the server that
+    /// runs, or is on its way, was started with both already. One change in Settings can arrive here twice (a download
+    /// that is done also changes the chosen model, and so does a start that found another file), and a model of more than
+    /// a gigabyte is not loaded a second time for that. A server that does not answer is for `ensureReady`.
     public func restart(
         modelPath newModelPath: String,
         port newPort: Int? = nil,
@@ -517,6 +522,7 @@ public final class LlamaServerManager: ObservableObject {
         settings: AppSettings? = nil,
         downloader: ModelDownloader? = nil
     ) async {
+        if engineMode == .localGGUF, process?.isRunning == true, runningModelPath == newModelPath, newPort ?? preferredPort == preferredPort { return }
         stop()
         self.modelPath = newModelPath
         if let newPort {
