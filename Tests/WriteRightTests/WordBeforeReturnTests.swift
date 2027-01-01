@@ -232,7 +232,7 @@ final class WordBeforeReturnTests: XCTestCase {
                     if case .pass(let event) = step { out.append((event, now)) }
                 }
             }
-            take(queue.arrive("return", .question, at: now))
+            take(queue.arrive("return", .returnKey, at: now))
             XCTAssertTrue(out.isEmpty, "Return waits")
             let keys = CorrectionKeys.replacing("calender", with: "calendar", layout: [:])
             let pauses = CorrectionKeys.pauses(behind: keys.count, inTerminal: inTerminal, beforeReturn: true)
@@ -241,11 +241,39 @@ final class WordBeforeReturnTests: XCTestCase {
             while let next = queue.secondsToNextStep(at: now) { now += next; take(queue.steps(at: now)) }
             XCTAssertEqual(out.map(\.key), ["<", "<", "a", "r", "return", "x"])
             let gaps = zip(out, out.dropFirst()).map { $1.at - $0.at }
-            for (gap, wanted) in zip(gaps, [pace, pace, pace, rest, pace]) { XCTAssertEqual(gap, wanted, accuracy: 1e-9) }
+            for (gap, wanted) in zip(gaps, [pace, pace, pace, rest, 0.020]) { XCTAssertEqual(gap, wanted, accuracy: 1e-9) }
         }
         XCTAssertGreaterThan(CorrectionKeys.pauseBeforeReturn, 0.030)
         XCTAssertEqual(CorrectionKeys.pauses(behind: 3, inTerminal: true, beforeReturn: false), [0.02, 0.02, 0.02])
         XCTAssertEqual(CorrectionKeys.pauses(behind: 0, inTerminal: true, beforeReturn: true), [])
+    }
+
+    /// The next line is begun while Return waits for its answer, which may be that there is nothing to fix.
+    ///
+    /// Fails without: the rest behind Return, after an answer and after none.
+    func testTheNextKeyKeepsItsDistanceFromAReturnThatWaited() {
+        typealias Queue = KeyDelivery<String, CorrectionKey>
+        for answered in [true, false] {
+            for (kind, rest) in [(Queue.Kind.returnKey, 0.020), (.question, 0)] {
+                var queue = Queue(patience: 0.5), out: [(key: String, at: TimeInterval)] = [], now: TimeInterval = 1
+                func take(_ steps: [Queue.Step]) {
+                    for step in steps { if case .pass(let event) = step { out.append((event, now)) } }
+                }
+                take(queue.arrive("return", kind, at: now))
+                take(queue.arrive("i", .press, at: now))
+                if answered { now += 0.005; XCTAssertTrue(queue.answer(1, with: .pass, at: now)); take(queue.steps(at: now)) }
+                while let next = queue.secondsToNextStep(at: now) { now += next; take(queue.steps(at: now)) }
+                XCTAssertEqual(out.map(\.key), ["return", "i"])
+                XCTAssertEqual(out[0].at, answered ? 1.005 : 1.5, accuracy: 1e-9, "Return itself waits for its answer only")
+                XCTAssertEqual(out[1].at - out[0].at, rest, accuracy: 1e-9)
+            }
+        }
+        // A key that comes later than that does not wait
+        var queue = Queue(patience: 0.5)
+        _ = queue.arrive("return", .returnKey, at: 1)
+        _ = queue.answer(1, with: .pass, at: 1.005)
+        _ = queue.steps(at: 1.005)
+        XCTAssertEqual(queue.arrive("i", .press, at: 1.030).count, 2)
     }
 
     /// The app's own part, which a test cannot load (see `OverlayCallsTests`).
@@ -276,7 +304,7 @@ final class WordBeforeReturnTests: XCTestCase {
         XCTAssertTrue(app.contains("offersAList: caret.offersAList\n"))
 
         let tap = try RepositoryFiles.code(of: "Sources/WriteRight/KeyTap.swift")
-        XCTAssertTrue(tap.contains("case 36, 76: return event.flags.isDisjoint(with: [.maskCommand, .maskControl]) ? .question : .press"))
+        XCTAssertTrue(tap.contains("case 36, 76: return event.flags.isDisjoint(with: [.maskCommand, .maskControl]) ? .returnKey : .press"))
     }
 
     /// The Playground shows what WriteRight does elsewhere.

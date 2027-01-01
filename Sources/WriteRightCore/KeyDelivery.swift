@@ -28,6 +28,8 @@ public struct KeyDelivery<Event, Key> {
         case press
         /// A key press somebody has to decide about first.
         case question
+        /// Return: a question as well, and no key follows it at once (`restBehindReturn`).
+        case returnKey
         /// A key let go, or a modifier key. It keeps its place in the row.
         case other
     }
@@ -71,12 +73,16 @@ public struct KeyDelivery<Event, Key> {
     private enum Item {
         case own(Own)
         case event(Event, Kind)
-        case asked(Event, number: Int, giveUpAt: TimeInterval)
-        /// Decided: goes on as it is.
-        case settled(Event)
+        case asked(Event, number: Int, giveUpAt: TimeInterval, rest: TimeInterval)
+        /// Decided: goes on as it is. Nothing follows it sooner than `rest`.
+        case settled(Event, rest: TimeInterval)
     }
 
     public let patience: TimeInterval
+
+    /// What is pressed while Return waits would go out in the same moment as Return. A program in a terminal reads the two as one
+    /// piece then, takes them for a pasted text and sends nothing.
+    private var restBehindReturn: TimeInterval { CorrectionKeys.terminalPace }
 
     private var items: [Item] = []
     private var notBefore: TimeInterval = 0
@@ -118,19 +124,19 @@ public struct KeyDelivery<Event, Key> {
     public mutating func answer(_ number: Int, with answer: Answer, at now: TimeInterval) -> Bool {
         if givenUp == number { givenUp = nil }
         guard let place = items.firstIndex(where: {
-            if case .asked(_, number, _) = $0 { return true } else { return false }
-        }), case .asked(let event, _, _) = items[place] else { return false }
+            if case .asked(_, number, _, _) = $0 { return true } else { return false }
+        }), case .asked(let event, _, _, let rest) = items[place] else { return false }
 
         switch answer {
         case .pass:
-            items[place] = .settled(event)
+            items[place] = .settled(event, rest: rest)
         case .swallow:
             items.remove(at: place)
         case .swallowAndHold(let limit):
             items.remove(at: place)
             holdUntil = now + limit
         case .replace(let keys, let pace, let thenEvent):
-            items.replaceSubrange(place...place, with: keys.map { .own($0) } + (thenEvent ? [.settled(event)] : []))
+            items.replaceSubrange(place...place, with: keys.map { .own($0) } + (thenEvent ? [.settled(event, rest: rest)] : []))
             keepPace(pace, at: now)
         }
         return true
@@ -184,10 +190,10 @@ public struct KeyDelivery<Event, Key> {
                 items.removeFirst()
                 steps.append(.send(own.key))
                 pressed(at: now, pause: own.pauseAfter)
-            case .settled(let event):
+            case .settled(let event, let rest):
                 items.removeFirst()
                 steps.append(.pass(event))
-                pressed(at: now, pause: pace)
+                pressed(at: now, pause: max(pace, rest))
             case .event(let event, .other):
                 items.removeFirst()
                 steps.append(.pass(event))
@@ -195,19 +201,19 @@ public struct KeyDelivery<Event, Key> {
                 items.removeFirst()
                 steps += [.report(event), .pass(event)]
                 pressed(at: now, pause: pace)
-            case .event(let event, .question):
+            case .event(let event, let kind): // a question
                 if givenUp != nil {
                     items[0] = .event(event, .press)
                     continue
                 }
                 lastNumber += 1
-                items[0] = .asked(event, number: lastNumber, giveUpAt: now + patience)
+                items[0] = .asked(event, number: lastNumber, giveUpAt: now + patience, rest: kind == .returnKey ? restBehindReturn : 0)
                 steps.append(.ask(event, lastNumber))
                 return steps
-            case .asked(let event, let number, let giveUpAt):
+            case .asked(let event, let number, let giveUpAt, let rest):
                 guard now >= giveUpAt else { return steps }
                 givenUp = number
-                items[0] = .settled(event)
+                items[0] = .settled(event, rest: rest)
             }
         }
         return steps
@@ -220,7 +226,7 @@ public struct KeyDelivery<Event, Key> {
         var next = max(now, notBefore)
         switch first {
         case .event: next = max(next, holdUntil ?? next)
-        case .asked(_, _, let giveUpAt): next = max(next, giveUpAt)
+        case .asked(_, _, let giveUpAt, _): next = max(next, giveUpAt)
         case .own, .settled: break
         }
         return next - now
@@ -238,7 +244,7 @@ public struct KeyDelivery<Event, Key> {
         return waiting.flatMap { item -> [Step] in
             switch item {
             case .own(let own): return [.send(own.key)]
-            case .settled(let event), .asked(let event, _, _), .event(let event, .other): return [.pass(event)]
+            case .settled(let event, _), .asked(let event, _, _, _), .event(let event, .other): return [.pass(event)]
             case .event(let event, _): return [.report(event), .pass(event)]
             }
         }
