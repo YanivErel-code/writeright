@@ -264,8 +264,10 @@ public enum GrammarProofreader {
         return GrammarCheckResult(original: original, corrected: offered, latencyMs: latencyMs)
     }
 
-    /// The way of a model that says how sure it was of every word. `original` is trimmed. Without the
-    /// pieces of the reply, or when they do not add up to it, nothing is offered.
+    /// The way of a model that says how sure it was of every word. `original` is trimmed. It is asked about each
+    /// paragraph by itself (`TextPart`): after a line break it often takes its reply for finished, and the rest of the
+    /// text would be missing. The check then reads all of it together. Where a reply cannot be used, or has no pieces, or they
+    /// do not add up to it, that part stays as it was typed.
     private static func suggestionByConfidence(
         for original: String,
         engine: Engine,
@@ -275,13 +277,32 @@ public enum GrammarProofreader {
         ask: (_ text: String, _ withExamples: Bool) async throws -> Answer?
     ) async throws -> GrammarCheckResult? {
         let worthSending = await offTheCallersActor { gate.worthSendingByConfidence(original, personalDictionary) }
-        guard worthSending, let answer = try await ask(original, engine.asksWithExamples),
-              let proposal = usableText(of: answer, sent: original, keepingFences: true),
-              let pieces = answer.pieces, let confidence = ReplyConfidence(pieces: pieces, text: proposal)
-        else { return nil }
-        let offered = await offTheCallersActor { gate.offerByConfidence(original, proposal, personalDictionary, confidence) }
+        guard worthSending else { return nil }
+        var replies: [(gap: String, reply: ReplyConfidence)] = []
+        var hasAnswer = false, latencyMs = 0
+        let parts = TextPart.parts(of: original)
+        for part in parts {
+            var reply: ReplyConfidence?
+            let isAsked = await offTheCallersActor {
+                part.isToRead && part.text.count >= 4 && (parts.count == 1 || gate.worthSendingByConfidence(part.text, personalDictionary))
+            }
+            if isAsked {
+                try Task.checkCancellation()
+                if let answer = try await ask(part.text, engine.asksWithExamples) {
+                    latencyMs += answer.latencyMs
+                    if let proposal = usableText(of: answer, sent: part.text, keepingFences: true), let pieces = answer.pieces {
+                        reply = ReplyConfidence(pieces: pieces, text: proposal)
+                    }
+                }
+            }
+            hasAnswer = hasAnswer || reply != nil
+            guard let reply = reply ?? .certain(of: part.text) else { return nil }
+            replies.append((part.gap, reply))
+        }
+        guard hasAnswer, let confidence = ReplyConfidence(parts: replies) else { return nil }
+        let offered = await offTheCallersActor { gate.offerByConfidence(original, confidence.text, personalDictionary, confidence) }
         guard offered != original else { return nil }
-        return GrammarCheckResult(original: original, corrected: offered, latencyMs: answer.latencyMs)
+        return GrammarCheckResult(original: original, corrected: offered, latencyMs: latencyMs)
     }
 
     /// What to tell somebody who asked for a check when there is nothing to offer. "No mistakes" is

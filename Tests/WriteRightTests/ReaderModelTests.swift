@@ -169,10 +169,8 @@ final class ReaderModelTests: XCTestCase {
     func testABlockOfCodeKeepsItsBackticks() async throws {
         let inOneLine = try await run("run ```make``` on teh laptop", pieces([("run", 1), (" ```", 1), ("make", 1), ("```", 1), (" on the laptop", 0.95)]))
         XCTAssertEqual(inOneLine.offered, "run ```make``` on the laptop")
-        let block = try await run(
-            "```sh\nmake test\n```\nteh test is brokn",
-            pieces([("```", 1), ("sh", 1), ("\n", 1), ("make test", 1), ("\n", 1), ("```", 1), ("\n", 1), ("the test is broken", 0.95)])
-        )
+        let block = try await run("```sh\nmake test\n```\nteh test is brokn", pieces([("the test is broken", 0.95)]))
+        XCTAssertEqual(block.sent, "teh test is brokn", "the code is not asked about")
         XCTAssertEqual(block.offered, "```sh\nmake test\n```\nthe test is broken")
         // One the model put around the text is no part of it
         let wrapped = GrammarProofreader.Answer(content: "```\nthe test is broken\n```", finishReason: "stop", latencyMs: 1, pieces: nil)

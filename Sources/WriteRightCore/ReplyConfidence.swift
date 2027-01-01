@@ -45,7 +45,6 @@ public struct ReplyConfidence: Equatable, Sendable {
             begin += 1
         }
 
-        self.text = text
         var end = -begin
         var placed: [(end: Int, logprob: Double)] = []
         for piece in pieces {
@@ -53,7 +52,13 @@ public struct ReplyConfidence: Equatable, Sendable {
             // (a probability is never above 1, whatever the rounding says)
             if end > 0 { placed.append((end, min(0, piece.logprob))) }
         }
-        self.pieces = placed
+        self.init(text: text, placed: placed)
+    }
+
+    private init(text: String, placed: [(end: Int, logprob: Double)]) {
+        self.text = text
+        pieces = placed
+        let used = Array(text.unicodeScalars)
         visible = used.indices.filter { !CharacterSet.whitespacesAndNewlines.contains(used[$0]) }
         var place = 0
         words = GrammarGuard.tokenize(text).map { token in
@@ -63,11 +68,34 @@ public struct ReplyConfidence: Equatable, Sendable {
         }
     }
 
+    /// The parts of a text that were asked about one by one, put together again. `gap` is the white space in front
+    /// of a part. It is as likely as it was that the part before it ends there: a word that is missing at the end of a line
+    /// is asked about like one at the end of a text. Nil without any part.
+    init?(parts: [(gap: String, reply: ReplyConfidence)]) {
+        guard !parts.isEmpty else { return nil }
+        var text = "", place = 0, theEnd = 0.0
+        var placed: [(end: Int, logprob: Double)] = []
+        for (k, (gap, reply)) in parts.enumerated() {
+            if !gap.isEmpty {
+                place += gap.unicodeScalars.count
+                placed.append((place, theEnd))
+            }
+            let length = reply.text.unicodeScalars.count
+            // (what the model wrote behind a part, and was cut off, is not behind the text)
+            placed += reply.pieces.map { (place + (k == parts.count - 1 ? $0.end : min($0.end, length)), $0.logprob) }
+            place += length
+            text += gap + reply.text
+            theEnd = log(reply.ofWhatFollows(word: reply.words.count - 1, behindItsMarks: true))
+        }
+        self.init(text: text, placed: placed)
+    }
+
     /// The logarithm of a probability is never above 0, but for the last digits of a rounded one. Anything else is a
     /// score of another kind, and says nothing here.
     static func isALogarithm(_ value: Double) -> Bool { value <= 0.001 }
 
-    /// A text the model is sure of from end to end: for comparing with a right one.
+    /// A text the model is sure of from end to end: for comparing with a right one, and for a part of a text that stays
+    /// as it was typed.
     static func certain(of text: String) -> ReplyConfidence? {
         ReplyConfidence(pieces: [Piece(text: text, logprob: 0), Piece(text: "", logprob: 0)], text: text)
     }
