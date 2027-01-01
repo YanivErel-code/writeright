@@ -631,22 +631,11 @@ extension GrammarGuard {
 
     // MARK: Which class
 
-    /// By the place it stands in as well: what may be a name or a letter meant as one is no misspelt word. "Tarnow is late",
-    /// "plan o is ready".
+    /// By the place it stands in as well: what may be a name is no misspelt word. "Tarnow is late".
     static func changeClass(_ i: Int, _ j: Int, _ context: Context) -> ChangeClass {
         let found = changeClass(from: context.a[i], to: context.b[j].lower)
         guard found == .unknownToKnown else { return found }
-        return mayBeANameAtTheStart(i, becoming: context.b[j].lower, context) || isALetterMeantAsOne(i, context) ? .otherWord : found
-    }
-
-    /// "plan o", "type o or b", "n = 5", "from n to 9": beside what has a letter for a name, another letter, a number or a sign.
-    private static func isALetterMeantAsOne(_ i: Int, _ context: Context) -> Bool {
-        let a = context.a
-        guard a[i].core.count == 1 else { return false }
-        if !a[i].lead.isEmpty || GrammarGuardData.namedByALetter.contains(context.wordBack(i)) { return true }
-        return ((i - 2)...(i + 2)).contains { k in
-            k != i && a.indices.contains(k) && (a[k].core.isEmpty || a[k].core.contains(where: \.isNumber) || a[k].core.count == 1 && !["a", "i"].contains(a[k].lower))
-        }
+        return mayBeANameAtTheStart(i, becoming: context.b[j].lower, context) ? .otherWord : found
     }
 
     static func changeClass(from token: Token, to proposed: String) -> ChangeClass {
@@ -661,10 +650,12 @@ extension GrammarGuard {
         let isKnown = isAWordOfItsOwn(token)
         // (first, because "is" and "are", "do" and "does" say the same thing of one and of many)
         if isKnown, !Inflection.relations(from: typed, to: proposed).isEmpty { return .wordForm }
-        // "yuo" is "you", and "o" a piece of "of": neither says anything that could be turned round. A "no" and a number have
-        // to be certain all the same: "nto" may be "to" as well
-        let isNoWord = !isKnown && !turnsTheMeaning(typed) || data.noWordsAtAll.contains(typed)
-        if isNoWord, !saysNo(proposed), data.valueOfANumber[proposed] == nil { return .unknownToKnown }
+        // "yuo" is "you", and says nothing that could be turned round. A "no" and a number have to be certain all the same: "nto" may
+        // be "to" as well. So has a word that may as well be another one of its kind. (The dictionary knows every letter of the
+        // alphabet: the "n" of "salt n pepper" is a word of its own.)
+        if !isKnown, !turnsTheMeaning(typed), !saysNo(proposed), data.valueOfANumber[proposed] == nil, !saysOneOfSeveralThings(typed, proposed) {
+            return .unknownToKnown
+        }
         if turnsTheMeaning(typed) || turnsTheMeaning(proposed) { return .meaningTurner }
         return isKnown ? .otherWord : .unknownToKnown
     }
@@ -681,6 +672,19 @@ extension GrammarGuard {
         // "she's" says who as well, and "couldnt" says no without its apostrophe
         let stem = String(word.prefix { $0 != "'" })
         return saysNo(word) || [word, stem].contains { data.meaningTurners.contains($0) || data.meaningTurnersToo.contains($0) }
+    }
+
+    /// "hse" is "he" and "she", "ofr" is "of" and "off", and "shhe" is "she" sooner than "he": a word for somebody else, or one that
+    /// goes another way, is as near to what was typed as `proposed` or nearer. Both fit the same sentence, and the reader would not
+    /// see that it was turned round. (Not "adn": nobody puts "add" in the place of "and". And nothing that is more than two slips away
+    /// comes in for a misspelt word anyway.)
+    private static func saysOneOfSeveralThings(_ typed: String, _ proposed: String) -> Bool {
+        func stem(_ word: String) -> String { String(word.prefix { $0 != "'" }) }
+        let data = GrammarGuardData.self, letters = stem(typed), meant = stem(proposed), ways = data.placeWords.union(["of", "to"])
+        let others = data.whoItIs[meant].map { who in data.whoItIs.filter { $0.value != who }.map(\.key) } ?? (ways.contains(meant) ? ways.filter { $0 != meant } : [])
+        guard !others.isEmpty else { return false }
+        let far = slips(from: letters, to: meant)
+        return far <= 2 && others.contains { slips(from: letters, to: $0) <= far }
     }
 
     // MARK: What is kept

@@ -3075,7 +3075,22 @@ final class LookupBudget: @unchecked Sendable {
 /// across the call, so two reviews never stand in the spell checker together and an answer is
 /// remembered for the word it was given for.
 final class Lexicon: @unchecked Sendable {
-    static let shared = Lexicon()
+    static var shared: Lexicon { handedIn ?? ofThisMac }
+    private static let ofThisMac = Lexicon()
+
+    /// For testing. The lists of macOS are not the same from one hour to the next: "jgio" was a word at nine and none at ten past,
+    /// and "how" stood in its list and then did not. A test of what is made of a list hands the list in.
+    @TaskLocal static var handedIn: Lexicon?
+    /// These words are in no dictionary and have this list, whatever macOS says. Every other word is asked about as always, and
+    /// has an empty list.
+    private let lists: [String: [String]]?
+    /// These are taken for words, as macOS takes some strings for words that are none.
+    private let accepted: Set<String>
+
+    init(lists: [String: [String]]? = nil, accepting accepted: Set<String> = []) {
+        self.lists = lists
+        self.accepted = accepted
+    }
 
     private let lock = NSLock()
     private var known: [String: Bool] = [:]
@@ -3168,7 +3183,7 @@ final class Lexicon: @unchecked Sendable {
         let start = DispatchTime.now().uptimeNanoseconds
         let range = NSRange(location: 0, length: (word as NSString).length)
         enterSpellChecker()
-        let guesses = NSSpellChecker.shared.guesses(
+        let guesses = lists.map { $0[word] ?? [] } ?? NSSpellChecker.shared.guesses(
             forWordRange: range, in: word, language: "en_US", inSpellDocumentWithTag: documentTag
         ) ?? []
         leaveSpellChecker()
@@ -3216,6 +3231,8 @@ final class Lexicon: @unchecked Sendable {
     }
 
     private func check(_ word: String, language: String) -> Bool {
+        if accepted.contains(word) { return true }
+        if lists?[word.lowercased()] != nil { return false }
         let range = NSSpellChecker.shared.checkSpelling(
             of: word, startingAt: 0, language: language, wrap: false,
             inSpellDocumentWithTag: documentTag, wordCount: nil

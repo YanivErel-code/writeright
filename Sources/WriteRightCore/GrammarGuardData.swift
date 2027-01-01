@@ -640,16 +640,6 @@ enum GrammarGuardData {
         "its", "mine", "who", "whom", "whose", "myself", "yourself", "himself", "herself", "itself", "ourselves", "yourselves", "themselves",
     ]
 
-    /// Pieces of "of", "in", "it", "is", "you" that the spell checker takes for words: it knows every letter, and many a pair of
-    /// letters (a unit, initials, French). Not the letters people type on purpose: "u", "r", "k", "y", "x", "c", "b".
-    static let noWordsAtAll: Set<String> = ["f", "l", "n", "o", "s", "t", "fo", "jn", "jt", "ni", "od", "ot", "ou", "pf"]
-    /// What has a letter for a name: "plan n".
-    static let namedByALetter: Set<String> = [
-        "appendix", "block", "building", "chapter", "class", "column", "drive", "exhibit", "figure", "gate", "grade", "group", "item", "key", "letter", "level",
-        "line", "model", "number", "option", "part", "plan", "platform", "point", "room", "row", "section", "size", "step", "table", "team", "terminal", "type",
-        "unit", "value", "variable", "version", "vitamin",
-    ]
-
     /// The small words of the grammar that a model may add or leave out when it is sure of it. No word that
     /// says no, may, must, if or but, none that says where a thing goes ("up", "off"), and of the pronouns only
     /// those that do not bring in somebody new.

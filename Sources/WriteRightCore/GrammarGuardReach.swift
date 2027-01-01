@@ -7,11 +7,12 @@ import Foundation
 /// about one that shares three letters with what was typed: there it has put a word it knows in the place of one it
 /// does not. So a class of changes may have a limit for each reach (`Thresholds`).
 ///
-/// The spell checker is the second opinion. It does not read the sentence, but its list for a misspelt word holds
-/// spellings and nothing else: a word of the model that stands in the front of it is a repair ("rinosseros" ->
-/// "rhinoceros"), and one that does not may be an invention ("cucumbre" -> "cabbage", where the list has "cucumber").
-/// The list takes about 10 ms. It is asked for only when a word nobody knows becomes one that is not near, and as
-/// often as one review may (`suggestionListsForOneReview`).
+/// The spell checker is the second opinion. It does not read the sentence, but its list for a misspelt word goes by the
+/// letters alone: a word of the model that stands in the front of it is a repair ("rinosseros" -> "rhinoceros"), and one
+/// that does not may be an invention ("cucumbre" -> "cabbage", where the list has "cucumber"). Alone it is not to be
+/// believed: some strings in it are no words, and not the same ones every day (`WordLists`). The list takes about 10 ms.
+/// It is asked for only when a word nobody knows becomes one that is not near, and as often as one review may
+/// (`suggestionListsForOneReview`).
 extension GrammarGuard {
     /// Counted in slips of the finger: a letter too many, one left out, a wrong one, two that changed places.
     public enum Reach: String, CaseIterable, Sendable {
@@ -49,11 +50,19 @@ extension GrammarGuard {
         if data.confusablePartners[typed]?.contains(proposed) == true || data.soundAlike[typed]?.contains(proposed) == true { return .oneSlip }
         // (an apostrophe is no letter: "your" and "you're" are one slip apart)
         switch slips(from: x, to: y) {
-        case ...1: return x.hasPrefix(y) || x.hasSuffix(y) ? .edgeSlip : .oneSlip
+        case ...1: return losesTheLetterAtItsEdge(x, as: y) ? .edgeSlip : .oneSlip
         case 2: return .twoSlips
+        // "jgio" -> "how": hardly a letter of it is right, and every key lies beside the right one. Such words are rare. Two slips away
+        // and further, a model that was 0.8 sure of one was right 19 times and never wrong in some 8,200 lines people typed
+        case _ where Slip.handLayBeside(typed: x, meant: y): return .twoSlips
         case 3 where typed.count >= lettersOfALongWord: return .threeSlips
         default: return .further
         }
+    }
+
+    /// "xlamp" -> "lamp", "standups" -> "standup": the new word stands whole in the typed one.
+    private static func losesTheLetterAtItsEdge(_ typed: String, as proposed: String) -> Bool {
+        typed.count == proposed.count + 1 && (typed.hasPrefix(proposed) || typed.hasSuffix(proposed))
     }
 
     /// The fewest slips that make `typed` of `meant`. `FastTypoCorrector.damerauLevenshteinDistance` lets nothing come between two
@@ -125,12 +134,25 @@ extension GrammarGuard {
 
     /// The one word of the spell checker's list that is a single likely slip away from a long word, when no other one comes
     /// near it: "cucumbre" and "cucumber". Not for "mandoline", from which "mandolin" and "mandolins" are as near.
+    ///
+    /// Nobody is asked how sure he is of it, so three things have to be beyond doubt:
+    /// - The typed word is none. It is not in the old dictionary either, which has "acidemia" and many another rare word the spell
+    ///   checker lacks.
+    /// - The word that is offered is one, and in use. The list has strings that are no words (`WordLists`), and words hardly anybody
+    ///   has read. Neither comes in, and neither casts a doubt on another one.
+    /// - It is the word that was meant, and not the typed one without the letter at its edge: "standups" is no misspelt "standup"
+    ///   (`Reach.edgeSlip`).
+    ///
+    /// Of 1,653 long words in no dictionary that people typed, this puts 511 right, and changes 16 that were right as they stood.
+    /// By the spell checker alone it was 519 and 45.
     static func theNearest(in list: [String], to typed: String) -> String? {
         guard typed.count >= lettersOfALongWord else { return nil }
         let near = list.map { (word: $0, cost: Slip.cost(typed: typed, meant: $0)) }
-            .filter { $0.cost < Slip.oneSlip + clearlyDearer && !isAPossessive($0.word) && (Lexicon.shared.isKnown($0.word) || isKnownAsANameOnly($0.word)) }
+            .filter { $0.cost < Slip.oneSlip + clearlyDearer && !isAPossessive($0.word) && (WordLists.shared.isInUse($0.word) || isKnownAsANameOnly($0.word)) }
             .sorted { $0.cost < $1.cost }
-        guard let best = near.first, best.cost <= Slip.oneSlip, near.dropFirst().allSatisfy({ $0.cost >= best.cost + clearlyDearer }) else { return nil }
+        guard let best = near.first, best.cost <= Slip.oneSlip, near.dropFirst().allSatisfy({ $0.cost >= best.cost + clearlyDearer }),
+              !losesTheLetterAtItsEdge(typed, as: best.word), !WordLists.shared.isInWebster(typed)
+        else { return nil }
         return best.word
     }
 

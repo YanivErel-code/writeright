@@ -211,7 +211,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
     /// The lowest confidence has to be enough for every one of them.
     func testTheLowestConfidenceDecidesForAll() {
-        let typed = "it was colde nto warm", right = "it was cold not warm"
+        let typed = "it was codl nto warm", right = "it was cold not warm"
         XCTAssertEqual(offer(typed, right, ["cold": 0.9, "not": 0.9]), right)
         XCTAssertEqual(offer(typed, right, ["cold": 0.9, "not": 0.8]), typed)
         XCTAssertEqual(offer(typed, right, ["cold": 0.6, "not": 0.9]), typed, "0.6 is enough for \"cold\", and not for \"not\"")

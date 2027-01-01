@@ -10,6 +10,25 @@ final class GrammarGuardReachTests: XCTestCase {
 
     private let standard = GrammarGuard.Thresholds.standard
 
+    /// The misspelt and the rare words of these tests, with the lists macOS had for them on one evening. Its lists change, and what is
+    /// made of one must not (`Lexicon.handedIn`). One test asks the Mac it runs on.
+    private static let lists: [String: [String]] = [
+        "cucumbre": ["cucumber"], "lavendar": ["lavender"], "marmalaed": ["marmalade"], "singapoer": ["singapore"], "lanterrns": ["lanterns", "lantern's"],
+        "rinosseros": ["rhinoceros"], "arhcitect": ["architect"], "zebbrraa": ["zebras"], "mandoline": ["mandolin", "mandolins", "mandolin's"],
+        "xlamp": ["clamp", "lamp", "glamp"], "vgarden": ["garden"], "ladderq": ["ladders", "ladder", "ladder's"], "gardn": ["garden"], "cucumwer": ["cucumber"],
+        "restaurante": ["restaurants", "restaurant", "restaurant's"], "importante": ["important", "importance", "importunate"], "problema": ["problems", "problem"],
+        "acidemia": ["academia", "academy", "academe"], "standups": ["standup"], "headcounts": ["headcount", "headhunts", "headcounter"], "clickbaity": ["clickbait"],
+        "microdosing": ["macrodosing"], "reskilling": ["reselling", "respelling", "deskilling"], "crudites": ["crudities"],
+        "overexuberant": ["overexubernt"], "complament": ["complement", "compliment"], "jgio": ["jig", "jgin", "jggo"],
+        "byicle": [], "glimbrel": [], "zorbelk": [], "zorbelkin": [], "nosotros": [], "wirklich": [], "lantxrn": [], "cucabbrage": [],
+    ]
+    /// No words, and the spell checker of macOS took them for some.
+    private static let accepted: Set<String> = ["overexubernt", "cuucmbre", "jgin", "jggo"]
+
+    override func invokeTest() {
+        Lexicon.$handedIn.withValue(Lexicon(lists: Self.lists, accepting: Self.accepted)) { super.invokeTest() }
+    }
+
     private func review(_ typed: String, _ reply: String, _ doubts: [String: Double] = [:], of everything: Double = 1) -> GrammarGuard.Review {
         SureModel.review(typed, reply, doubts, of: everything)
     }
@@ -32,6 +51,8 @@ final class GrammarGuardReachTests: XCTestCase {
             (.edgeSlip, [("xlamp", "lamp"), ("lampz", "lamp"), ("lampp", "lamp"), ("xtub", "tub")]),
             (.oneSlip, [("lam", "lamp"), ("amp", "lamp"), ("laamp", "lamp"), ("lmap", "lamp"), ("zub", "tub")]),
             (.twoSlips, [("byicle", "bicycle"), ("fence", "fender"), ("there", "the"), ("xxlamp", "lamp")]),
+            // The hand lay beside the keys
+            (.twoSlips, [("jgio", "how"), ("gpisr", "house")]),
             (.threeSlips, [("zebbrraa", "zebra"), ("wheilbbarow", "wheelbarrow")]),
             // Three slips leave nothing of a short word
             (.further, [("sock", "lamp"), ("ladder", "leader's"), ("cucumbre", "cabbage"), ("lantern", "lamp")]),
@@ -156,7 +177,7 @@ final class GrammarGuardReachTests: XCTestCase {
             XCTAssertEqual(result.changes.map(\.reason), [.notSure])
         }
         // One that no dictionary has, and the list points to several or to none
-        assertStays([("we bought a mandoline for the kitchen", "we bought a mandate for the kitchen"), ("the glimbrel is on the shelf", "the glass is on the shelf")])
+        assertStays([("she paid me a complament", "she paid me a comparison"), ("the glimbrel is on the shelf", "the glass is on the shelf")])
         XCTAssertEqual(review("the glimbrel is on the shelf", "the glass is on the shelf").changes.map(\.reason), [.notClose])
     }
 
@@ -173,8 +194,11 @@ final class GrammarGuardReachTests: XCTestCase {
             // the marks around it stay, and what stands beside it is repaired by itself
             ("we ate (cucumbre), then left", "we ate (cabbage), then left", "we ate (cucumber), then left"),
             ("teh cucumbre is in the box", "the cabbage is in the box", "the cucumber is in the box"),
-            // the model's word is no word at all
+            // the model's word is no word at all, near or far
             ("the cucumbre is in the box", "the cucabbrage is in the box", "the cucumber is in the box"),
+            ("the lanterrns is red", "the lantxrn is red", "the lanterns is red"),
+            // somebody with a strange name is in the sentence, and it is English all the same
+            ("we gave Zorbelkin a cucumbre", "we gave Zorbelkin a cabbage", "we gave Zorbelkin a cucumber"),
         ] {
             // However sure the model was of its own word
             for sure in [0.05, 0.6, 1] {
@@ -213,11 +237,50 @@ final class GrammarGuardReachTests: XCTestCase {
     func testOnlyOneWordThatIsClearlyNearIsTheNearest() {
         XCTAssertEqual(GrammarGuard.theNearest(in: ["cucumber"], to: "cucumbre"), "cucumber")
         XCTAssertEqual(GrammarGuard.theNearest(in: ["lanterns", "lantern's"], to: "lanterrns"), "lanterns", "a possessive makes no doubt")
+        XCTAssertEqual(GrammarGuard.theNearest(in: ["cuucmbre", "cucumber"], to: "cucumbre"), "cucumber", "what is no word makes no doubt either")
         for (list, typed, why) in [
-            ([], "cucumbre", "an empty list"), (["mandolin", "mandolins"], "mandoline", "two are as near"), (["cabbages"], "cucumbre", "none is near"),
-            (["lamp"], "lammp", "a short word may be anything"), (["cucumbber"], "cucumbre", "no word"),
+            ([], "cucumbre", "an empty list"), (["complement", "compliment"], "complament", "two are as near"), (["cabbages"], "cucumbre", "none is near"),
+            (["cucumber"], "cucumwer", "one slip, and not a likely one"), (["lamp"], "lammp", "a short word may be anything"), (["cucumbber"], "cucumbre", "no word"),
+            (["cuucmbre"], "cucumbre", "no word, whatever the spell checker says"),
         ] as [([String], String, String)] {
             XCTAssertNil(GrammarGuard.theNearest(in: list, to: typed), why)
+        }
+    }
+
+    /// Nobody is asked how sure he is of the nearest spelling, so a rare word that is right must not have one.
+    func testNoNearestSpellingForARareWordThatIsRight() {
+        for (typed, reply) in [
+            // the list has nothing but what the spell checker takes for a word, or what nobody uses
+            ("an overexuberant goat ate the hat", "an exuberant goat ate the hat"), ("we are microdosing the tomatoes", "we are microwaving the tomatoes"),
+            ("they pay for reskilling now", "they pay for rescuing now"), ("bring the crudites out", "bring the cruise out"),
+            // the word is in the old dictionary
+            ("she wrote a book about acidemia", "she wrote a book about anemia"),
+            // the list only takes the letter at its edge away
+            ("two standups a day are enough", "two standards a day are enough"), ("send me the headcounts tonight", "send me the headlines tonight"),
+            ("that title is clickbaity again", "that title is clickable again"), ("we bought a mandoline for the kitchen", "we bought a mandate for the kitchen"),
+        ] {
+            for sure in [0.05, 0.5, 0.8] { XCTAssertEqual(review(typed, reply, of: sure).text, typed, "for \"\(reply)\" at \(sure)") }
+        }
+    }
+
+    /// The same with the spell checker of the Mac this runs on.
+    func testTheListOfThisMac() {
+        Lexicon.$handedIn.withValue(nil) {
+            XCTAssertEqual(review("the cucumbre is in the box", "the cabbage is in the box").text, "the cucumber is in the box")
+            XCTAssertEqual(review("an overexuberant goat ate the hat", "an exuberant goat ate the hat", of: 0.5).text, "an overexuberant goat ate the hat")
+        }
+    }
+
+    /// The list of macOS for "jgio" has "how" in it or not, and macOS takes "jgio" for a word or not, as the day goes. Neither matters where
+    /// the model is certain.
+    func testAHandBesideTheKeys() {
+        for lists in [["jgio": []], ["jgio": ["jig", "how"]], [:]] as [[String: [String]]] {
+            for accepted in [[], ["jgio"]] as [Set<String>] {
+                Lexicon.$handedIn.withValue(Lexicon(lists: lists, accepting: accepted)) {
+                    XCTAssertEqual(review("jgio do we open it", "how do we open it").text, "how do we open it")
+                    XCTAssertEqual(review("jgio do we open it", "how do we open it", of: standard[.unknownToKnown, .listed] - 0.01).text, "jgio do we open it")
+                }
+            }
         }
     }
 
@@ -258,11 +321,15 @@ final class GrammarGuardReachTests: XCTestCase {
         XCTAssertEqual(lists("the minaret is old", "the minute is old"), 0, "a word of its own")
         XCTAssertEqual(lists("the cucumbre is in the box", "the cabbage is in the box"), 1)
         let words = (0..<26).map { k in "cucum" + String(Character(UnicodeScalar(97 + k)!)) + "brezz" }
+        // (what macOS says about each of them changes from one hour to the next)
+        let unknown = Lexicon(lists: Dictionary(uniqueKeysWithValues: words.map { ($0, []) }))
         let typed = words.map { "the \($0) is here." }.joined(separator: " "), reply = words.map { _ in "the cabbage is here." }.joined(separator: " ")
         let most = GrammarGuard.suggestionListsForOneReview(words: words.count * 4)
         XCTAssertLessThan(most, words.count)
-        XCTAssertEqual(lists(typed, reply), most)
-        XCTAssertEqual(review(typed, reply).text, typed, "what nobody was asked about stays")
+        Lexicon.$handedIn.withValue(unknown) {
+            XCTAssertEqual(lists(typed, reply), most)
+            XCTAssertEqual(review(typed, reply).text, typed, "what nobody was asked about stays")
+        }
     }
 
     // MARK: Small gaps
@@ -288,34 +355,49 @@ final class GrammarGuardReachTests: XCTestCase {
         ])
     }
 
-    /// What is no word by itself says nothing that could be turned round. A "no" and a number have to be certain all the same.
-    func testAPieceOfASmallWordIsAMisspeltWord() {
+    /// A misspelt "you" says nothing that could be turned round. But it has to be clear which word it was, and a "no" and a number have
+    /// to be certain always.
+    func testAMisspeltWordThatSaysWhoOrWhichWay() throws {
         func classes(_ typed: String, _ right: String) -> [Class?] { review(typed, right).changes.map(\.changeClass) }
         for (typed, right, word) in [
-            ("a cup o tea", "a cup of tea", "of"), ("we sat n the sun", "we sat in the sun", "in"), ("can ou open the box", "can you open the box", "you"),
-            ("can yuo open the box", "can you open the box", "you"), ("we left tehm there", "we left them there", "them"),
+            ("can yuo open the box", "can you open the box", "you"), ("we left tehm there", "we left them there", "them"), ("we came bcak adn slept", "we came back and slept", "and"),
+            // whatever it is, it is the same person
+            ("they gave it to mz aunt", "they gave it to my aunt", "my"),
         ] {
-            XCTAssertEqual(classes(typed, right), [.unknownToKnown], typed)
-            XCTAssertEqual(review(typed, right, [word: standard[.unknownToKnown, .oneSlip] + 0.001]).text, right)
+            let result = Lexicon.$handedIn.withValue(Lexicon(lists: ["mz": []])) { review(typed, right, [word: standard[.unknownToKnown, .oneSlip] + 0.001]) }
+            XCTAssertEqual(result.text, right)
+            XCTAssertEqual(Set(result.changes.map(\.changeClass)), [.unknownToKnown], typed)
         }
         for (typed, reply) in [
             ("the lamp is nto red", "the lamp is not red"), ("we have fuor lamps", "we have four lamps"), ("we left wihtout them", "we left without them"), ("can u open the box", "can you open the box"),
+            // he or she, her or he, your or our, of or off, from or for
+            ("hse has the red lamp", "he has the red lamp"), ("hse has the red lamp", "she has the red lamp"), ("shhe has the red lamp", "he has the red lamp"), ("we saw hre at noon", "we saw her at noon"),
+            ("we saw oyur lamp", "we saw your lamp"), ("a cup ofr tea", "a cup of tea"), ("a letter fom her", "a letter from her"),
         ] {
-            XCTAssertEqual(classes(typed, reply), [.meaningTurner], typed)
-            XCTAssertEqual(review(typed, reply, of: standard[.meaningTurner] - 0.01).text, typed)
+            let result = review(typed, reply, of: standard[.meaningTurner] - 0.01)
+            XCTAssertEqual(result.text, typed)
+            XCTAssertEqual(result.changes.map(\.changeClass), [.meaningTurner], typed)
+            let limit = standard[.meaningTurner, try XCTUnwrap(result.changes.first).reach]
+            XCTAssertEqual(review(typed, reply, of: limit + 0.001).text, reply)
+        }
+        // Further off a misspelt word is no more than that, and "never" stays "never"
+        for (typed, reply) in [("we saw zorbelk there", "we saw him there"), ("we saw hre there", "we saw them there")] {
+            XCTAssertEqual(classes(typed, reply), [.unknownToKnown], typed)
         }
         assertStays([("we couldnt come", "we could come")])
     }
 
-    /// A letter may be meant as one.
-    func testALetterThatIsANameOrANumberIsNoPiece() {
+    /// A letter may be meant as one, or stand for "and", and nobody can tell without the model being sure.
+    func testALetterIsAWordOfItsOwn() {
         for (typed, reply) in [
-            ("plan o is ready", "plan on is ready"), ("let n = 5 here", "let in = 5 here"), ("count from n to 9", "count from in to 9"), ("press s or t now", "press is or t now"),
-            ("the letter \"n\" is missing", "the letter \"in\" is missing"),
+            ("salt n pepper on the shelf", "salt in pepper on the shelf"), ("the n on my keyboard is loose", "the in on my keyboard is loose"), ("write a t here", "write a it here"),
+            ("nine o clock is fine", "nine of clock is fine"), ("plan o is ready", "plan on is ready"), ("let n = 5 here", "let in = 5 here"), ("count from n to 9", "count from in to 9"),
+            ("press s or t now", "press is or t now"), ("the letter \"n\" is missing", "the letter \"in\" is missing"), ("a cup o tea", "a cup of tea"),
         ] {
-            let result = review(typed, reply, of: standard[.otherWord] - 0.01)
+            let result = review(typed, reply, of: standard[.meaningTurner] - 0.01)
             XCTAssertEqual(result.text, typed)
-            XCTAssertEqual(result.changes.map(\.changeClass), [.otherWord], typed)
+            XCTAssertEqual(result.changes.map(\.changeClass), [.meaningTurner], typed)
         }
+        XCTAssertEqual(review("a cup o tea", "a cup of tea", of: standard[.meaningTurner] + 0.01).text, "a cup of tea")
     }
 }
