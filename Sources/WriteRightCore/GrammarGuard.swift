@@ -82,7 +82,7 @@ public enum GrammarGuard {
         case measuredLarger = "measured-larger"
         /// The same for the small one (`MeasuredModel.small`): fewer kinds.
         case measuredSmall = "measured-small"
-        /// For the model that says how sure it was of each word (`MeasuredModel.reader`): its own
+        /// For a model that says how sure it was of each word (`MeasuredModel.isReader`): its own
         /// confidence decides, behind a shield, see GrammarGuardConfidence.swift. Without a confidence
         /// nothing is offered.
         case byConfidence = "by-confidence"
@@ -93,7 +93,7 @@ public enum GrammarGuard {
         /// The latitude for a local model file: wide from one gigabyte up, strict below it and
         /// for the models that come or came with the app, whatever their size.
         public static func forModel(atPath path: String) -> Latitude {
-            if MeasuredModel.small.isNamed(in: path) || MeasuredModel.reader.isNamed(in: path) { return .strict }
+            if let claimed = MeasuredModel.named(in: path), claimed == .small || claimed.isReader { return .strict }
             let attributes = try? FileManager.default.attributesOfItem(atPath: path)
             let size = (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
             return size >= bytesOfALargerModel ? .wide : .strict

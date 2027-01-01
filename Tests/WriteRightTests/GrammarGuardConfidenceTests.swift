@@ -82,8 +82,10 @@ final class GrammarGuardConfidenceTests: XCTestCase {
     }
 
     func testTheTableIsCompleteAndCanBeTurned() {
-        XCTAssertEqual(Set(GrammarGuard.Thresholds.standard.table.keys), Set(Class.allCases))
-        XCTAssertEqual(GrammarGuard.Thresholds.standard[.punctuation], GrammarGuard.Thresholds.never)
+        for table in MeasuredModel.allCases.compactMap(\.thresholds) {
+            XCTAssertEqual(Set(table.table.keys), Set(Class.allCases))
+            XCTAssertEqual(table[.punctuation], GrammarGuard.Thresholds.never)
+        }
         XCTAssertEqual(GrammarGuard.Thresholds(table: [:])[.capital], GrammarGuard.Thresholds.never, "what is not in the table is not let through")
 
         var strict = GrammarGuard.Thresholds.standard

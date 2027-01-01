@@ -289,7 +289,7 @@ final class WriteRightTests: XCTestCase {
             print("LIVE LLM \(result?.latencyMs ?? 0) ms: \(sentence) -> \(result?.corrected ?? "nothing")")
             return result?.corrected ?? sentence
         }
-        let isReader = model == .reader
+        let isReader = model?.isReader == true
 
         // A question is repaired, and not answered
         let question = try await proofread("what is my defualt moel ad can i change it?")

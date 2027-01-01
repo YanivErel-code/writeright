@@ -54,7 +54,7 @@ import XCTest
 ///   `testRecordJudgeAnswers`, the file to write.
 /// - `WRITERIGHT_TYPO_BENCH_MARGINS`: other margins than those of the model, "5,3" for sure and likely or
 ///   "5,3,8" with the one over the word as typed: how they were chosen. The bounds then do not apply either.
-/// - `WRITERIGHT_LIVE_AS`: which model `WRITERIGHT_TYPO_BENCH_RECORDING` is of (`small`, `reader`).
+/// - `WRITERIGHT_LIVE_AS`: which model `WRITERIGHT_TYPO_BENCH_RECORDING` is of (`small`, `reader`, `largeReader`).
 /// - `WRITERIGHT_TYPO_BENCH_REPORT`: where the report goes (default
 ///   `.build/typo-context-benchmark.txt`; the live test adds `-live` to the name).
 /// - `WRITERIGHT_LIVE_MODEL`: the model file for the live tests (default: the installed model).
@@ -201,6 +201,11 @@ final class TypoContextBenchmarkTests: XCTestCase {
     func testInstantFixerOnContextCases() throws { try replay(.small) }
 
     func testInstantFixerOnContextCasesWithTheReader() throws { try replay(.reader) }
+
+    func testInstantFixerOnContextCasesWithTheLargeReader() throws {
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: Self.recordingURL(.largeReader).path), "Its answers are not recorded yet")
+        try replay(.largeReader)
+    }
 
     private func replay(_ model: MeasuredModel) throws {
         let environment = ProcessInfo.processInfo.environment

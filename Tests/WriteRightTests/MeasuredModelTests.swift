@@ -104,7 +104,7 @@ final class MeasuredModelTests: XCTestCase {
     }
 
     func testEveryModelHasItsOwnMark() {
-        // (`reader` may have none yet: see ReaderModelTests)
+        // (The readers may have none yet: see ReaderModelTests)
         for model in [MeasuredModel.larger, .small] { XCTAssertEqual(MeasuredModel.marks[model]?.isEmpty, false, "\(model)") }
         let all = MeasuredModel.allCases.flatMap { MeasuredModel.marks[$0] ?? [] }
         XCTAssertEqual(Set(all.map(\.samples)).count, all.count)
@@ -124,20 +124,26 @@ final class MeasuredModelTests: XCTestCase {
         XCTAssertEqual(GrammarProofreader.Engine.localModel(served: "/nowhere/model.gguf", chosen: path), .bundledModel)
     }
 
-    /// The models that may be asked about single words are the two that come or came with the app, each
-    /// in its own way: under any name, and not the larger one under one of theirs.
+    /// The models that may be asked about single words are those that come or came with the app, each
+    /// in its own way: under any name, and not the larger one of the earlier ones under one of theirs.
     func testTheWordJudgeIsAskedInItsOwnWayWhateverItsName() {
         let way = { (name: String, measured: MeasuredModel?) in
             LlamaServerManager.wordJudgeEndpoint(isServing: true, port: 1, apiKey: "k", modelPath: "/models/" + name, measured: measured)?.asking
         }
         let small = "writeright-gemma3-270m-gec-Q4_K_M.gguf", reader = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+        let largeReader = "writeright-qwen3-1.7b-gec-Q4_K_M.gguf"
         XCTAssertEqual(way("mine.gguf", .small), .plain)
         XCTAssertEqual(way("mine.gguf", .reader), .inReply)
         XCTAssertEqual(way(small, .reader), .inReply)
+        XCTAssertEqual(way(reader, .largeReader), .inReplyOfTheLargeReader)
         XCTAssertNil(way(small, .larger))
         XCTAssertNil(way(reader, .larger))
         XCTAssertEqual(way(small, nil), .plain, "the version that came with the app before")
         XCTAssertEqual(way(reader, nil), .inReply)
+        XCTAssertEqual(way(largeReader, nil), .inReplyOfTheLargeReader)
+        // The two are asked in the same way; how far ahead a word has to be is for each to say
+        XCTAssertEqual(WordAsking.inReplyOfTheLargeReader.opening, WordAsking.inReply.opening)
+        XCTAssertNotNil(WordAsking.inReplyOfTheLargeReader.typedMargin)
         XCTAssertNil(way("mine.gguf", nil))
     }
 

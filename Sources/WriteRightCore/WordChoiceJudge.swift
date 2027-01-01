@@ -98,9 +98,13 @@ public struct WordAsking: Hashable, Sendable {
     /// the typed word too: "cola" fits better than any other word close to "colab", and is not what was meant. Of 31
     /// such words that became another one, 21 stay as typed by this, and of 2,361 right repairs 22 are left out.
     /// Where only one word is close, 142 of 156 stay ("webhook", "ansible"), for 1 of 468 right repairs.
-    public static let inReply = WordAsking(
-        opening: "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n", sureMargin: 5, likelyMargin: 3, typedMargin: 8
-    )
+    public static let inReply = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3, typedMargin: 8)
+
+    /// The larger reader (`MeasuredModel.largeReader`) is asked in the same way. NOT MEASURED YET: these are the margins
+    /// above, until its own answers are recorded (`testRecordJudgeAnswers`).
+    public static let inReplyOfTheLargeReader = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3, typedMargin: 8)
+
+    private static let beginningOfAReply = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n"
 }
 
 /// The questions `ModelWordJudge` asks a language model. They return nil when there is no

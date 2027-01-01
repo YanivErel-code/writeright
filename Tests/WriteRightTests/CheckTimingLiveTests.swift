@@ -7,7 +7,8 @@ import XCTest
 ///     WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_PORT=18520 \
 ///       swift test --disable-keychain --filter CheckTimingLiveTests
 ///
-/// `WRITERIGHT_LIVE_MODEL` names the model file, and `WRITERIGHT_LIVE_AS=reader` one that is still in training.
+/// `WRITERIGHT_LIVE_MODEL` names the model file, and `WRITERIGHT_LIVE_AS=reader` (or `largeReader`) one that is
+/// still in training.
 /// It prints the times and holds the model to almost nothing: how fast a check is depends on the Mac.
 /// Reading the field is not in it, because that asks another app.
 final class CheckTimingLiveTests: XCTestCase {
@@ -145,14 +146,14 @@ final class CheckTimingLiveTests: XCTestCase {
         line("after a rest of 20 s", [await check(Self.sentences[3], .afterWord)])
     }
 
-    /// The reader is asked about a word as if in the middle of its reply (`WordAsking.inReply`). What stands
+    /// A reader is asked about a word as if in the middle of its reply (`WordAsking.inReply`). What stands
     /// in front of the sentence is written in the app and must be what the template in its file makes of it.
     ///
     /// Fails without: a model of another family, or a template that adds something (a start token, a system
     /// message, an empty piece of thinking).
     @MainActor
     func testTheOpeningOfAWordQuestionIsTheOneInTheModelFile() async throws {
-        try XCTSkipUnless(LiveModelServer.measuredModel() == .reader, "Only the reader is asked in the format of a chat")
+        try XCTSkipUnless(LiveModelServer.measuredModel()?.isReader == true, "Only a reader is asked in the format of a chat")
         let server = try await LiveModelServer.start(for: self).endpoint
         var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)/apply-template")))
         request.httpMethod = "POST"

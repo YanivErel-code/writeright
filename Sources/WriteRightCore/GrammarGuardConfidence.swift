@@ -1,6 +1,6 @@
 import Foundation
 
-/// The check for a model that says how sure it was of each word it wrote (`MeasuredModel.reader`,
+/// The check for a model that says how sure it was of each word it wrote (`MeasuredModel.isReader`,
 /// `ReplyConfidence`).
 ///
 /// The rules of GrammarGuard.swift refuse whatever they cannot prove, and lose many a right repair
@@ -56,7 +56,7 @@ extension GrammarGuard {
     }
 
     /// How sure the model has to be of a change, for each class, and for some of them by how far the new word is from
-    /// the typed one. The one table to turn.
+    /// the typed one. A table for each of the models that say how sure they were (`MeasuredModel.thresholds`).
     public struct Thresholds: Equatable, Sendable {
         /// No model is ever as sure as this.
         public static let never = Double.infinity
@@ -98,6 +98,22 @@ extension GrammarGuard {
         public static let standard = Thresholds(table: [
             // (two slips and more are set higher than the fit says, by hand: one medicine must not become another, "torsemide" "furosemide")
             // (the nearest spelling is the spell checker's word: how sure the model was of its own does not matter)
+            .unknownToKnown: Limits(0.35, [.edgeSlip: 0.95, .twoSlips: 0.98, .threeSlips: 0.98, .further: never, .listed: 0.75, .nearest: 0]),
+            .otherWord: Limits(0.85, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
+            .meaningTurner: Limits(0.9, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
+            .wordForm: Limits(0.9),
+            .wordAdded: Limits(0.95),
+            .wordRemoved: Limits(0.95),
+            .joined: Limits(0.8),
+            .split: Limits(0.85),
+            .apostrophe: Limits(0.5),
+            .capital: Limits(0.95),
+            .punctuation: Limits(never),
+        ])
+
+        /// For the larger model (Qwen3 1.7B). NOT FITTED YET: this is the table above, until it is fitted to what this model
+        /// makes of the same lines. What was set by hand there holds here too.
+        public static let largeReader = Thresholds(table: [
             .unknownToKnown: Limits(0.35, [.edgeSlip: 0.95, .twoSlips: 0.98, .threeSlips: 0.98, .further: never, .listed: 0.75, .nearest: 0]),
             .otherWord: Limits(0.85, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
             .meaningTurner: Limits(0.9, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),

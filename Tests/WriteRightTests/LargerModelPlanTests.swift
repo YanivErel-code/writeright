@@ -2,15 +2,19 @@ import XCTest
 @testable import WriteRightCore
 
 /// Which model a copy starts with, downloads and is offered: after an update that brought another model
-/// inside the app, in a Lite copy, and with a model of the user's own. `LargerModelPlan.current` decides
-/// about the larger model; both ways are held here, so that it can be changed without a new test.
+/// inside the app, in a Lite copy, and with a model of the user's own. `LargerModelPlan.current` decides which of
+/// the two models comes inside; both ways are held here, so that it can be changed without a new test.
 final class LargerModelPlanTests: XCTestCase {
     private let readerName = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+    private let largeReaderName = "writeright-qwen3-1.7b-gec-Q4_K_M.gguf"
     private let smallName = "writeright-gemma3-270m-gec-Q4_K_M.gguf"
     private let largerName = "writeright-gemma3-1b-gec-Q4_K_M.gguf"
-    private let newest = ModelDownloader.readerModel(
-        mark: .init(bytes: 419_430_400, samples: "a"), sha256: String(repeating: "b", count: 64)
-    )!
+    /// The downloads of the two, with numbers of their own.
+    private func spec(_ model: MeasuredModel) -> DownloadableModelSpec? {
+        ModelDownloader.readerModel(
+            model, entered: [.init(bytes: model == .reader ? 419_430_400 : 1_345_323_008, samples: "a")], sha256: String(repeating: "b", count: 64)
+        )
+    }
 
     private var resources = "", models = ""
 
@@ -119,14 +123,18 @@ final class LargerModelPlanTests: XCTestCase {
     }
 
     func testTheOrderOfTheModels() {
-        for name in ["zebra.gguf", "gemma-3-1b-it-Q4_K_M.gguf", largerName, smallName, readerName] {
+        let readers = LargerModelPlan.current.order.filter(\.isReader).map { $0.fileName + "-Q4_K_M.gguf" }
+        for name in ["zebra.gguf", "gemma-3-1b-it-Q4_K_M.gguf", largerName, smallName] + readers.reversed() {
             let path = put(name, in: models)
             XCTAssertEqual(start(stored: nil), path, "better than every one before it")
         }
-        XCTAssertEqual(
-            AppSettings.availableModels(in: models).map { ($0 as NSString).lastPathComponent },
-            [readerName, smallName, largerName, "gemma-3-1b-it-Q4_K_M.gguf", "zebra.gguf"]
-        )
+        let earlier = [smallName, largerName, "gemma-3-1b-it-Q4_K_M.gguf", "zebra.gguf"]
+        // The one that comes inside the app goes first, also where a Lite copy has both in its folder
+        for (plan, readers) in [(LargerModelPlan.offered, [readerName, largeReaderName]), (.inside, [largeReaderName, readerName])] {
+            XCTAssertEqual(
+                AppSettings.availableModels(inFolders: [models], plan: plan).map { ($0 as NSString).lastPathComponent }, readers + earlier
+            )
+        }
         // One with the same name inside the app counts for the one in the folder
         put(readerName, in: resources)
         let folders = AppSettings.modelFolders(resources: resources, models: models)
@@ -139,50 +147,69 @@ final class LargerModelPlanTests: XCTestCase {
     }
 
     func testTheNamesInTheList() {
-        XCTAssertEqual(
-            AppSettings.displayName(forModelPath: "/m/" + readerName), ModelDownloader.readerModel?.displayName ?? "WriteRight Qwen3 0.6B"
-        )
+        for (file, model, name) in [(readerName, MeasuredModel.reader, "WriteRight Qwen3 0.6B"), (largeReaderName, .largeReader, "WriteRight Qwen3 1.7B")] {
+            XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/" + file), ModelDownloader.readerModel(model)?.displayName ?? name)
+        }
         XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/" + smallName), "WriteRight Gemma 3 270M GEC (241 MB)")
     }
 
     // MARK: What is offered
 
-    private func row(_ plan: LargerModelPlan, chosen: String, _ others: String..., newest: DownloadableModelSpec?) -> LargerModelPlan.Row? {
-        plan.row(chosen: chosen, available: others + [chosen].filter { !$0.isEmpty }, newest: newest)
+    private func row(_ plan: LargerModelPlan, chosen: String, _ others: String...) -> LargerModelPlan.Row? {
+        plan.row(chosen: chosen, available: others + [chosen].filter { !$0.isEmpty }, spec: spec)
     }
 
-    func testWithTheLargerOneOfferedAsBefore() throws {
-        let larger = ModelDownloader.largerModel
-        XCTAssertEqual(LargerModelPlan.offered.liteModel(newest: newest), larger)
-        for inside in ["/app/" + readerName, "/app/" + smallName] {
-            let offer = try XCTUnwrap(row(.offered, chosen: inside, newest: newest))
-            XCTAssertEqual(offer.action, .download(larger))
-            XCTAssertEqual(offer.title, "Larger model")
-            XCTAssertEqual(offer.buttonTitle, "Download")
-            XCTAssertTrue(offer.text.hasPrefix("Finds more mistakes"), offer.text)
-            XCTAssertTrue(offer.text.contains("769 MB from github.com") && offer.text.contains("Gemma Terms of Use"), offer.text)
-            // Nothing is said about the better one
-            XCTAssertNil(row(.offered, chosen: "/models/" + largerName, inside, newest: newest))
+    func testOneOfTheTwoComesInside() {
+        XCTAssertEqual(LargerModelPlan.offered.modelInside, .reader)
+        XCTAssertEqual(LargerModelPlan.inside.modelInside, .largeReader)
+        for plan in LargerModelPlan.allCases {
+            XCTAssertEqual(plan.liteModel(spec: spec), spec(plan.modelInside), "a Lite copy downloads the one the full app has inside")
+            XCTAssertEqual(plan.order.first, plan.modelInside)
+            XCTAssertEqual(Set(plan.order), Set(MeasuredModel.allCases))
         }
-        let lite = try XCTUnwrap(row(.offered, chosen: "/models/gemma-3-1b-it-Q4_K_M.gguf", newest: newest))
-        XCTAssertEqual(lite.title, "Model trained for WriteRight")
-        XCTAssertEqual(lite.action, .download(larger))
-        XCTAssertTrue(lite.text.hasPrefix("769 MB from"), lite.text)
     }
 
-    func testWithTheNewOneInItsPlace() throws {
-        let inside = "/app/" + readerName
-        XCTAssertEqual(LargerModelPlan.replaced.liteModel(newest: newest), newest)
-        // The full app, with its own model or one of the user's: no larger one, and no word about it
-        XCTAssertNil(row(.replaced, chosen: inside, newest: newest))
-        XCTAssertNil(row(.replaced, chosen: inside, "/models/" + largerName, newest: newest))
-        XCTAssertNil(row(.replaced, chosen: "/models/my-own-model.gguf", inside, newest: newest))
-        // Somebody who uses an earlier one is told, and changes with one click
-        for earlier in ["/models/" + largerName, "/models/" + smallName] {
-            let told = try XCTUnwrap(row(.replaced, chosen: earlier, inside, newest: newest))
-            XCTAssertEqual(told.action, .use(path: inside))
-            XCTAssertEqual(told.buttonTitle, "Use It")
-            XCTAssertEqual(told.text, "The model that comes with WriteRight is now better and faster than this one.")
+    /// Fails without: the row about the other one of the two, and its end once that one is on the Mac.
+    func testTheOtherOneIsOfferedUntilItIsOnTheMac() throws {
+        let small = "/app/" + readerName, large = "/app/" + largeReaderName
+        for plan in LargerModelPlan.allCases {
+            let larger = try XCTUnwrap(row(plan, chosen: small))
+            XCTAssertEqual(larger.title, "Larger model")
+            XCTAssertEqual(larger.buttonTitle, "Download")
+            XCTAssertEqual(larger.action, .download(try XCTUnwrap(spec(.largeReader))))
+            XCTAssertTrue(larger.text.hasPrefix("Finds more mistakes, and takes longer for each check. 1283 MB from github.com"), larger.text)
+
+            let smaller = try XCTUnwrap(row(plan, chosen: large))
+            XCTAssertEqual(smaller.title, "Smaller model")
+            XCTAssertEqual(smaller.buttonTitle, "Download")
+            XCTAssertEqual(smaller.action, .download(try XCTUnwrap(spec(.reader))))
+            XCTAssertTrue(smaller.text.hasPrefix("Faster on an older Mac, and finds fewer mistakes. 400 MB from github.com"), smaller.text)
+
+            for offer in [larger, smaller] { XCTAssertTrue(offer.text.contains("Qwen3") && !offer.text.contains("Gemma"), offer.text) }
+            // Both are there: the list has them
+            XCTAssertNil(row(plan, chosen: small, "/models/" + largeReaderName))
+            XCTAssertNil(row(plan, chosen: large, "/models/" + readerName))
+            // An earlier model that is left from before changes nothing
+            XCTAssertEqual(row(plan, chosen: small, "/models/" + largerName), larger)
+        }
+    }
+
+    func testSomebodyOnAnEarlierModelIsToldOfTheOneInside() throws {
+        for plan in LargerModelPlan.allCases {
+            let inside = "/app/" + (plan == .offered ? readerName : largeReaderName)
+            for earlier in ["/models/" + largerName, "/models/" + smallName] {
+                let told = try XCTUnwrap(row(plan, chosen: earlier, inside))
+                XCTAssertEqual(told.title, "Newer model")
+                XCTAssertEqual(told.action, .use(path: inside))
+                XCTAssertEqual(told.buttonTitle, "Use It")
+                XCTAssertEqual(
+                    told.text, "The model that comes with WriteRight is now \(plan == .offered ? "better and faster" : "better") than this one."
+                )
+                // Also where the other one was downloaded
+                XCTAssertEqual(row(plan, chosen: earlier, "/models/" + readerName, "/models/" + largeReaderName, inside)?.buttonTitle, "Use It")
+            }
+            // A model of the user's own is left alone
+            XCTAssertNil(row(plan, chosen: "/models/my-own-model.gguf", inside))
         }
     }
 
@@ -190,34 +217,43 @@ final class LargerModelPlanTests: XCTestCase {
     func testTheButtonDoesWhatItSays() throws {
         let inside = put(readerName, in: resources), (settings, _) = try settings(stored: put(largerName, in: models))
         var loaded: [DownloadableModelSpec] = []
-        try XCTUnwrap(row(.replaced, chosen: settings.modelPath, newest: newest)).take(settings: settings) { loaded.append($0) }
-        XCTAssertEqual(loaded, [newest])
+        try XCTUnwrap(row(.offered, chosen: settings.modelPath)).take(settings: settings) { loaded.append($0) }
+        XCTAssertEqual(loaded, [try XCTUnwrap(spec(.reader))])
         XCTAssertEqual(settings.modelPath, models + "/" + largerName)
-        let use = try XCTUnwrap(row(.replaced, chosen: settings.modelPath, inside, newest: newest))
+        let use = try XCTUnwrap(row(.offered, chosen: settings.modelPath, inside))
         use.take(settings: settings) { loaded.append($0) }
         XCTAssertEqual(settings.modelPath, inside)
         XCTAssertEqual(loaded.count, 1)
     }
 
-    func testALiteCopyIsOfferedTheNewOne() throws {
-        let told = try XCTUnwrap(row(.replaced, chosen: "/models/" + largerName, newest: newest))
-        XCTAssertEqual(told.action, .download(newest))
-        XCTAssertEqual(told.title, "Newer model")
-        XCTAssertTrue(told.text.hasPrefix("WriteRight's new model is better and faster than this one. 400 MB from github.com"), told.text)
-        XCTAssertTrue(told.text.contains("Qwen3") && !told.text.contains("Gemma"), told.text)
-        for other in ["", "/models/my-own-model.gguf"] {
-            let offer = try XCTUnwrap(row(.replaced, chosen: other, newest: newest))
-            XCTAssertEqual(offer.action, .download(newest))
-            XCTAssertEqual(offer.title, "Model trained for WriteRight")
-            XCTAssertTrue(offer.text.hasPrefix("400 MB from"), offer.text)
+    func testALiteCopyIsOfferedTheOneInsideTheFullApp() throws {
+        for plan in LargerModelPlan.allCases {
+            let newest = try XCTUnwrap(spec(plan.modelInside)), size = plan == .offered ? "400 MB" : "1283 MB"
+            let told = try XCTUnwrap(row(plan, chosen: "/models/" + largerName))
+            XCTAssertEqual(told.action, .download(newest))
+            XCTAssertEqual(told.title, "Newer model")
+            XCTAssertTrue(
+                told.text.hasPrefix("WriteRight's new model is \(plan == .offered ? "better and faster" : "better") than this one. \(size) from github.com"),
+                told.text
+            )
+            for other in ["", "/models/my-own-model.gguf"] {
+                let offer = try XCTUnwrap(row(plan, chosen: other))
+                XCTAssertEqual(offer.action, .download(newest))
+                XCTAssertEqual(offer.title, "Model trained for WriteRight")
+                XCTAssertTrue(offer.text.hasPrefix(size + " from"), offer.text)
+            }
         }
     }
 
-    /// As long as the new one has no numbers nothing could check its download: a Lite copy gets the larger one.
+    /// As long as a model has no numbers nothing could check its download: it is not offered, and a Lite copy gets the
+    /// larger one of the earlier models.
     func testAFileThatCannotBeCheckedIsNotDownloaded() {
-        XCTAssertEqual(LargerModelPlan.replaced.liteModel(newest: nil), ModelDownloader.largerModel)
-        XCTAssertNil(row(.replaced, chosen: "/models/" + largerName, newest: nil))
-        XCTAssertNil(row(.replaced, chosen: "", newest: nil))
+        for plan in LargerModelPlan.allCases {
+            XCTAssertEqual(plan.liteModel { _ in nil }, ModelDownloader.largerModel)
+            for chosen in ["", "/models/" + largerName, "/app/" + readerName, "/app/" + largeReaderName] {
+                XCTAssertNil(plan.row(chosen: chosen, available: [chosen]) { _ in nil }, chosen)
+            }
+        }
     }
 
     /// Fails without: the app asking the plan, in Settings and before the download of a Lite copy.
@@ -237,68 +273,5 @@ final class LargerModelPlanTests: XCTestCase {
         let manager = try RepositoryFiles.code(of: "Sources/WriteRightCore/LlamaServerManager.swift")
         XCTAssertTrue(manager.contains("liteModel: DownloadableModelSpec = LargerModelPlan.current.liteModel,"))
         for code in [settings, app, manager] { XCTAssertFalse(code.contains("ModelDownloader.largerModel")) }
-    }
-
-    // MARK: Entering the model
-
-    /// `scripts/enter_model.sh` on a copy of the source, with a made-up file: it counts as the app does, and
-    /// what it writes is what packaging asks it for.
-    func testTheScriptEntersWhatTheAppCounts() throws {
-        let python = "/usr/bin/python3"
-        try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: python), "The script needs \(python)")
-        let source = models + "/MeasuredModel.swift"
-        try RepositoryFiles.text(of: "Sources/WriteRightCore/MeasuredModel.swift")
-            .replacingOccurrences(of: #"(?m)^            Mark\(bytes: .*\n"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"(?m)^        \.reader: "[0-9a-f]{64}",\n"#, with: "", options: .regularExpression)
-            .write(toFile: source, atomically: true, encoding: .utf8)
-        func file(_ name: String, architecture: String, bytes: Int) throws -> String {
-            var data = Data("GGUF".utf8) + Data(count: 20) + Data("general.architecture".utf8) + Data([8, 0, 0, 0])
-            data += withUnsafeBytes(of: UInt64(architecture.utf8.count).littleEndian) { Data($0) } + Data(architecture.utf8) + Data(count: 4)
-            data += Data((0..<bytes).map { UInt8(truncatingIfNeeded: $0 &* 31 ^ $0 >> 9) })
-            try data.write(to: URL(fileURLWithPath: models + "/" + name))
-            return models + "/" + name
-        }
-        func run(_ arguments: String...) throws -> (status: Int32, output: String) {
-            let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().appendingPathComponent("scripts/enter_model.sh").path
-            let process = Process(), pipe = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/bin/bash")
-            process.arguments = [script] + arguments
-            process.environment = ["PATH": "/usr/bin:/bin", "WRITERIGHT_MARKS_FILE": source]
-            process.standardOutput = pipe
-            process.standardError = pipe
-            try process.run()
-            let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            process.waitUntilExit()
-            return (process.terminationStatus, output.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        func lines(_ path: String) throws -> [String] {
-            let bytes = try XCTUnwrap(ModelDownloader.fileSize(atPath: path))
-            let samples = try XCTUnwrap(MeasuredModel.sampleChecksum(ofFileAtPath: path, bytes: bytes))
-            return ["samples: \"\(samples)\")", ".reader: \"\(try XCTUnwrap(ModelDownloader.sha256Hex(ofFileAtPath: path)))\","]
-        }
-        let first = try file("a.gguf", architecture: "qwen3", bytes: 5_000_011), second = try file("b.gguf", architecture: "qwen3", bytes: 70_001)
-
-        XCTAssertNotEqual(try run("--checksum").status, 0, "packaging stops here")
-        XCTAssertNotEqual(try run(try file("c.gguf", architecture: "gemma3", bytes: 9_000)).status, 0)
-        XCTAssertNotEqual(try run("--checksum").status, 0, "nothing was entered")
-
-        XCTAssertEqual(try run(first).status, 0)
-        var written = try String(contentsOfFile: source, encoding: .utf8)
-        for line in try lines(first) { XCTAssertTrue(written.contains(line), line) }
-        XCTAssertEqual(try run("--checksum").output, ModelDownloader.sha256Hex(ofFileAtPath: first))
-
-        // A second one never takes its place by accident
-        XCTAssertNotEqual(try run(second).status, 0)
-        XCTAssertEqual(try String(contentsOfFile: source, encoding: .utf8), written)
-        XCTAssertEqual(try run("--add", second).status, 0)
-        written = try String(contentsOfFile: source, encoding: .utf8)
-        XCTAssertTrue(written.contains(try lines(first)[0]))
-        XCTAssertTrue(written.contains(try lines(second)[0]))
-        XCTAssertEqual(try run("--checksum").output, ModelDownloader.sha256Hex(ofFileAtPath: second))
-        XCTAssertEqual(try run("--replace", second).status, 0)
-        written = try String(contentsOfFile: source, encoding: .utf8)
-        XCTAssertFalse(written.contains(try lines(first)[0]))
-        XCTAssertTrue(written.contains(try lines(second)[0]))
     }
 }

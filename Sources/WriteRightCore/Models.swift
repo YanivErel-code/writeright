@@ -690,7 +690,7 @@ public final class AppSettings: ObservableObject {
     static func modelFolders(resources: String?, models: String) -> [String] { [resources, models].compactMap { $0 } }
 
     /// A file name that is in two folders counts for the first one.
-    static func availableModels(inFolders dirs: [String]) -> [String] {
+    static func availableModels(inFolders dirs: [String], plan: LargerModelPlan = .current) -> [String] {
         let fm = FileManager.default
         var seenFilenames: Set<String> = []
         var found: [String] = []
@@ -710,13 +710,14 @@ public final class AppSettings: ObservableObject {
 
         // The models trained for WriteRight first, then Google's Gemma 3 1B (which Lite copies up to
         // 1.3.5 downloaded), then others
+        let ours = plan.order
         found.sort { a, b in
             func rank(_ p: String) -> Int {
                 let low = p.lowercased()
-                for (place, model) in [MeasuredModel.reader, .small, .larger].enumerated() where model.isNamed(in: p) { return place }
-                if low.contains("gemma-3-1b") { return 3 }
-                if low.contains("gemma-4-e4b") { return 4 }
-                return 5
+                if let place = ours.firstIndex(where: { $0.isNamed(in: p) }) { return place }
+                if low.contains("gemma-3-1b") { return ours.count }
+                if low.contains("gemma-4-e4b") { return ours.count + 1 }
+                return ours.count + 2
             }
             let ra = rank(a), rb = rank(b)
             return ra != rb ? ra < rb : a < b
@@ -728,8 +729,8 @@ public final class AppSettings: ObservableObject {
     public static func displayName(forModelPath path: String) -> String {
         let file = (path as NSString).lastPathComponent
         let low = file.lowercased()
-        if MeasuredModel.reader.isNamed(in: path) {
-            return ModelDownloader.readerModel?.displayName ?? ModelDownloader.readerName
+        if let model = MeasuredModel.named(in: path), model.isReader {
+            return ModelDownloader.readerModel(model)?.displayName ?? ModelDownloader.readerName(model)
         }
         if MeasuredModel.small.isNamed(in: path) {
             let quant = low.contains("q8_0") ? "278 MB" : "241 MB"

@@ -43,8 +43,8 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
 
 @MainActor
 public final class ModelDownloader: NSObject, ObservableObject {
-    /// The larger model trained for WriteRight (`MeasuredModel.larger`): what a Lite copy started with up
-    /// to 1.3.6, and what the full app offered in Settings. Whether it still is: `LargerModelPlan`.
+    /// The larger of the two earlier models (`MeasuredModel.larger`): what a Lite copy started with up to 1.3.6, and what
+    /// the full app offered in Settings. Downloaded only while the numbers of its successor are missing (`LargerModelPlan`).
     nonisolated public static let largerModel = DownloadableModelSpec(
         id: "writeright-gemma3-1b-gec-1",
         displayName: "WriteRight Gemma 3 1B (769 MB)",
@@ -57,26 +57,23 @@ public final class ModelDownloader: NSObject, ObservableObject {
         terms: "It is a version of Google's Gemma trained for WriteRight, provided under the Gemma Terms of Use (gemma.ai/resources/terms)."
     )
 
-    /// The model that comes with the full app (`MeasuredModel.reader`), as a download for a Lite copy. Nil
-    /// until its numbers are entered (`scripts/enter_model.sh`).
-    nonisolated public static let readerModel = readerModel(
-        entered: MeasuredModel.marks[.reader] ?? [], sha256: MeasuredModel.wholeFile[.reader]
-    )
-
-    /// The newest of the files that were entered: the release holds that one, and `wholeFile` its checksum. The ones before it
-    /// are only recognised.
-    nonisolated static func readerModel(entered: [MeasuredModel.Mark], sha256: String?) -> DownloadableModelSpec? {
-        readerModel(mark: entered.last, sha256: sha256)
+    /// One of the two models that say how sure they were (`MeasuredModel.isReader`), as a download: the one inside the full
+    /// app for a Lite copy, and the other one for whoever wants it. Nil until its numbers are entered
+    /// (`scripts/enter_model.sh`).
+    nonisolated public static func readerModel(_ reader: MeasuredModel) -> DownloadableModelSpec? {
+        readerModel(reader, entered: MeasuredModel.marks[reader] ?? [], sha256: MeasuredModel.wholeFile[reader])
     }
 
-    nonisolated static func readerModel(mark: MeasuredModel.Mark?, sha256: String?) -> DownloadableModelSpec? {
-        guard let mark, let sha256 else { return nil }
-        let megabytes = Int((Double(mark.bytes) / 1_048_576).rounded())
+    /// Of the files that were entered the newest: the release holds that one, and `wholeFile` its checksum. The ones before it
+    /// are only recognised.
+    nonisolated static func readerModel(_ reader: MeasuredModel, entered: [MeasuredModel.Mark], sha256: String?) -> DownloadableModelSpec? {
+        guard reader.isReader, let mark = entered.last, let sha256 else { return nil }
+        let megabytes = Int((Double(mark.bytes) / 1_048_576).rounded()), filename = readerFilename(reader)
         return DownloadableModelSpec(
-            id: "writeright-qwen3-0.6b-gec-1",
-            displayName: "\(readerName) (\(megabytes) MB)",
-            filename: readerFilename,
-            url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/model-reader-1/\(readerFilename)")!,
+            id: reader.fileName + "-1",
+            displayName: "\(readerName(reader)) (\(megabytes) MB)",
+            filename: filename,
+            url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/model-reader-1/\(filename)")!,
             approxSizeMB: megabytes,
             sizeBytes: mark.bytes,
             sha256: sha256,
@@ -84,8 +81,8 @@ public final class ModelDownloader: NSObject, ObservableObject {
         )
     }
 
-    nonisolated static let readerName = "WriteRight Qwen3 0.6B"
-    nonisolated static let readerFilename = "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
+    nonisolated static func readerName(_ reader: MeasuredModel) -> String { "WriteRight Qwen3 " + (reader == .largeReader ? "1.7B" : "0.6B") }
+    nonisolated static func readerFilename(_ reader: MeasuredModel) -> String { reader.fileName + "-Q4_K_M.gguf" }
 
     @Published public private(set) var isDownloading: Bool = false
     @Published public private(set) var progress: Double = 0

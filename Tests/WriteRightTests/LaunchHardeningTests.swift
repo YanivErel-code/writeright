@@ -241,7 +241,7 @@ final class LaunchHardeningTests: XCTestCase {
 
         // The script has no checksum of its own, and stops before it builds anything when none is entered
         let script = try RepositoryFiles.text(of: "scripts/package_dmg.sh")
-        XCTAssertTrue(script.contains("\nBUNDLE_MODEL_NAME=\"\(ModelDownloader.readerFilename)\"\n"))
+        XCTAssertTrue(script.contains("\nBUNDLE_MODEL_NAME=\"\(ModelDownloader.readerFilename(.reader))\"\n"))
         let check = try XCTUnwrap(script.range(of: "BUNDLE_MODEL_SHA256=\"$(\"${ROOT_DIR}/scripts/enter_model.sh\" --checksum)\" || exit 1"))
         for later in ["security find-identity", "swift build", "rm -rf"] {
             XCTAssertLessThan(check.lowerBound, try XCTUnwrap(script.range(of: later), later).lowerBound, later)

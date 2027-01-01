@@ -27,7 +27,7 @@ public enum PlaygroundSamples {
 ///      there is no reply; for the larger measured model with the apostrophes it left out) goes
 ///      through the check: the personal dictionary is put back and GrammarGuard goes through every change. Nothing is offered that did not pass it.
 ///
-/// The model that says how sure it was of every word (`MeasuredModel.reader`) has a shorter way: the
+/// A model that says how sure it was of every word (`MeasuredModel.isReader`) has a shorter way: the
 /// text goes out as it was typed, the reply is judged as it came, and nobody else has a say. A word
 /// that was changed afterwards would be one the model said nothing about.
 ///
@@ -41,7 +41,7 @@ public enum GrammarProofreader {
         case measuredModel(MeasuredModel)
         /// The 270M model that came with the app up to 1.3.6, in a version that was not measured.
         case bundledModel
-        /// The model that comes with the app now, in a version that was not measured. It is asked in the
+        /// One of the two readers, in a version that was not measured. It is asked in the
         /// way it was trained for (told what to do, it repeats the instructions), and the check lets it
         /// do no more than a model nothing is known about.
         case unmeasuredReader
@@ -57,7 +57,7 @@ public enum GrammarProofreader {
         /// The same with what was found out when the server was started (`LlamaServerManager.measuredModel`).
         public static func localModel(served: String, chosen: String, measured: MeasuredModel?) -> Engine {
             if let measured { return .measuredModel(measured) }
-            if MeasuredModel.reader.isNamed(in: served) { return .unmeasuredReader }
+            if MeasuredModel.named(in: served)?.isReader == true { return .unmeasuredReader }
             let isBundled = [served, chosen].contains { MeasuredModel.small.isNamed(in: $0) }
             return isBundled ? .bundledModel : .otherModel(GrammarGuard.Latitude.forModel(atPath: served))
         }
@@ -67,7 +67,7 @@ public enum GrammarProofreader {
             switch self {
             case .appleIntelligence, .bundledModel, .measuredModel(.small): return true
             // The larger one repairs more by itself, and the typo fixer's rare mistakes stay out
-            case .otherModel, .measuredModel(.larger), .measuredModel(.reader), .unmeasuredReader: return false
+            case .otherModel, .measuredModel, .unmeasuredReader: return false
             }
         }
 
@@ -78,9 +78,15 @@ public enum GrammarProofreader {
             return false
         }
 
+        /// The measured model whose word on how sure it was counts.
+        var reader: MeasuredModel? {
+            if case .measuredModel(let model) = self, model.isReader { return model }
+            return nil
+        }
+
         /// The model is sent the text and nothing around it: no instructions, no tags, no examples. The
         /// chat template in its file does the rest. It is also asked how sure it was of every word.
-        public var asksPlainly: Bool { self == .measuredModel(.reader) || self == .unmeasuredReader }
+        public var asksPlainly: Bool { reader != nil || self == .unmeasuredReader }
 
         /// A word the typo fixer changed that may be two words without their space ("oftea") goes to
         /// the model as it was typed: the fixer only knows words, and makes "often" of it.
@@ -101,7 +107,7 @@ public enum GrammarProofreader {
             case .otherModel(let latitude): return latitude
             case .measuredModel(.larger): return .measuredLarger
             case .measuredModel(.small): return .measuredSmall
-            case .measuredModel(.reader): return .byConfidence
+            case .measuredModel(.reader), .measuredModel(.largeReader): return .byConfidence
             }
         }
     }
@@ -139,12 +145,15 @@ public enum GrammarProofreader {
         public var worthSendingByConfidence: @Sendable (_ text: String, _ personalDictionary: Set<String>) -> Bool = { text, personalDictionary in
             GrammarGuard.hasSomethingToRead(text, personalDictionary: personalDictionary)
         }
-        /// The second one for a model that said how sure it was of every word of `proposal`.
+        /// The second one for a model that said how sure it was of every word of `proposal`. How sure it has to be is another
+        /// matter for each `reader` (`MeasuredModel.thresholds`).
         public var offerByConfidence: @Sendable (
-            _ original: String, _ proposal: String, _ personalDictionary: Set<String>, _ confidence: ReplyConfidence
-        ) -> String = { original, proposal, personalDictionary, confidence in
-            GrammarGuard.review(
-                original: original, proposed: proposal, personalDictionary: personalDictionary, latitude: .byConfidence, confidence: confidence
+            _ original: String, _ proposal: String, _ personalDictionary: Set<String>, _ confidence: ReplyConfidence, _ reader: MeasuredModel
+        ) -> String = { original, proposal, personalDictionary, confidence, reader in
+            guard let thresholds = reader.thresholds else { return original }
+            return GrammarGuard.review(
+                original: original, proposed: proposal, personalDictionary: personalDictionary, latitude: .byConfidence, dictionaryQuestions: nil,
+                confidence: confidence, thresholds: thresholds
             ).text
         }
 
@@ -188,8 +197,8 @@ public enum GrammarProofreader {
     ) async throws -> GrammarCheckResult? {
         let original = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard original.count >= 4 else { return nil }
-        if engine.latitude == .byConfidence {
-            return try await suggestionByConfidence(for: original, engine: engine, personalDictionary: personalDictionary, gate: gate, ask: ask)
+        if let reader = engine.reader {
+            return try await suggestionByConfidence(for: original, reader: reader, personalDictionary: personalDictionary, gate: gate, ask: ask)
         }
 
         // "Its his bike" needs no model: see `withCertainApostrophes`. Nor does "jgio do I ..."; a
@@ -270,7 +279,7 @@ public enum GrammarProofreader {
     /// do not add up to it, that part stays as it was typed.
     private static func suggestionByConfidence(
         for original: String,
-        engine: Engine,
+        reader: MeasuredModel,
         personalDictionary: Set<String>,
         gate: Gate,
         isolation: isolated (any Actor)? = #isolation,
@@ -288,7 +297,7 @@ public enum GrammarProofreader {
             }
             if isAsked {
                 try Task.checkCancellation()
-                if let answer = try await ask(part.text, engine.asksWithExamples) {
+                if let answer = try await ask(part.text, Engine.measuredModel(reader).asksWithExamples) {
                     latencyMs += answer.latencyMs
                     if let proposal = usableText(of: answer, sent: part.text, keepingFences: true), let pieces = answer.pieces {
                         reply = ReplyConfidence(pieces: pieces, text: proposal)
@@ -300,7 +309,7 @@ public enum GrammarProofreader {
             replies.append((part.gap, reply))
         }
         guard hasAnswer, let confidence = ReplyConfidence(parts: replies) else { return nil }
-        let offered = await offTheCallersActor { gate.offerByConfidence(original, confidence.text, personalDictionary, confidence) }
+        let offered = await offTheCallersActor { gate.offerByConfidence(original, confidence.text, personalDictionary, confidence, reader) }
         guard offered != original else { return nil }
         return GrammarCheckResult(original: original, corrected: offered, latencyMs: latencyMs)
     }

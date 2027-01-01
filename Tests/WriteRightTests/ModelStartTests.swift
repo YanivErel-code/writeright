@@ -118,8 +118,8 @@ final class ModelStartTests: XCTestCase {
         let guessing = "--spec-type ngram-simple --spec-ngram-simple-size-n 2 --spec-ngram-simple-size-m 8 --spec-ngram-simple-min-hits 1"
         for measured in MeasuredModel.allCases { XCTAssertTrue(arguments(measured).contains(guessing), "\(measured)") }
         XCTAssertFalse(arguments(nil).contains("--spec"))
-        // The reader's server would keep every sentence, up to 8 GB
-        XCTAssertTrue(arguments(.reader).contains("--cache-ram 0"))
+        // The server of a reader would keep every sentence, up to 8 GB
+        for reader in [MeasuredModel.reader, .largeReader] { XCTAssertTrue(arguments(reader).contains("--cache-ram 0"), "\(reader)") }
         for other in [nil, .small, .larger] as [MeasuredModel?] { XCTAssertFalse(arguments(other).contains("--cache-ram")) }
     }
 
@@ -187,6 +187,10 @@ final class ModelStartTests: XCTestCase {
         stand.manager.stop()
         await stand.manager.ensureRunning()
         XCTAssertEqual(stand.manager.wordJudgeEndpoint?.asking, .inReply)
+        stand.manager.recognise = { _ in .largeReader }
+        stand.manager.stop()
+        await stand.manager.ensureRunning()
+        XCTAssertEqual(stand.manager.wordJudgeEndpoint?.asking, .inReplyOfTheLargeReader)
     }
 
     @MainActor

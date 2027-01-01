@@ -1,36 +1,49 @@
+import Synchronization
 import XCTest
 @testable import WriteRightCore
 
-// The measured model that says how sure it was (`MeasuredModel.reader`): how it is recognised, how it is asked,
-// and the way from its answer to the suggestion. A stub stands in for it. The sentences are made up.
+// The two measured models that say how sure they were (`MeasuredModel.isReader`): how they are recognised, how they are
+// asked, and the way from the answer to the suggestion. A stub stands in for them. The sentences are made up.
 
 final class ReaderModelTests: XCTestCase {
     private typealias Engine = GrammarProofreader.Engine
 
+    private let readers: [(model: MeasuredModel, name: String, file: String)] = [
+        (.reader, "WriteRight Qwen3 0.6B", "writeright-qwen3-0.6b-gec-Q4_K_M.gguf"),
+        (.largeReader, "WriteRight Qwen3 1.7B", "writeright-qwen3-1.7b-gec-Q4_K_M.gguf"),
+    ]
+
+    func testThereAreTwoOfThem() {
+        XCTAssertEqual(MeasuredModel.allCases.filter(\.isReader), readers.map(\.model))
+    }
+
     /// Before its numbers are entered (`scripts/enter_model.sh`) no file is taken for it and none is
     /// offered for download; afterwards both follow from the same lines.
     func testItsNumbersStandInOnePlace() throws {
-        let entered = try XCTUnwrap(MeasuredModel.marks[.reader]).last, spec = ModelDownloader.readerModel
-        XCTAssertEqual(entered == nil, MeasuredModel.wholeFile[.reader] == nil, "both lines or none")
-        XCTAssertEqual(spec?.sizeBytes, entered?.bytes)
-        XCTAssertEqual(spec?.sha256, MeasuredModel.wholeFile[.reader])
+        for (model, name, file) in readers {
+            let entered = try XCTUnwrap(MeasuredModel.marks[model]).last, spec = ModelDownloader.readerModel(model)
+            XCTAssertEqual(entered == nil, MeasuredModel.wholeFile[model] == nil, "both lines or none")
+            XCTAssertEqual(spec?.sizeBytes, entered?.bytes)
+            XCTAssertEqual(spec?.sha256, MeasuredModel.wholeFile[model])
 
-        let whole = String(repeating: "a", count: 64)
-        let made = try XCTUnwrap(ModelDownloader.readerModel(mark: .init(bytes: 419_430_400, samples: "b"), sha256: whole))
-        XCTAssertEqual(made.displayName, "WriteRight Qwen3 0.6B (400 MB)")
-        XCTAssertEqual(made.approxSizeMB, 400)
-        XCTAssertEqual(made.sizeBytes, 419_430_400)
-        XCTAssertEqual(made.sha256, whole)
-        XCTAssertEqual(
-            made.url.absoluteString,
-            "https://github.com/YanivErel-code/writeright/releases/download/model-reader-1/writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
-        )
-        XCTAssertTrue(MeasuredModel.reader.isNamed(in: made.filename))
-        XCTAssertTrue(made.terms.contains("Apache License 2.0"))
-        // Of two that were entered the second is the one to download
-        XCTAssertEqual(ModelDownloader.readerModel(entered: [.init(bytes: 7, samples: "a"), .init(bytes: 419_430_400, samples: "b")], sha256: whole), made)
-        XCTAssertNil(ModelDownloader.readerModel(mark: nil, sha256: whole))
-        XCTAssertNil(ModelDownloader.readerModel(mark: .init(bytes: 1, samples: "b"), sha256: nil))
+            let whole = String(repeating: "a", count: 64)
+            let made = try XCTUnwrap(ModelDownloader.readerModel(model, entered: [.init(bytes: 419_430_400, samples: "b")], sha256: whole))
+            XCTAssertEqual(made.displayName, name + " (400 MB)")
+            XCTAssertEqual(made.filename, file)
+            XCTAssertEqual(made.approxSizeMB, 400)
+            XCTAssertEqual(made.sizeBytes, 419_430_400)
+            XCTAssertEqual(made.sha256, whole)
+            XCTAssertEqual(made.url.absoluteString, "https://github.com/YanivErel-code/writeright/releases/download/model-reader-1/" + file)
+            XCTAssertEqual(MeasuredModel.named(in: made.filename), model)
+            XCTAssertTrue(made.terms.contains("Apache License 2.0"))
+            // Of two that were entered the second is the one to download
+            XCTAssertEqual(
+                ModelDownloader.readerModel(model, entered: [.init(bytes: 7, samples: "a"), .init(bytes: 419_430_400, samples: "b")], sha256: whole), made
+            )
+            XCTAssertNil(ModelDownloader.readerModel(model, entered: [], sha256: whole))
+            XCTAssertNil(ModelDownloader.readerModel(model, entered: [.init(bytes: 1, samples: "b")], sha256: nil))
+        }
+        XCTAssertNil(ModelDownloader.readerModel(.small), "an earlier one has a download of its own or none")
     }
 
     func testAFileIsTakenForItByItsMark() throws {
@@ -39,51 +52,58 @@ final class ReaderModelTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         XCTAssertNil(MeasuredModel.recognise(atPath: file.path))
         let mark = MeasuredModel.Mark(bytes: 400_000, samples: try XCTUnwrap(MeasuredModel.sampleChecksum(ofFileAtPath: file.path, bytes: 400_000)))
-        XCTAssertEqual(MeasuredModel.recognise(atPath: file.path, among: [.reader: [mark]]), .reader)
-        XCTAssertEqual(Engine.localModel(served: file.path, chosen: "", measured: .reader), .measuredModel(.reader))
-        XCTAssertTrue(LlamaServerManager.isMeasuredJudgeModel(path: file.path, measured: .reader))
+        for (model, _, _) in readers {
+            XCTAssertEqual(MeasuredModel.recognise(atPath: file.path, among: [model: [mark]]), model)
+            XCTAssertEqual(Engine.localModel(served: file.path, chosen: "", measured: model), .measuredModel(model))
+            XCTAssertTrue(LlamaServerManager.isMeasuredJudgeModel(path: file.path, measured: model))
+        }
     }
 
     /// With its name and other contents it is asked in its own way, and trusted as little as any model
     /// nothing is known about.
     func testAFileWithOnlyItsNameIsNotTrusted() throws {
-        let path = "/models/writeright-qwen3-0.6b-gec-Q4_K_M.gguf"
-        let engine = Engine.localModel(served: path, chosen: path, measured: nil)
-        XCTAssertEqual(engine, .unmeasuredReader)
-        XCTAssertTrue(engine.asksPlainly)
-        XCTAssertFalse(engine.asksWithExamples)
-        XCTAssertFalse(engine.typoFixerGoesFirst)
-        XCTAssertEqual(engine.latitude, .strict)
-        XCTAssertEqual(GrammarGuard.Latitude.forModel(atPath: path), .strict)
+        for path in readers.map({ "/models/" + $0.file }) {
+            let engine = Engine.localModel(served: path, chosen: path, measured: nil)
+            XCTAssertEqual(engine, .unmeasuredReader)
+            XCTAssertTrue(engine.asksPlainly)
+            XCTAssertFalse(engine.asksWithExamples)
+            XCTAssertFalse(engine.typoFixerGoesFirst)
+            XCTAssertEqual(engine.latitude, .strict)
+            XCTAssertEqual(GrammarGuard.Latitude.forModel(atPath: path), .strict)
+            // The name of the chosen file says nothing about another one that is running
+            XCTAssertEqual(Engine.localModel(served: "/models/other.gguf", chosen: path, measured: nil), .otherModel(.strict))
+        }
         // Nor does its size help it. (These files are empty, and take up no room.)
         let folder = NSTemporaryDirectory() + "writeright-large-\(UUID().uuidString)/"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: folder) }
-        for (name, latitude) in [("writeright-qwen3-0.6b-gec-Q4_K_M.gguf", GrammarGuard.Latitude.strict), ("other.gguf", .wide)] {
+        for (name, latitude) in readers.map({ ($0.file, GrammarGuard.Latitude.strict) }) + [("other.gguf", .wide)] {
             FileManager.default.createFile(atPath: folder + name, contents: nil)
             let file = try FileHandle(forWritingTo: URL(fileURLWithPath: folder + name))
             try file.truncate(atOffset: GrammarGuard.Latitude.bytesOfALargerModel + 1)
             try file.close()
-            XCTAssertEqual(GrammarGuard.Latitude.forModel(atPath: folder + name), latitude)
+            XCTAssertEqual(GrammarGuard.Latitude.forModel(atPath: folder + name), latitude, name)
         }
-        // The name of the chosen file says nothing about another one that is running
-        XCTAssertEqual(Engine.localModel(served: "/models/other.gguf", chosen: path, measured: nil), .otherModel(.strict))
     }
 
     // MARK: How it is asked
 
     func testItIsAskedPlainly() {
-        let reader = Engine.measuredModel(.reader)
-        XCTAssertTrue(reader.asksPlainly)
-        XCTAssertFalse(reader.asksWithExamples)
-        XCTAssertFalse(reader.typoFixerGoesFirst)
-        XCTAssertFalse(reader.leavesRunTogetherWordsToTheModel)
-        XCTAssertFalse(reader.asksTheTypoFixerAboutShortWords)
-        XCTAssertFalse(reader.takesApostrophesFromTheTypoFixer)
-        XCTAssertEqual(reader.latitude, .byConfidence)
+        for (model, _, _) in readers {
+            let reader = Engine.measuredModel(model)
+            XCTAssertTrue(reader.asksPlainly)
+            XCTAssertFalse(reader.asksWithExamples)
+            XCTAssertFalse(reader.typoFixerGoesFirst)
+            XCTAssertFalse(reader.leavesRunTogetherWordsToTheModel)
+            XCTAssertFalse(reader.asksTheTypoFixerAboutShortWords)
+            XCTAssertFalse(reader.takesApostrophesFromTheTypoFixer)
+            XCTAssertEqual(reader.latitude, .byConfidence)
+            XCTAssertEqual(reader.reader, model)
+        }
         for other in [Engine.appleIntelligence, .bundledModel, .measuredModel(.larger), .measuredModel(.small), .otherModel(.strict), .otherModel(.wide)] {
             XCTAssertFalse(other.asksPlainly)
             XCTAssertNotEqual(other.latitude, .byConfidence)
+            XCTAssertNil(other.reader)
         }
     }
 
@@ -111,11 +131,12 @@ final class ReaderModelTests: XCTestCase {
     private func pieces(_ list: [(String, Double)]) -> [ReplyConfidence.Piece] { (list + [("", 1)]).map { .init(text: $0.0, logprob: log($0.1)) } }
 
     private func run(
-        _ text: String, _ pieces: [ReplyConfidence.Piece]?, content: String? = nil, finish: String = "stop", words: Set<String> = []
+        _ text: String, _ pieces: [ReplyConfidence.Piece]?, content: String? = nil, finish: String = "stop", words: Set<String> = [],
+        by reader: MeasuredModel = .reader, gate: GrammarProofreader.Gate = .grammarGuard
     ) async throws -> (sent: String?, offered: String?) {
         var sent: String?
         let result = try await GrammarProofreader.suggestion(
-            for: text, engine: .measuredModel(.reader), personalDictionary: words,
+            for: text, engine: .measuredModel(reader), personalDictionary: words, gate: gate,
             typoFixer: { XCTFail("the typo fixer has no say"); return $0 },
             ask: { asked, withExamples in
                 sent = asked
@@ -139,6 +160,34 @@ final class ReaderModelTests: XCTestCase {
         let asTyped = try await run("jgio do I turn this off?", pieces([("How do I turn this off?", 1)]))
         XCTAssertEqual(asTyped.sent, "jgio do I turn this off?")
         XCTAssertEqual(asTyped.offered, "How do I turn this off?")
+    }
+
+    /// How sure a model has to be is fitted to its own answers: the check is told which of the two it was.
+    ///
+    /// Fails without: the running model on its way to the check, and a table of its own for each.
+    func testEachOfThemIsHeldToItsOwnLimits() async throws {
+        let typed = "I sat in the gardn", reply = pieces([("I sat in the", 1), (" garden", 0.6)])
+        for (model, _, _) in readers {
+            let asked = Mutex<[MeasuredModel]>([])
+            var gate = GrammarProofreader.Gate.grammarGuard
+            gate.offerByConfidence = { _, proposal, _, _, reader in
+                asked.withLock { $0.append(reader) }
+                return proposal
+            }
+            _ = try await run(typed, reply, by: model, gate: gate)
+            XCTAssertEqual(asked.withLock { $0 }, [model])
+
+            // And the check goes by the table of that one
+            let limit = try XCTUnwrap(model.thresholds)[.unknownToKnown]
+            XCTAssertLessThan(limit, 1)
+            for (sure, offered) in [(min(1, limit + 0.01), "I sat in the garden"), (limit - 0.01, nil)] {
+                let answer = try await run(typed, pieces([("I sat in the", 1), (" garden", sure)]), by: model)
+                XCTAssertEqual(answer.offered, offered, "\(model), \(sure) sure")
+            }
+        }
+        XCTAssertEqual(MeasuredModel.reader.thresholds, .standard)
+        XCTAssertEqual(MeasuredModel.largeReader.thresholds, .largeReader)
+        for other in [MeasuredModel.small, .larger] { XCTAssertNil(other.thresholds) }
     }
 
     func testWithoutPiecesThatFitNothingIsOffered() async throws {

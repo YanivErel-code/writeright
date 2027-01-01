@@ -92,18 +92,11 @@ public final class LlamaServerManager: ObservableObject {
         return LlamaNextWordScorer.Endpoint(port: port, apiKey: apiKey, asking: asking)
     }
 
-    /// How a model is asked about single words, or nil for one that is not. The two that come or came
-    /// with the app are, whatever their files are called; and a version of them that was not recognised,
-    /// by its name. (The larger one was never measured for it.)
+    /// How a model is asked about single words, or nil for one that is not. Those trained for WriteRight are
+    /// (`MeasuredModel.wordAsking`), whatever their files are called; and a version of them that was not recognised,
+    /// by its name.
     nonisolated static func wordAsking(path: String, measured: MeasuredModel?) -> WordAsking? {
-        switch measured {
-        case .reader: return .inReply
-        case .small: return .plain
-        case .larger: return nil
-        case nil:
-            if MeasuredModel.reader.isNamed(in: path) { return .inReply }
-            return MeasuredModel.small.isNamed(in: path) ? .plain : nil
-        }
+        (measured ?? .named(in: path))?.wordAsking
     }
 
     nonisolated public static func isMeasuredJudgeModel(path: String, measured: MeasuredModel? = nil) -> Bool {
@@ -351,7 +344,7 @@ public final class LlamaServerManager: ObservableObject {
             "--swa-full"
         ]
         if measured != nil { arguments += guessingAhead }
-        if measured == .reader { arguments += keepingNoEarlierText }
+        if measured?.isReader == true { arguments += keepingNoEarlierText }
         switch device {
         case .graphicsProcessor: arguments += ["-ngl", "99"]
         // Not "-ngl 0", which leaves the graphics processor in use for parts of the work.
@@ -374,7 +367,7 @@ public final class LlamaServerManager: ObservableObject {
     ]
 
     /// The server puts what it has read aside, up to 8 GB of it, when the next question begins in another
-    /// way. The reader's questions are nothing but the texts, and no two begin alike: 200 sentences took
+    /// way. A reader's questions are nothing but the texts, and no two begin alike: 200 sentences took
     /// 950 MB, and never helped. (With the other models every question begins with the same
     /// instructions, and it helps when a question about a word came in between.)
     nonisolated static let keepingNoEarlierText = ["--cache-ram", "0"]

@@ -16,9 +16,16 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
     case larger
     /// The 270M model, which came with the app up to 1.3.6. The instant typo fixer goes over the text first.
     case small
-    /// The 0.6B model that comes with the app from 1.3.7 on. It is given the text as it was typed and nothing else, and
-    /// says how sure it was of every word; the check goes by that (`GrammarGuard.Latitude.byConfidence`).
+    /// The 0.6B model of version 1.3.7. It is given the text as it was typed and nothing else, and says how sure it was of
+    /// every word; the check goes by that (`GrammarGuard.Latitude.byConfidence`).
     case reader
+    /// The 1.7B model of the same kind: it finds more and takes longer. Which of the two comes inside the app says
+    /// `LargerModelPlan`.
+    case largeReader
+
+    /// One of the two that are asked and checked alike: the text as it was typed, and how sure it was of every word. Whatever
+    /// depends on how a model is asked goes by this, and not by which of them it is.
+    public var isReader: Bool { self == .reader || self == .largeReader }
 
     /// What the names of its files begin with. Enough to put a file in its place in a list and to say
     /// what it claims to be; how far its suggestions are trusted never depends on it.
@@ -27,6 +34,28 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
         case .larger: return "writeright-gemma3-1b-gec"
         case .small: return "writeright-gemma3-270m-gec"
         case .reader: return "writeright-qwen3-0.6b-gec"
+        case .largeReader: return "writeright-qwen3-1.7b-gec"
+        }
+    }
+
+    /// How sure a reader has to be of a change. Each has a table of its own, fitted to its own answers. Nil for the models
+    /// that do not say how sure they were.
+    var thresholds: GrammarGuard.Thresholds? {
+        switch self {
+        case .reader: return .standard
+        case .largeReader: return .largeReader
+        case .larger, .small: return nil
+        }
+    }
+
+    /// How it is asked about single words, and from which lead on it is believed: each has margins of its own. Nil for
+    /// the one that was never measured for it.
+    var wordAsking: WordAsking? {
+        switch self {
+        case .reader: return .inReply
+        case .largeReader: return .inReplyOfTheLargeReader
+        case .small: return .plain
+        case .larger: return nil
         }
     }
 
@@ -34,18 +63,23 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
         (path as NSString).lastPathComponent.lowercased().contains(fileName)
     }
 
+    /// The model the file at `path` claims to be.
+    static func named(in path: String) -> MeasuredModel? { allCases.first { $0.isNamed(in: path) } }
+
     struct Mark: Equatable, Sendable {
         let bytes: Int64
         let samples: String
     }
 
     /// The files that were measured. A new training gets a new line here after it was measured; until
-    /// then it is treated like any other model. `scripts/enter_model.sh` writes the lines of `reader`,
-    /// here and in `wholeFile`; nothing else in the repository holds its size or a checksum of it.
+    /// then it is treated like any other model. `scripts/enter_model.sh` writes the lines of the two readers,
+    /// here and in `wholeFile`; nothing else in the repository holds their sizes or a checksum of them.
     static let marks: [MeasuredModel: [Mark]] = [
         .larger: [Mark(bytes: 806_064_992, samples: "d87d55527acb23c4aa7be4ba493b8ef4d89ba1a1648f35d469f582d006e0c28e")],
         .small: [Mark(bytes: 253_119_616, samples: "bcf1badbb1ecf75f9f8f2dad0126ef33c4c3abe3dd2f7d628a28f9f4942a4f68")],
         .reader: [
+        ],
+        .largeReader: [
         ],
     ]
 
