@@ -61,7 +61,7 @@ extension GrammarGuard {
     }
 
     /// "xlamp" -> "lamp", "standups" -> "standup": the new word stands whole in the typed one.
-    private static func losesTheLetterAtItsEdge(_ typed: String, as proposed: String) -> Bool {
+    static func losesTheLetterAtItsEdge(_ typed: String, as proposed: String) -> Bool {
         typed.count == proposed.count + 1 && (typed.hasPrefix(proposed) || typed.hasSuffix(proposed))
     }
 

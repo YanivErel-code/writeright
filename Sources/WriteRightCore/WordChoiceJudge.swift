@@ -14,8 +14,8 @@ public enum WordChoiceVerdict: Equatable, Sendable {
     /// key press has waited for it, so the word is left as typed; a correction made now would
     /// arrive late, behind keys pressed in the meantime.
     case gaveUp
-    /// Nobody was asked and nobody waited: no model is running, it is busy or pausing after a
-    /// failure, or the sentence is too short to tell. The fixer decides as it does without a judge.
+    /// Nobody was asked and nobody waited: no model is running, or it is busy or pausing after a
+    /// failure. The fixer decides as it does without a judge.
     case unavailable
 }
 
@@ -70,18 +70,11 @@ public struct WordAsking: Hashable, Sendable {
     /// Natural-log units: 7 is about 1,100 times as probable as every other word, 4 about 55 times.
     public let sureMargin: Double
     public let likelyMargin: Double
-    /// From which lead on over the word as it was typed another one may take its place. Nil for a model
-    /// that is not asked about that.
-    public let typedMargin: Double?
-    /// A word that is at least this probable in the sentence is what the sentence asks for, and is not
-    /// compared with what was typed.
-    static let expected = log(0.0001)
 
-    public init(opening: String, sureMargin: Double, likelyMargin: Double, typedMargin: Double? = nil) {
+    public init(opening: String, sureMargin: Double, likelyMargin: Double) {
         self.opening = opening
         self.sureMargin = sureMargin
         self.likelyMargin = likelyMargin
-        self.typedMargin = typedMargin
     }
 
     /// The small model: it goes on with the sentence as it stands, without any format around it.
@@ -93,16 +86,11 @@ public struct WordAsking: Hashable, Sendable {
     /// TypoContextBenchmarkTests it then settled 203, and 286 so, both with one wrong. Shown the typed word
     /// as well it goes by the letters and not by the sentence, and makes "flight" of "they got into a flght".
     /// The margins were set so that it makes no more wrong changes than the small model does.
-    ///
-    /// It knows many a name and many a word of a trade that the spell checker does not, and so it is asked about
-    /// the typed word too: "cola" fits better than any other word close to "colab", and is not what was meant. Of 31
-    /// such words that became another one, 21 stay as typed by this, and of 2,361 right repairs 22 are left out.
-    /// Where only one word is close, 142 of 156 stay ("webhook", "ansible"), for 1 of 468 right repairs.
-    public static let inReply = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3, typedMargin: 8)
+    public static let inReply = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3)
 
     /// The larger reader (`MeasuredModel.largeReader`) is asked in the same way. NOT MEASURED YET: these are the margins
     /// above, until its own answers are recorded (`testRecordJudgeAnswers`).
-    public static let inReplyOfTheLargeReader = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3, typedMargin: 8)
+    public static let inReplyOfTheLargeReader = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3)
 
     private static let beginningOfAReply = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n"
 }
@@ -150,7 +138,7 @@ extension NextWordScoring {
 ///
 /// The rule was chosen from measurements on the models the app ships (see `Tests/.../Fixtures` and
 /// the changelog of 1.3.1); a wrong silent change counts far more than a missed one:
-/// - at least `minimumWordsInFront` words of the same sentence stand in front of the word;
+/// - at least one word of the same sentence stands in front of the word;
 /// - the most probable candidate is a word the model writes as a single token (a common word);
 /// - it is at least the model's `WordAsking.sureMargin` more probable than every other candidate:
 ///   `.sure`. With a lead of at least its `likelyMargin` it is `.likely`, which the fixer accepts only together with the spell checker's own first
@@ -158,14 +146,12 @@ extension NextWordScoring {
 ///   overstate it; only when that is not enough is its real probability asked for, at most
 ///   `maximumFollowUps` extra requests, the most probable first. When rivals are left after
 ///   that, the answer is `.likely` at best;
-/// - where the model is asked about it (`WordAsking.typedMargin`), the word is what the sentence asks for, or
-///   far more probable than the word as it was typed. And it is not only `.likely` while a letter would have to
-///   go that was no doubled one ("thre" is "three" and not "the"): that slip is rare, a letter left out is not. Of
-///   20 such answers 8 were wrong, of the other likely ones 9 in 377.
-/// Anything less is `.notSure`. Too few words or no model is `.unavailable`; an answer that does
+/// - it is more probable than the word as it was typed, by as much as the letters ask for (`lead`). A model knows many a
+///   name and many a word of a trade that the spell checker does not: "cola" fits better than any other word close to
+///   "colab", and is not what was meant.
+/// Anything less is `.notSure`. No word in front or no model is `.unavailable`; an answer that does
 /// not come within `timeLimit` is `.gaveUp`.
 public final class ModelWordJudge: WordChoiceJudge {
-    public static let minimumWordsInFront = 3
     public static let maximumFollowUps = 3
     /// The longest a key press may wait for the model, for all requests of one decision together.
     public static let defaultTimeLimit: TimeInterval = 0.08
@@ -211,9 +197,7 @@ public final class ModelWordJudge: WordChoiceJudge {
                 return rest
             }
             if answerMissing { return nil }
-            guard scorer.asking.typedMargin != nil else { return verdict }
             switch verdict {
-            case .likely(let word) where Slip.hasALetterTooMany(typed, for: word): return .notSure
             case .sure(let word), .likely(let word):
                 return mayReplace(typed, by: word, after: textBefore, deadline).map { $0 ? verdict : .notSure }
             case .notSure, .gaveUp, .unavailable: return verdict
@@ -222,27 +206,36 @@ public final class ModelWordJudge: WordChoiceJudge {
     }
 
     public func confirm(_ word: String, after textBefore: String, insteadOf typed: String) -> WordChoiceVerdict {
-        guard scorer.asking.typedMargin != nil else { return .unavailable }
-        return ask(after: textBefore) { deadline in
+        ask(after: textBefore) { deadline in
             mayReplace(typed, by: word, after: textBefore, deadline).map { $0 ? .sure(word) : .notSure }
         }
     }
 
-    /// Whether the word is what the sentence asks for, or else far more probable than what was typed. Nil
-    /// without an answer.
+    /// Whether the word is so much more probable than what was typed as the letters demand (`lead`). Nil without an answer.
     private func mayReplace(_ typed: String, by word: String, after textBefore: String, _ deadline: DispatchTime) -> Bool? {
         // The same letters with a capital: no other word
-        guard let margin = scorer.asking.typedMargin, word.lowercased() != typed.lowercased() else { return true }
-        guard let new = scorer.wordLogProbability(of: word, after: textBefore, deadline: deadline) else { return nil }
-        if new >= WordAsking.expected { return true }
-        guard let old = scorer.wordLogProbability(of: typed, after: textBefore, deadline: deadline) else { return nil }
-        return new - old >= margin
+        guard word.lowercased() != typed.lowercased() else { return true }
+        guard let new = scorer.wordLogProbability(of: word, after: textBefore, deadline: deadline),
+              let old = scorer.wordLogProbability(of: typed, after: textBefore, deadline: deadline)
+        else { return nil }
+        return new - old >= Self.lead(of: Slip.doubt(that: word, wasMeantBy: typed.lowercased()))
+    }
+
+    /// How much more probable than the typed word another one has to be, in natural-log units: 2 is about 7 times, 5 about 150 times.
+    /// Of 337 right repairs and 182 wrong ones of the spell checker in lines people typed, the large reader lets 310 and 28
+    /// through, the reader 315 and 38, and the small model about as many. (The margins are the same for all three.)
+    static func lead(of doubt: Slip.Doubt) -> Double {
+        switch doubt {
+        case .none: return 2
+        case .some: return 5
+        case .much: return 12
+        }
     }
 
     /// One decision: everything it asks the model has to be answered within the limit. `question` returns nil
     /// when an answer is missing.
     private func ask(after textBefore: String, _ question: (_ deadline: DispatchTime) -> WordChoiceVerdict?) -> WordChoiceVerdict {
-        guard Self.wordCount(textBefore) >= Self.minimumWordsInFront else { return .unavailable }
+        guard Self.wordCount(textBefore) > 0 else { return .unavailable }
         guard scorer.isReady else { return .unavailable }
         if scorer.serverStart != serverStart {
             serverStart = scorer.serverStart

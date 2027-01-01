@@ -252,7 +252,6 @@ final class RecordingScorer: NextWordScoring {
     /// Everything that could be asked about these words, also what the rule of today does not ask, so that
     /// the recording can be replayed with another one.
     func recordWords(of asked: [JudgeProbe.Asked], deadline: DispatchTime) {
-        guard asking.typedMargin != nil else { return }
         for question in asked where question.verdict != .unavailable {
             for word in question.candidates + [question.typed]
             where words[JudgeRecording.key(text: question.textBefore, candidates: [word])] == nil {

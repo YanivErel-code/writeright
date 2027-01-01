@@ -102,15 +102,15 @@ final class PersonalWordsTests: XCTestCase {
     /// Fails without: the dictionary check in `FastTypoCorrector.correctTrailingSpanInternal`.
     func testALearnedWordWithAPossessiveEndingIsLeftAsTyped() {
         let typist = typist()
-        typist.type("we move to bnext ")
+        typist.type("we move to nextt ")
         typist.delete()
         typist.type("today. ")
-        XCTAssertEqual(typist.learned, ["bnext"])
+        XCTAssertEqual(typist.learned, ["nextt"])
         typist.wait(200)
 
-        typist.type("So bnext's turn, and (bnext) and bnext! Is nextt ok? ")
-        XCTAssertEqual(typist.field, "We move to bnext today. So bnext's turn, and (bnext) and bnext! Is next ok? ")
-        XCTAssertEqual(typist.notices, ["Will not change “bnext” again"], "nothing more is said or counted")
+        typist.type("So nextt's turn, and (nextt) and nextt! Is lihgt ok? ")
+        XCTAssertEqual(typist.field, "We move to nextt today. So nextt's turn, and (nextt) and nextt! Is light ok? ")
+        XCTAssertEqual(typist.notices, ["Will not change “nextt” again"], "nothing more is said or counted")
         XCTAssertEqual(typist.learner.memory.countedWordCount, 0)
     }
 
@@ -211,7 +211,6 @@ final class PersonalWordsTests: XCTestCase {
         let probe = JudgeProbe(ScriptedJudge { candidates, _ in .sure(candidates[0]) })
         let corrector = FastTypoCorrector()
         corrector.wordJudge = probe
-        // "jome" with "'s" is as close to "home's" as to "dome's".
         for (word, typed) in [
             ("peece", "he gave me the biggest peece"),
             ("jome", "we went there by jome's"),

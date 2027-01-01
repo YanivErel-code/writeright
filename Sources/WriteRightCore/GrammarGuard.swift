@@ -2803,6 +2803,20 @@ enum Slip {
         }
     }
 
+    /// How far the letters alone leave it open whether a word is the one that was meant.
+    enum Doubt { case none, some, much }
+
+    /// For a change nobody gets to see. Of 521 words the spell checker had another one for, in lines people typed, that one was right
+    /// 191 times in 202 up to `likely`, 88 in 128 up to `oneSlip`, and 30 in 86 further away, 24 of them in words of eight letters and
+    /// more. In words of four and less, where the initials are ("gpt"), it was 29 in 105. A word that loses its s is another one nine times
+    /// of ten ("chatbots" is not "chatbot"), and so is most of what stands in the old dictionary ("acidemia").
+    static func doubt(that meant: String, wasMeantBy typed: String) -> Doubt {
+        let cost = cost(typed: typed, meant: meant)
+        if typed.count <= 4 || cost > (typed.count >= 8 ? wrongLetter : oneSlip) || typed.hasSuffix("s") && !meant.hasSuffix("s")
+            || typed.count >= 6 && WordLists.shared.isInWebster(typed) { return .much }
+        return cost > likely ? .some : .none
+    }
+
     private static let keyRows: [[Character]] = [Array("qwertyuiop"), Array("asdfghjkl"), Array("zxcvbnm")]
     /// Where each key lies: its row, and its place in key widths (each row stands further right).
     private static let keyPlaces: [Character: (row: Int, x: Double)] = {
@@ -2825,14 +2839,6 @@ enum Slip {
               let extra = typed.first, let second = word.first
         else { return false }
         return extra != second && !keysAreNeighbours(extra, second)
-    }
-
-    /// What was typed is the word with one letter more, and not with a letter twice ("thre" and "the").
-    static func hasALetterTooMany(_ typed: String, for word: String) -> Bool {
-        let x = Array(typed), y = Array(word)
-        guard x.count == y.count + 1 else { return false }
-        let same = zip(x, y).prefix { $0 == $1 }.count
-        return x[(same + 1)...] == y[same...] && (same == 0 || x[same] != x[same - 1])
     }
 
     /// The hand lay beside the right keys: every key that was pressed is a key of `meant` or lies

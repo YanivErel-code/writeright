@@ -213,7 +213,7 @@ final class GrammarGuardSentencesTests: XCTestCase {
         let fixed = { (text: String) in fixer.applyLiveCorrectionsToSentence(text, personalDictionary: []) }
         XCTAssertEqual(fixed("vnext is ready "), "Vnext is ready ")
         XCTAssertEqual(fixed("we moved it to vnext today "), "We moved it to vnext today ")
-        XCTAssertEqual(fixed("close the rdoor now "), "Close the door now ")
+        XCTAssertEqual(fixed("close the rdoor now "), "Close the rdoor now ", "nor is it mended by letters alone")
         XCTAssertEqual(fixed("close tthe door now "), "Close the door now ")
         XCTAssertTrue(Slip.isALetterInFront(of: "next", typed: "vnext"))
         XCTAssertFalse(Slip.isALetterInFront(of: "door", typed: "rdoor"))
