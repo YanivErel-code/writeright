@@ -44,6 +44,39 @@ final class LargerModelPlanTests: XCTestCase {
         XCTAssertEqual(start(stored: nil), new, "a new copy")
     }
 
+    /// Settings with a domain of their own, as 1.3.6 or this version left them.
+    private func settings(stored: String?, version: Int? = nil) throws -> (AppSettings, UserDefaults) {
+        let name = "writeright-plan-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
+        defaults.set(stored, forKey: "wr.modelPath")
+        defaults.set(version, forKey: "wr.modelPathVersion")
+        return (AppSettings(defaults: defaults, resources: resources, models: models), defaults)
+    }
+
+    /// Fails without: the settings reading the path that was stored, and storing the one that is chosen.
+    func testTheSettingsKeepTheChosenModel() throws {
+        let inside = put(readerName, in: resources), chosen = put("my-own-model.gguf", in: models)
+        XCTAssertEqual(try settings(stored: nil).0.modelPath, inside)
+        let (first, defaults) = try settings(stored: chosen)
+        XCTAssertEqual(first.modelPath, chosen)
+        first.modelPath = put(smallName, in: models)
+        XCTAssertEqual(AppSettings(defaults: defaults, resources: resources, models: models).modelPath, models + "/" + smallName)
+    }
+
+    /// A copy of the 270M in the models folder that 1.3.6 passed over, because it had the same file inside. (The
+    /// settings of somebody who used Apple Intelligence all the time may still name it.)
+    ///
+    /// Fails without: the look at which version the settings are from.
+    func testAnEarlierCopyOfTheSmallModelDoesNotComeBack() throws {
+        let old = put(smallName, in: models)
+        XCTAssertEqual(try settings(stored: old).0.modelPath, old, "a Lite copy has no other")
+        let inside = put(readerName, in: resources)
+        XCTAssertEqual(try settings(stored: old).0.modelPath, inside)
+        XCTAssertEqual(try settings(stored: old, version: 1).0.modelPath, old, "chosen from the list of this version")
+        XCTAssertEqual(try settings(stored: put(largerName, in: models)).0.modelPath, models + "/" + largerName)
+    }
+
     /// What it means for the server: a file that is there is started, and nobody is asked about a download.
     @MainActor
     func testAnUpdatedFullCopyAsksNothing() {
@@ -84,7 +117,9 @@ final class LargerModelPlanTests: XCTestCase {
         )
         // One with the same name inside the app counts for the one in the folder
         put(readerName, in: resources)
-        XCTAssertEqual(AppSettings.availableModels(inFolders: [resources, models]).filter { $0.hasSuffix(readerName) }, [resources + "/" + readerName])
+        let folders = AppSettings.modelFolders(resources: resources, models: models)
+        XCTAssertEqual(AppSettings.availableModels(inFolders: folders).filter { $0.hasSuffix(readerName) }, [resources + "/" + readerName])
+        XCTAssertEqual(AppSettings.modelFolders(resources: nil, models: models), [models])
     }
 
     func testWithoutAnyModelThePlaceOfTheDownload() {
@@ -139,6 +174,19 @@ final class LargerModelPlanTests: XCTestCase {
         }
     }
 
+    /// Fails without: what the button does in either case.
+    func testTheButtonDoesWhatItSays() throws {
+        let inside = put(readerName, in: resources), (settings, _) = try settings(stored: put(largerName, in: models))
+        var loaded: [DownloadableModelSpec] = []
+        try XCTUnwrap(row(.replaced, chosen: settings.modelPath, newest: newest)).take(settings: settings) { loaded.append($0) }
+        XCTAssertEqual(loaded, [newest])
+        XCTAssertEqual(settings.modelPath, models + "/" + largerName)
+        let use = try XCTUnwrap(row(.replaced, chosen: settings.modelPath, inside, newest: newest))
+        use.take(settings: settings) { loaded.append($0) }
+        XCTAssertEqual(settings.modelPath, inside)
+        XCTAssertEqual(loaded.count, 1)
+    }
+
     func testALiteCopyIsOfferedTheNewOne() throws {
         let told = try XCTUnwrap(row(.replaced, chosen: "/models/" + largerName, newest: newest))
         XCTAssertEqual(told.action, .download(newest))
@@ -164,6 +212,13 @@ final class LargerModelPlanTests: XCTestCase {
     func testTheAppFollowsThePlan() throws {
         let settings = try RepositoryFiles.code(of: "Sources/WriteRight/SettingsTab.swift")
         XCTAssertTrue(settings.contains("LargerModelPlan.current.row(chosen: settings.modelPath, available: availableModels)"))
+        XCTAssertTrue(settings.contains("Button(row.buttonTitle) { row.take(settings: settings, download: download) }"))
+        XCTAssertTrue(settings.contains("""
+                            .onChange(of: settings.modelPath) { _, newPath in
+                                Task {
+                                    await llamaManager.restart(
+                                        modelPath: newPath,
+        """), "another model in the settings is not loaded")
         let app = try RepositoryFiles.code(of: "Sources/WriteRight/WriteRightApp.swift")
         XCTAssertTrue(app.contains("let spec = LargerModelPlan.current.liteModel"))
         XCTAssertTrue(app.contains("\\(spec.terms)"))

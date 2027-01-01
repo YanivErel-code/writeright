@@ -146,12 +146,7 @@ struct SettingsTab: View {
                    let row = LargerModelPlan.current.row(chosen: settings.modelPath, available: availableModels)
                 {
                     LabeledContent {
-                        Button(row.buttonTitle) {
-                            switch row.action {
-                            case .download(let spec): download(spec)
-                            case .use(let path): settings.modelPath = path // the list above does the rest
-                            }
-                        }
+                        Button(row.buttonTitle) { row.take(settings: settings, download: download) }
                     } label: {
                         Text(row.title)
                         Text(row.text)

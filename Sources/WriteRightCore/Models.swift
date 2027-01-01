@@ -405,17 +405,23 @@ public final class AppSettings: ObservableObject {
 
     static func defaultModelPath(resources: String?, models: String) -> String {
         bundledModelPath(in: resources)
-            ?? availableModels(inFolders: [resources, models].compactMap { $0 }).first { FileManager.default.fileExists(atPath: $0) }
+            ?? availableModels(inFolders: modelFolders(resources: resources, models: models)).first { FileManager.default.fileExists(atPath: $0) }
             ?? (models as NSString).appendingPathComponent(LargerModelPlan.current.liteModel.filename)
     }
 
     /// The model a start begins with: the one the settings name, as long as its file is in one of the
     /// two places a model is taken from, and else the best one there. The second is the way of a full copy
     /// that was updated to a version with another model inside: the old file went with the old app.
-    static func modelPath(stored: String?, resources: String?, models: String) -> String {
+    ///
+    /// Up to 1.3.6 a copy of the 270M in the models folder was passed over in a full copy, which had the same file
+    /// inside (`isFromBefore`: the settings are from then). Such a copy goes on with the model inside the app.
+    static func modelPath(stored: String?, isFromBefore: Bool = false, resources: String?, models: String) -> String {
+        if isFromBefore, let stored, stored.hasPrefix(models), MeasuredModel.small.isNamed(in: stored), let inside = bundledModelPath(in: resources) {
+            return inside
+        }
         if let stored, stored.hasPrefix(models) || (resources.map { stored.hasPrefix($0) } ?? false),
            FileManager.default.fileExists(atPath: stored),
-           availableModels(inFolders: [resources, models].compactMap { $0 }).contains(stored)
+           availableModels(inFolders: modelFolders(resources: resources, models: models)).contains(stored)
         {
             return stored
         }
@@ -435,6 +441,8 @@ public final class AppSettings: ObservableObject {
         static let engineMode = "wr.engineMode"
         static let localServerPort = "wr.localServerPort"
         static let modelPath = "wr.modelPath"
+        /// 1 since 1.3.7: see `modelPath(stored:isFromBefore:resources:models:)`.
+        static let modelPathVersion = "wr.modelPathVersion"
         static let ignoredApps = "wr.ignoredApps"
         static let ignoredAppsSeedVersion = "wr.ignoredAppsSeedVersion"
         static let autoCorrectInCodeEditors = "wr.autoCorrectInCodeEditors"
@@ -470,7 +478,10 @@ public final class AppSettings: ObservableObject {
     }
 
     @Published public var modelPath: String {
-        didSet { defaults.set(modelPath, forKey: Keys.modelPath) }
+        didSet {
+            defaults.set(modelPath, forKey: Keys.modelPath)
+            defaults.set(1, forKey: Keys.modelPathVersion)
+        }
     }
 
     @Published public var ignoredApps: Set<String> {
@@ -536,7 +547,12 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(Self.storedForm(of: learnedWords), forKey: Keys.learnedWords) }
     }
 
-    public init(defaults: UserDefaults = .standard) {
+    public convenience init(defaults: UserDefaults = .standard) {
+        self.init(defaults: defaults, resources: Bundle.main.resourceURL?.path, models: Self.appSupportModelsDirectory)
+    }
+
+    /// `resources` and `models`: the two places a model is taken from.
+    init(defaults: UserDefaults, resources: String?, models: String) {
         self.defaults = defaults
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
         self.liveTypoAutoCorrect = defaults.object(forKey: Keys.liveTypoAutoCorrect) as? Bool ?? true
@@ -547,8 +563,8 @@ public final class AppSettings: ObservableObject {
         self.localServerPort = defaults.object(forKey: Keys.localServerPort) as? Int ?? Self.defaultServerPort
 
         self.modelPath = Self.modelPath(
-            stored: defaults.string(forKey: Keys.modelPath),
-            resources: Bundle.main.resourceURL?.path, models: Self.appSupportModelsDirectory
+            stored: defaults.string(forKey: Keys.modelPath), isFromBefore: defaults.integer(forKey: Keys.modelPathVersion) < 1,
+            resources: resources, models: models
         )
 
         var ignored = Set(defaults.stringArray(forKey: Keys.ignoredApps) ?? [])
@@ -667,8 +683,11 @@ public final class AppSettings: ObservableObject {
     }
 
     public static func availableModels(in directory: String? = nil) -> [String] {
-        availableModels(inFolders: directory.map { [$0] } ?? [Bundle.main.resourceURL?.path, appSupportModelsDirectory].compactMap { $0 })
+        availableModels(inFolders: directory.map { [$0] } ?? modelFolders(resources: Bundle.main.resourceURL?.path, models: appSupportModelsDirectory))
     }
+
+    /// Where models are looked for. The app's own folder comes first: what is inside the app was checked with it.
+    static func modelFolders(resources: String?, models: String) -> [String] { [resources, models].compactMap { $0 } }
 
     /// A file name that is in two folders counts for the first one.
     static func availableModels(inFolders dirs: [String]) -> [String] {

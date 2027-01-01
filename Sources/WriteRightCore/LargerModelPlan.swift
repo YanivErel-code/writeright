@@ -39,6 +39,15 @@ public enum LargerModelPlan: CaseIterable, Sendable {
             if case .use = action { return "Use It" }
             return "Download"
         }
+
+        /// What the button does. Another path in the settings is all it takes: the list of the models above it
+        /// loads the one they name.
+        public func take(settings: AppSettings, download: (DownloadableModelSpec) -> Void) {
+            switch action {
+            case .download(let spec): download(spec)
+            case .use(let path): settings.modelPath = path
+            }
+        }
     }
 
     /// Nil when there is nothing to offer.
