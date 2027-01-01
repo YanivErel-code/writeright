@@ -40,8 +40,8 @@ What they were trained on (MODEL.md says how much of each):
   - OpenAssistant Conversations, oasst2 (OpenAssistant contributors,
     https://huggingface.co/datasets/OpenAssistant/oasst2), Apache License 2.0.
     The lines taken from these two were corrected by two open models:
-    Qwen3.6-35B-A3B (Apache License 2.0) and a Gemma model with 26 billion
-    parameters (TO FILL IN: its exact name and licence).
+    Qwen3.6-35B-A3B (Apache License 2.0) and Gemma 4 26B A4B (Google, Apache
+    License 2.0).
   - Sentences from Tatoeba (https://tatoeba.org), CC BY 2.0 FR, with slips put
     in for this app.
   - C4_200M, a synthetic dataset for grammatical error correction (F. Stahlberg

@@ -1,6 +1,6 @@
 # The models
 
-WriteRight comes with one language model, `writeright-qwen3-1.7b-gec-Q4_K_M.gguf` (TO FILL IN MB), and offers a second one for download, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf` (TO FILL IN MB), which is faster on an older Mac and finds fewer mistakes. One of them is in use at a time. It does two things, both on your Mac: it writes the corrected form of a sentence, and it tells the instant typo fixer which of several words fits the sentence so far and whether an unusual word was meant as it was typed.
+WriteRight comes with one language model, `writeright-qwen3-1.7b-gec-Q4_K_M.gguf` (1,056 MB), and offers a second one for download, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf` (378 MB), which is faster on an older Mac and finds fewer mistakes. One of them is in use at a time. It does two things, both on your Mac: it writes the corrected form of a sentence, and it tells the instant typo fixer which of several words fits the sentence so far and whether an unusual word was meant as it was typed.
 
 ## What it is
 
@@ -10,15 +10,16 @@ Both are asked in one way only: the text to be corrected is the whole message, w
 
 ## What it was trained on
 
-| | Rows | Licence of the source |
-|---|---|---|
-| Lines people typed to public chat assistants, released for reuse (WildChat-4.8M, OpenAssistant oasst2), corrected by two large open models | TO FILL IN | ODC-BY; Apache 2.0 |
-| Right sentences with slips put in for this app, made the way people make them in those lines: everyday sentences from Tatoeba, the corrected chat lines, sentences from C4_200M | TO FILL IN | CC BY 2.0 FR (Tatoeba); as in the other rows |
-| Texts of people learning English, corrected by teachers (W&I+LOCNESS and FCE, as given out for the BEA-2019 shared task) | TO FILL IN | **non-commercial use only** |
-| Sentences from the web with mistakes put in (C4_200M) | TO FILL IN | CC BY 4.0 (the mistakes), ODC-BY (the text) |
-| Sentences written for WriteRight | TO FILL IN | this repository's |
+| | Rows, 1.7B | Rows, 0.6B | Licence of the source |
+|---|---|---|---|
+| Lines people typed to public chat assistants, released for reuse (WildChat-4.8M, OpenAssistant oasst2), corrected by two large open models | 125,164 lines, each twice | 87,634, then 125,164 lines, each twice | ODC-BY; Apache 2.0 |
+| Right sentences with slips put in for this app, made the way people make them in those lines: everyday sentences from Tatoeba, the corrected chat lines, sentences from C4_200M | 245,875 | 372,910, then 245,875 | CC BY 2.0 FR (Tatoeba); as in the other rows |
+| Texts of people learning English, corrected by teachers (W&I+LOCNESS and FCE, as given out for the BEA-2019 shared task) | 16,733 | 34,689, then 16,733 | **non-commercial use only** |
+| Sentences from the web with mistakes put in (C4_200M) | 16,848 | 130,223, then 16,848 | CC BY 4.0 (the mistakes), ODC-BY (the text) |
+| Sentences written for WriteRight | 27,936 | 59,983, then 27,936 | this repository's |
+| Two to five of these together, as one text | 29,831 | 38,448, then 29,831 | as in the other rows |
 
-The rows are those of the 0.6B. Those of the 1.7B: TO FILL IN.
+The 0.6B was trained in two rounds, the second on the rows of the 1.7B.
 
 **The BEA-2019 texts are for non-commercial use.** WriteRight is free, and they are used on that ground. Whoever wants to use these models or a version of them commercially has to take that into account.
 
@@ -26,7 +27,7 @@ From the chat lines everything that holds an address, a telephone number or a ma
 
 ## How good it is
 
-On texts kept aside from the training, through the whole app: TO FILL IN with the 0.6B, TO FILL IN with the 1.7B (the table is in the [README](README.md#features)).
+On 1,644 lines with mistakes that people really typed, kept aside from the training, the app's check puts every mistake right in 1,044 with the 1.7B and in 915 with the 0.6B. Of 1,787 right lines it changes 22 and 25 (the table is in the [README](README.md#features)). 1,031 of these lines had no part in any decision; on them alone it is 565 of 905 with the 1.7B.
 
 What they do not do: they correct English only, they leave commas and style to you, and they miss mistakes. A small model can be sure and wrong; the check in the app stops much of that and not all.
 

@@ -2,6 +2,29 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.7
+
+**A new language model that finds far more mistakes, in the way people really type.**
+
+- **Another model altogether.** The model inside the app is made from Qwen3 1.7B now and no longer from Gemma 3 270M. It was trained on about 590,000 examples: lines people typed to chat assistants with their corrections, slips made the way people make them, and texts of people learning English. [MODEL.md](https://github.com/YanivErel-code/writeright/blob/main/MODEL.md) says what they are.
+- **Measured on lines people really typed,** 3,431 of them, kept aside from the training. Of the 1,644 with mistakes it puts every mistake right in 1,044 (1.3.6: 635, and 725 with its larger model). Of the 1,787 without one it changes 22 (1.3.6: 53 and 14), and in about one of three of those the change does harm. The figures given for 1.3.6 came from short made-up sentences; real typing is harder than those.
+- **As fast as before.** The model is about six times the size, and the suggestion still comes as soon after your last key: sentences are checked while you are still typing the next word, so the answer is there when you stop. A check of a line of ten words takes about 85 ms on an M4 Max.
+- **How sure the model was decides.** It says of every word how likely it held it, and a change is offered when that is enough for its kind: little for a word no dictionary knows, much for a word that turns the sentence round. The further a word is from the typed one, the more is asked, so that the name of one medicine does not become another.
+- **Left as typed:** names, numbers, codes, commands, addresses and the words of your dictionary, as before. Now also British spelling beside American, words said twice on purpose ("so so good"), and words written as they are spoken ("yall", "coulda").
+- **Each paragraph is checked by itself,** and so is each line of a list. A mistake in the last line of a long text is found as well as one in the first.
+
+**The instant typo fixer no longer changes right words behind your back.** It replaced every word macOS does not know by the nearest one it does: "colour" by "color", names typed small, initials, product names. In 4,035 lines people really typed it made 395 wrong silent changes; now it makes 43, and 401 right ones (before: 422).
+
+- It changes a word only when a slip is likely: the new word has to be one in common use and to fit the sentence clearly better than the word as you typed it. The model is asked about both.
+- British, Canadian and Australian spelling stays, and a slip in such a word ("favourte") comes out British.
+- Common slips ("teh", "recieve") and contractions without their apostrophe ("theyll") are put right at once, as before.
+
+**The signs under a mistake come at your own pace.** They waited 380 ms after a word for everybody. Now they wait for as long as you usually take from one word to the next, between 170 and 420 ms. Only the times of your last sixty words are kept for that, in memory.
+
+**Two sizes.** The download is larger: about 1.1 GB, because the better model is inside. It uses about 1.45 GB of memory while it runs. **Settings → Language Model** offers a smaller one, made from Qwen3 0.6B (378 MB, about 780 MB of memory), for an older Mac: it puts 915 of the same 1,644 lines right. If you use the larger model of 1.3.6 (Gemma 3 1B), it stays until you press **Use It** there.
+
+**What it still misses:** nearly four of ten lines with a mistake are not put right completely, most of them because the model was not sure and the word stayed as it was. Mistakes that need the whole story ("does" where "was" was meant), a missing word and commas are the usual ones.
+
 ## 1.3.6
 
 **New language models: more mistakes found, fewer false alarms.**

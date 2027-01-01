@@ -151,8 +151,8 @@ fi
 INSIDE_MB=$(( (INSIDE_BYTES + 524288) / 1048576 ))
 # With how long each of them takes for a line, as README.md says.
 case "$INSIDE_NAME" in
-  *-0.6b-*) INSIDE_SIZE="0.6B"; INSIDE_LINE_MS="TO FILL IN" ;;
-  *-1.7b-*) INSIDE_SIZE="1.7B"; INSIDE_LINE_MS="TO FILL IN" ;;
+  *-0.6b-*) INSIDE_SIZE="0.6B"; INSIDE_LINE_MS="65" ;;
+  *-1.7b-*) INSIDE_SIZE="1.7B"; INSIDE_LINE_MS="85" ;;
   *) echo "ERROR: ${INSIDE_NAME} is neither the 0.6B nor the 1.7B." >&2; exit 1 ;;
 esac
 
