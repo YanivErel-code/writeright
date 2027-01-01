@@ -98,7 +98,7 @@ extension GrammarGuard {
             .unknownToKnown: Limits(0.35, [.edgeSlip: 0.9, .twoSlips: 0.98, .threeSlips: 0.98, .further: never, .listed: 0.85, .nearest: 0]),
             .wordForm: Limits(0.9),
             .otherWord: Limits(0.8, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
-            .meaningTurner: Limits(0.9, [.twoSlips: 0.99, .threeSlips: 0.99, .further: never]),
+            .meaningTurner: Limits(0.9, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
             .wordAdded: Limits(0.95),
             .wordRemoved: Limits(0.95),
             .joined: Limits(0.9),
