@@ -453,13 +453,21 @@ final class ModelStartTests: XCTestCase {
         }
     }
 
-    /// Fails without: the app saying that somebody is there, with every key and with the shortcut.
+    /// Fails without: the app saying that somebody is there, with every key, with the shortcut and in the Playground.
     func testTheAppSaysWhenSomebodyWrites() throws {
         let app = try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift")
         let look = try XCTUnwrap(RepositoryFiles.part(of: app, from: "public func inspectFocusedField(", to: "sentenceCheck.begin("))
         XCTAssertTrue(look.contains("llamaManager.stayAwake(isWriting: pace.isOfWriting, settings: settings)"))
         let shortcut = try XCTUnwrap(RepositoryFiles.part(of: app, from: "private func runImmediateFix(", to: "proofreadText(text)"))
         XCTAssertTrue(shortcut.contains("llamaManager.stayAwake(isWriting: true, settings: settings)"))
+        // The Playground reads no keys: each change of its text, and the check that is asked for there
+        let playground = try RepositoryFiles.code(of: "Sources/WriteRight/PlaygroundTab.swift")
+        for (start, end) in [("private func handleTextChanged(", "correctTrailingSpan("), ("private func runGrammarCheck(", "proofreadText(")] {
+            let part = try XCTUnwrap(RepositoryFiles.part(of: playground, from: start, to: end), start)
+            XCTAssertTrue(part.contains("llamaManager.stayAwake(isWriting: true, settings: settings)"), start)
+        }
+        for pace in [CheckPace.insideWord, .after(typed: " ", quietTime: 0.2), .after(typed: ".", quietTime: 0.3)] { XCTAssertTrue(pace.isOfWriting) }
+        for pace in [CheckPace.afterClick, .afterAppSwitch, .afterPaste, .afterMove] { XCTAssertFalse(pace.isOfWriting) }
     }
 
     // MARK: - Another model

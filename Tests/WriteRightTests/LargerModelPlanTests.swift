@@ -99,7 +99,7 @@ final class LargerModelPlanTests: XCTestCase {
     /// nobody chose for its size: of the small one that was downloaded, and of the 1.7B that a Lite copy of 1.3.7 loaded without
     /// a choice. Once only: what is taken from the list after that stays.
     ///
-    /// Fails without: each of the rules in `isReplaced`, and the 2 written with a choice.
+    /// Fails without: each of the rules in `isReplaced`, the 2 written with a choice, and a 1 in a Lite copy.
     func testAFullCopyGoesOnWithTheSmallModelInside() throws {
         // A Lite copy has nothing inside: it keeps what works
         let earlier = put(earlierReaderName, in: models)
@@ -121,6 +121,21 @@ final class LargerModelPlanTests: XCTestCase {
         XCTAssertEqual(try settings(stored: large, version: 1).0.modelPath, large, "with both in the folder somebody has compared")
         let own = put("my-own-model.gguf", in: models)
         XCTAssertEqual(try settings(stored: own, version: 1).0.modelPath, own)
+        try FileManager.default.removeItem(atPath: earlier)
+
+        // A Lite copy updates itself first, and the full version is installed over it after that
+        func afterALiteCopy(_ version: Int?) throws -> String {
+            try FileManager.default.removeItem(atPath: inside)
+            let (lite, defaults) = try settings(stored: large, version: version)
+            XCTAssertEqual(lite.modelPath, large)
+            lite.modelPath = large // as the start of its server does
+            put(readerName, in: resources)
+            return AppSettings(defaults: defaults, resources: resources, models: models).modelPath
+        }
+        XCTAssertEqual(try afterALiteCopy(1), inside)
+        XCTAssertEqual(try afterALiteCopy(2), large, "chosen in a full copy before")
+        put(readerName, in: models)
+        XCTAssertEqual(try afterALiteCopy(1), large, "with the new 0.6B beside it somebody has compared as well")
     }
 
     /// What it means for the server: a file that is there is started, and nobody is asked about a download.

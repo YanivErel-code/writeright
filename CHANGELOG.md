@@ -12,7 +12,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - **It is faster:** a check of a line of ten words takes about 55 ms on an M4 Max, and not 85, and one of forty words about 95 and not 160.
 - **The larger model is there for whoever wants it:** **Settings → Language Model → Larger model → Download** (1,056 MB). It is the one of 1.3.7, and takes about 1,340 MB of memory.
 
-**What the update does.** There is nothing to choose. The full version goes on with the model inside it, also where the smaller model of 1.3.7 was downloaded, or where the Lite version had loaded the larger one before. If you want the larger one again, take it from the list in Settings, and it stays. The Lite version keeps the model it has, and Settings offers the small one. A model that was downloaded is never deleted: it is in the folder `~/Library/Application Support/WriteRight/models`.
+**What the update does.** There is nothing to choose. The full version goes on with the model inside it, also where the smaller model of 1.3.7 was downloaded, or where the Lite version had loaded the larger one before. If you want the larger one again, download it in Settings (or take it from the list, if it is there already), and it stays. The Lite version keeps the model it has, and Settings offers the small one. A model that was downloaded is never deleted: it is in the folder `~/Library/Application Support/WriteRight/models`.
 
 **Less memory beside that.**
 

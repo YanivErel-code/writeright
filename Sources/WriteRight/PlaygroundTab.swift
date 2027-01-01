@@ -197,6 +197,7 @@ struct PlaygroundTab: View {
         // Typing closes the card and keeps it shut for a moment, as in any other app.
         controller.floatingPill.keyPressed(.changesText)
         controller.floatingPill.hideCardOnly()
+        llamaManager.stayAwake(isWriting: true, settings: settings)
         // The typo fixer may need the model now: a check of the text as it was goes first.
         session.debounceTask?.cancel()
         controller.giveUpCheck()
@@ -246,6 +247,8 @@ struct PlaygroundTab: View {
             session.status = llamaManager.state.notReadyHint
             return
         }
+
+        llamaManager.stayAwake(isWriting: true, settings: settings)
 
         let sentence = extracted.sentence
         let baseRange = extracted.range

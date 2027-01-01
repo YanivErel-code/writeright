@@ -430,18 +430,21 @@ public final class AppSettings: ObservableObject {
     }
 
     /// 1 since 1.3.7, 2 since 1.3.8. Written beside the path, so that whoever takes one of these models again from the list keeps it.
+    /// A copy without a model inside (Lite) writes the one before: it had nothing to replace, and the full copy that comes after it does.
     static let modelPathVersion = 2
 
     /// Whether the model inside the app has taken the place of `stored`, one in the models folder that older settings name:
     /// - the 270M. Up to 1.3.6 a copy of it in the folder was passed over in a full copy, which had the same file inside.
     /// - the 0.6B of 1.3.7. Whoever loaded it wanted the small model, and the one inside is the same one, made smaller.
-    /// - the 1.7B, unless the 0.6B is there as well. It was what a Lite copy of 1.3.7 loaded, and the only model it was offered: nobody
+    /// - the 1.7B, unless a 0.6B is there as well. It was what a Lite copy of 1.3.7 loaded, and the only model it was offered: nobody
     ///   chose its size. With both in the folder somebody has compared, and keeps it.
     private static func isReplaced(stored: String, version: Int, inside: String, models: String) -> Bool {
         if version < 1, MeasuredModel.small.isNamed(in: stored) { return true }
         guard version < 2, MeasuredModel.compactReader.isNamed(in: inside) else { return false }
         if MeasuredModel.reader.isNamed(in: stored) { return true }
-        return MeasuredModel.largeReader.isNamed(in: stored) && !availableModels(inFolders: [models]).contains { MeasuredModel.reader.isNamed(in: $0) }
+        return MeasuredModel.largeReader.isNamed(in: stored) && !availableModels(inFolders: [models]).contains {
+            MeasuredModel.reader.isNamed(in: $0) || MeasuredModel.compactReader.isNamed(in: $0)
+        }
     }
 
     public static let defaultPersonalDictionary: Set<String> = [
@@ -468,6 +471,8 @@ public final class AppSettings: ObservableObject {
     }
 
     private let defaults: UserDefaults
+    /// False for a Lite copy.
+    private let hasAModelInside: Bool
 
     @Published public var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
@@ -496,7 +501,8 @@ public final class AppSettings: ObservableObject {
     @Published public var modelPath: String {
         didSet {
             defaults.set(modelPath, forKey: Keys.modelPath)
-            defaults.set(Self.modelPathVersion, forKey: Keys.modelPathVersion)
+            let version = hasAModelInside ? Self.modelPathVersion : Self.modelPathVersion - 1
+            defaults.set(max(version, defaults.integer(forKey: Keys.modelPathVersion)), forKey: Keys.modelPathVersion)
         }
     }
 
@@ -570,6 +576,7 @@ public final class AppSettings: ObservableObject {
     /// `resources` and `models`: the two places a model is taken from.
     init(defaults: UserDefaults, resources: String?, models: String) {
         self.defaults = defaults
+        hasAModelInside = Self.bundledModelPath(in: resources) != nil
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
         self.liveTypoAutoCorrect = defaults.object(forKey: Keys.liveTypoAutoCorrect) as? Bool ?? true
         self.floatingGrammarPill = defaults.object(forKey: Keys.floatingGrammarPill) as? Bool ?? true
