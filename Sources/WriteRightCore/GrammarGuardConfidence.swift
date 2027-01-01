@@ -87,24 +87,26 @@ extension GrammarGuard {
             reach.flatMap { table[changeClass]?.byReach[$0] } ?? self[changeClass]
         }
 
-        /// Fitted to what the trained model (Qwen3 0.6B) made of 6,435 lines people typed, which it had never seen: to one half of them, so that
-        /// at most 1.5 % of the right lines are changed, and then as many wrong lines as possible fully repaired. On the other half (3,244
-        /// lines), which no limit was fitted to, 531 of 976 wrong lines were fully repaired (54 %) and 34 of 2,268 right lines changed (1.5 %).
-        /// About a quarter of such changes are mistakes the right text had missed. With one limit for a class, and lower ones, it was 59 % and 5.3 %.
+        /// Fitted to what the trained model (Qwen3 0.6B) made of 6,435 lines people typed, which it had never seen: so that at most 1.5 % of the
+        /// right lines are changed, and then as many wrong lines as possible fully repaired. The lines were split in two halves eleven times,
+        /// and each limit is the middle one of the eleven that one half gave. On the other halves, which the limits were not made from, 55 % of
+        /// the wrong lines were fully repaired and 1.4 % of the right ones changed. With this table, and 1,811 lines that had no part in it, it
+        /// was 589 of 981 and 4 of 830. About a quarter of such changes are mistakes the right text had missed. With one limit for a class, and
+        /// lower ones, 59 % of the wrong lines among the 6,435 were repaired and 5.3 % of the right ones changed.
         ///
         /// `never`: no confidence the model had made such a change worth its risk. Another model needs a table of its own.
         public static let standard = Thresholds(table: [
             // (the nearest spelling is the spell checker's word: how sure the model was of its own does not matter)
-            .unknownToKnown: Limits(0.35, [.edgeSlip: 0.9, .twoSlips: 0.98, .threeSlips: 0.98, .further: never, .listed: 0.85, .nearest: 0]),
-            .wordForm: Limits(0.9),
-            .otherWord: Limits(0.8, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
+            .unknownToKnown: Limits(0.35, [.edgeSlip: 0.95, .twoSlips: 0.95, .threeSlips: 0.95, .further: never, .listed: 0.75, .nearest: 0]),
+            .otherWord: Limits(0.85, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
             .meaningTurner: Limits(0.9, [.twoSlips: 0.99, .threeSlips: 0.99, .further: 0.99]),
+            .wordForm: Limits(0.9),
             .wordAdded: Limits(0.95),
             .wordRemoved: Limits(0.95),
-            .joined: Limits(0.9),
-            .split: Limits(0.95),
+            .joined: Limits(0.8),
+            .split: Limits(0.85),
             .apostrophe: Limits(0.5),
-            .capital: Limits(0.98),
+            .capital: Limits(0.95),
             .punctuation: Limits(never),
         ])
     }
