@@ -126,13 +126,13 @@ if grep -n "TO FILL"" IN" README.md MODEL.md NOTICE SECURITY.md scripts/publish_
 fi
 
 # What a copy can download must be there before the copy that offers it: the model inside the full app, which a
-# Lite copy starts with, and the other one, which Settings offers. Each with the size that is entered in
-# MeasuredModel.swift, all in one release of their own.
+# Lite copy starts with, and the other one, which Settings offers. Each with the size and the checksum that are entered in
+# MeasuredModel.swift (two trainings of one model have the same size), all in one release of their own.
 DOWNLOADS="$("${ROOT_DIR}/scripts/enter_model.sh" --downloads)" || exit 1
-PUBLISHED_MODELS="$(gh release view model-reader-1 --repo "$REPO" --json assets -q '.assets[] | "\(.name) \(.size)"' 2>/dev/null || true)"
-while read -r MODEL_NAME MODEL_BYTES _; do
-  if ! grep -qxF "${MODEL_NAME} ${MODEL_BYTES}" <<< "$PUBLISHED_MODELS"; then
-    echo "ERROR: The release model-reader-1 does not hold ${MODEL_NAME} with ${MODEL_BYTES} bytes. It holds:" >&2
+PUBLISHED_MODELS="$(gh release view model-reader-1 --repo "$REPO" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' 2>/dev/null || true)"
+while read -r MODEL_NAME MODEL_BYTES MODEL_SHA256; do
+  if ! grep -qxF "${MODEL_NAME} ${MODEL_BYTES} sha256:${MODEL_SHA256}" <<< "$PUBLISHED_MODELS"; then
+    echo "ERROR: The release model-reader-1 does not hold ${MODEL_NAME} with ${MODEL_BYTES} bytes and the checksum ${MODEL_SHA256}. It holds:" >&2
     echo "${PUBLISHED_MODELS:-nothing}" >&2
     echo "       A copy could not download that model. Publish the file first, as a release that is not \"latest\"." >&2
     exit 1

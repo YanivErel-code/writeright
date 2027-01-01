@@ -368,4 +368,14 @@ final class FirstRunTests: XCTestCase {
         XCTAssertFalse(OwnWindowShortcut.isApplySuggestion(keyCode: 48, modifierFlags: [.option, .command]))
         XCTAssertFalse(OwnWindowShortcut.isApplySuggestion(keyCode: 49, modifierFlags: [.option]))
     }
+
+    /// A page that says no is not "no GGUF model".
+    func testAnAnswerThatSaysNoIsNamed() throws {
+        func answer(_ status: Int) throws -> String? {
+            ModelDownloader.refusal(HTTPURLResponse(url: try XCTUnwrap(URL(string: "https://example.com/model.gguf")), statusCode: status, httpVersion: nil, headerFields: nil))
+        }
+        XCTAssertNil(try answer(200))
+        XCTAssertEqual(try answer(404), "The server does not have the file at the moment (answer 404). Try again later.")
+        XCTAssertNil(ModelDownloader.refusal(nil))
+    }
 }

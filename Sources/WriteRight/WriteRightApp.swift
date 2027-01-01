@@ -74,10 +74,8 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         }
         updates.terminalLineIsOpen = { [weak self] in self?.controller.hasOpenTerminalLine ?? false }
         updates.suggestionIsShowing = { [weak self] in self?.controller.isShowingSuggestion ?? false }
-        updates.modelIsDownloading = { [weak self] in
-            if case .downloading = self?.llamaManager.state { return true }
-            return false
-        }
+        // Also one that was started in Settings, which the manager knows nothing of
+        updates.modelIsDownloading = { [weak self] in self?.downloader.isDownloading ?? false }
         updates.start()
 
         // Open the window on every manual launch so users immediately see

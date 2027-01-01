@@ -8,20 +8,23 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 - **Another model altogether.** The model inside the app is made from Qwen3 1.7B now and no longer from Gemma 3 270M. It was trained on about 590,000 examples: lines people typed to chat assistants with their corrections, slips made the way people make them, and texts of people learning English. [MODEL.md](https://github.com/YanivErel-code/writeright/blob/main/MODEL.md) says what they are.
 - **Measured on lines people really typed,** 3,431 of them, kept aside from the training. Of the 1,644 with mistakes it puts every mistake right in 1,044 (1.3.6: 635, and 725 with its larger model). Of the 1,787 without one it changes 22 (1.3.6: 53 and 14), and in about one of three of those the change does harm. The figures given for 1.3.6 came from short made-up sentences; real typing is harder than those.
-- **As fast as before.** The model is about six times the size, and the suggestion still comes as soon after your last key: sentences are checked while you are still typing the next word, so the answer is there when you stop. A check of a line of ten words takes about 85 ms on an M4 Max.
+- **As fast as before on an M4 Max,** although the model is more than four times the size: the sentence goes to it as soon as you stop for a moment, and no longer only at the end of the wait, so the answer is usually there when the underlines are due. A check of a line of ten words takes about 85 ms. On an older Mac it takes longer; the smaller model (below) is made for that.
 - **How sure the model was decides.** It says of every word how likely it held it, and a change is offered when that is enough for its kind: little for a word no dictionary knows, much for a word that turns the sentence round. The further a word is from the typed one, the more is asked, so that the name of one medicine does not become another.
 - **Left as typed:** names, numbers, codes, commands, addresses and the words of your dictionary, as before. Now also British spelling beside American, words said twice on purpose ("so so good"), and words written as they are spoken ("yall", "coulda").
-- **Each paragraph is checked by itself,** and so is each line of a list. A mistake in the last line of a long text is found as well as one in the first.
+- **Each paragraph is checked by itself,** and so is each line of a list that has two words or more. A mistake in the last line of a long text is found as well as one in the first.
 
 **The instant typo fixer no longer changes right words behind your back.** It replaced every word macOS does not know by the nearest one it does: "colour" by "color", names typed small, initials, product names. In 4,035 lines people really typed it made 395 wrong silent changes; now it makes 43, and 401 right ones (before: 422).
 
-- It changes a word only when a slip is likely: the new word has to be one in common use and to fit the sentence clearly better than the word as you typed it. The model is asked about both.
+- It changes a word only when a slip is likely: the new word has to be one in common use and to fit the sentence clearly better than the word as you typed it. The model is asked about both. On a Mac that cannot answer within 80 ms it goes by the letters alone and corrects less; the check of the sentence finds the rest.
+- No capital any more after a short form with a stop: "10 a.m. instead" became "10 a.m. Instead", and so did the word after "the U.S." and "Inc."
 - British, Canadian and Australian spelling stays, and a slip in such a word ("favourte") comes out British.
 - Common slips ("teh", "recieve") and contractions without their apostrophe ("theyll") are put right at once, as before.
 
 **The signs under a mistake come at your own pace.** They waited 380 ms after a word for everybody. Now they wait for as long as you usually take from one word to the next, between 170 and 420 ms. Only the times of your last sixty words are kept for that, in memory.
 
-**Two sizes.** The download is larger: about 1.1 GB, because the better model is inside. It uses about 1.45 GB of memory while it runs. **Settings → Language Model** offers a smaller one, made from Qwen3 0.6B (378 MB, about 780 MB of memory), for an older Mac: it puts 915 of the same 1,644 lines right. If you use the larger model of 1.3.6 (Gemma 3 1B), it stays until you press **Use It** there.
+**Two sizes.** The download is larger, and so is this update: about 1.1 GB, because the better model is inside. It uses about 1.45 GB of memory while it runs. **Settings → Language Model** offers a smaller one, made from Qwen3 0.6B (378 MB, about 780 MB of memory), for an older Mac: it puts 915 of the same 1,644 lines right. If you use the larger model of 1.3.6 (Gemma 3 1B), it stays until you press **Use It** there (in the Lite version: **Download**, 1,056 MB).
+
+**A download of a model that breaks off says so** in Settings, and an automatic update waits for it.
 
 **What it still misses:** nearly four of ten lines with a mistake are not put right completely, most of them because the model was not sure and the word stayed as it was. Mistakes that need the whole story ("does" where "was" was meant), a missing word and commas are the usual ones.
 

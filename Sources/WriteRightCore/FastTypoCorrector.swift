@@ -661,6 +661,10 @@ public final class FastTypoCorrector {
         // silently turning somebody's surname into a different word is the worst thing this can do.
         if word.first?.isUppercase == true { return nil }
 
+        // "infact" is two words, and "two partys" are parties: the right one is too far away to be seen here, and a wrong one is near
+        // ("intact", "parts"). The check of the sentence sees both.
+        if GrammarGuardData.writtenAsOne[lower] != nil || lower.range(of: "[^aeiou]ys$", options: .regularExpression) != nil { return nil }
+
         // 2. The spell checker's words, for words >= 3 characters
         let text = Self.text(sentenceContext, endingWith: word)
         guard word.count >= 3, isMisspelt(word, endOf: text) else { return nil }
@@ -946,12 +950,8 @@ public final class FastTypoCorrector {
             return true
         }
         if last == "." || last == "?" || last == "!" {
-            let lowerTrimmed = trimmed.lowercased()
-            let abbreviations = ["e.g.", "i.e.", "etc.", "vs.", "mr.", "mrs.", "ms.", "dr."]
-            if abbreviations.contains(where: { lowerTrimmed.hasSuffix($0) }) {
-                return false
-            }
-            return true
+            // "10 a.m. instead", "the U.S. but"
+            return !GrammarGuardData.endsWithAnAbbreviation(trimmed)
         }
         return false
     }

@@ -164,10 +164,9 @@ final class ModelScriptsTests: XCTestCase {
         let files: [MeasuredModel: String] = [
             .reader: try scripts.file("small.gguf", width: 1024, bytes: 2_000_000), .largeReader: try scripts.file("large.gguf", width: 2048, bytes: 5_000_000),
         ]
-        func line(_ model: MeasuredModel, sha256: Bool = true) throws -> String {
-            let file = try XCTUnwrap(files[model])
-            let parts = [ModelDownloader.readerFilename(model), String(try XCTUnwrap(ModelDownloader.fileSize(atPath: file)))]
-            return (parts + (sha256 ? [try XCTUnwrap(ModelDownloader.sha256Hex(ofFileAtPath: file))] : [])).joined(separator: " ")
+        func line(_ model: MeasuredModel, onGitHub: Bool = false) throws -> String {
+            let file = try XCTUnwrap(files[model]), sha256 = try XCTUnwrap(ModelDownloader.sha256Hex(ofFileAtPath: file))
+            return "\(ModelDownloader.readerFilename(model)) \(try XCTUnwrap(ModelDownloader.fileSize(atPath: file))) \(onGitHub ? "sha256:" : "")\(sha256)"
         }
         /// Stands in for GitHub: what the release of the models holds.
         func publish(_ lines: [String]) throws {
@@ -206,19 +205,19 @@ final class ModelScriptsTests: XCTestCase {
                 // Only that one: Settings does not offer the other one yet
                 XCTAssertEqual(try scripts.enter(try XCTUnwrap(files[.reader])).status, 0)
                 XCTAssertEqual(try scripts.enter("--downloads").output, try line(.reader))
-                try publish([try line(.reader, sha256: false)])
+                try publish([try line(.reader, onGitHub: true)])
                 XCTAssertEqual(try check().output, size)
                 XCTAssertEqual(try scripts.enter(try XCTUnwrap(files[.largeReader])).status, 0)
             }
             XCTAssertEqual(try scripts.enter("--downloads").output, try [line(plan.modelInside), line(other)].joined(separator: "\n"))
 
-            // Both are offered now: both have to be there, each with its size
-            let inside = try line(plan.modelInside, sha256: false), offered = try line(other, sha256: false)
+            // Both are offered now: both have to be there, each with its size and its checksum
+            let inside = try line(plan.modelInside, onGitHub: true), offered = try line(other, onGitHub: true)
             try publish([offered, inside])
             let good = try check()
             XCTAssertEqual(good.status, 0, good.output)
             XCTAssertEqual(good.output, size)
-            for bad in [[inside], [offered], [inside, offered + "0"], ["another-file.gguf 12"]] {
+            for bad in [[inside], [offered], [inside, offered + "0"], [inside, offered.replacingOccurrences(of: "sha256:", with: "sha256:0")], ["another-file.gguf 12"]] {
                 try publish(bad)
                 let answer = try check()
                 XCTAssertNotEqual(answer.status, 0, "\(bad)")

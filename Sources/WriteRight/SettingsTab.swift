@@ -169,6 +169,10 @@ struct SettingsTab: View {
                     Spacer(minLength: 12)
                     Button("Cancel") { downloader.cancel() }
                 }
+            } else if let problem = downloader.errorMessage {
+                Text("The download did not finish. \(problem)")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             LabeledContent("Where it runs") {

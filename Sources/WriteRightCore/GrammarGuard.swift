@@ -783,7 +783,7 @@ public enum GrammarGuard {
         /// stop of "p.m." or "e.g." with the sentence going on.
         private func endsSentence(_ index: Int) -> Bool {
             a[index].trail.contains(where: { ".!?".contains($0) })
-                && !GrammarGuardData.abbreviationsWithAStop.contains(a[index].text.lowercased())
+                && !GrammarGuardData.endsWithAnAbbreviation(a[index].text)
         }
 
         func isSentenceStart(_ index: Int) -> Bool { sentenceStart(of: index) == index }

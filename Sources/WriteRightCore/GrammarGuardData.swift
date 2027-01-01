@@ -116,7 +116,14 @@ enum GrammarGuardData {
     /// Short forms written with a full stop that does not end the sentence.
     static let abbreviationsWithAStop: Set<String> = [
         "a.m.", "p.m.", "e.g.", "i.e.", "vs.", "mr.", "mrs.", "ms.", "dr.", "prof.", "approx.", "dept.",
+        "inc.", "ltd.", "corp.", "st.", "ave.", "jan.", "feb.", "aug.", "sept.", "oct.", "nov.", "dec.",
     ]
+    /// Whether the stop at the end of the text is that of its last word, and the sentence goes on: one of those above, or letters with a
+    /// stop between them ("p.m.", "the U.S.", "a Ph.D.").
+    static func endsWithAnAbbreviation(_ text: some StringProtocol) -> Bool {
+        let word = text.split(whereSeparator: { $0.isWhitespace || "([{\"'\u{201C}\u{2018}".contains($0) }).last.map { $0.lowercased() } ?? ""
+        return abbreviationsWithAStop.contains(word) || word == "etc." || word.range(of: "^([a-z]{1,2}\\.){2,}$", options: .regularExpression) != nil
+    }
 
     /// Words that say whose something is and stand alone. None of them is a plural.
     static let standalonePossessives: Set<String> = ["hers", "ours", "yours", "theirs", "mine"]
@@ -1100,6 +1107,7 @@ enum GrammarGuardData {
     /// Names of tools and formats, and initials, that people type small, one slip away from an everyday word. (More of
     /// them are in `FastTypoCorrector.developerLexicon`, which counts for the instant fixer as well.)
     static let technicalWords: Set<String> = [
+        "canva", "deliveroo", "glovo", "dagster", "wezterm", "ghostty", "revolut",
         "semver", "tsc", "numpy", "scipy", "conda", "deno", "vite", "nuxt", "redux", "svelte", "preact", "vuex", "gitea",
         "jira", "kafka", "grafana", "kibana", "ansible", "lodash", "eslint", "webpack", "esbuild", "oauth", "jwt", "sso",
         "grpc", "tqdm", "cuda", "pytorch", "keras", "nvme", "raid", "btrfs", "zfs", "ext4", "iptables", "systemd", "crontab",
@@ -1313,6 +1321,11 @@ enum GrammarGuardData {
     /// ...of which a model that reads the sentence knows which one was meant.
     static let alikeAndTwoWords: Set<Set<String>> = [["gaol", "goal"], ["loos", "loose"], ["ensure", "insure"], ["storey", "story"],
         ["prise", "prize"], ["prised", "prized"], ["prises", "prizes"], ["prising", "prizing"], ["refilled", "refiled"], ["refilling", "refiling"],
+    ]
+    /// Who it is that must not do it: "lest we forget", "lest anyone ask".
+    static let wordsBehindLest: Set<String> = [
+        "i", "you", "he", "she", "it", "we", "they", "there", "anyone", "anybody", "someone", "somebody", "people", "the", "a", "an", "this", "that", "these", "those", "my", "your",
+        "his", "her", "its", "our", "their",
     ]
     /// Said twice on purpose: "so so good", "knock knock", "well well well", "a win win". Of any other word the second one is a slip.
     static let saidTwice: Set<String> = [

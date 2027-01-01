@@ -407,6 +407,9 @@ extension GrammarGuard {
             wish.refused = .notClose
         } else if !isOnlyMoved, losesAFirstLetterThatSaysSomething(from.lower, to.lower) {
             wish.refused = .notClose
+        } else if from.lower == "lest", ["let", "let's", "lets"].contains(to.lower), GrammarGuardData.wordsBehindLest.contains(context.word(i + 1)) {
+            // "Lest we forget", and not "lest go home"
+            wish.refused = .differentWord
         }
         return wish
     }

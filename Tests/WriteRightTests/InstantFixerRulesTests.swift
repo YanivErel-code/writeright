@@ -132,6 +132,29 @@ final class InstantFixerRulesTests: XCTestCase {
     // MARK: - What may come in
 
     /// Fails without: each part of `FastTypoCorrector.wordsInUse`.
+    /// The stop of a short form ends no sentence.
+    ///
+    /// Fails without: `GrammarGuardData.endsWithAnAbbreviation`, and each of its two ways to see one.
+    func testNoCapitalBehindAShortForm() {
+        for text in [
+            "can we do 10 a.m. instead", "dinner is at 8 p.m. with", "we live in the U.S. but", "she has a Ph.D. in", "Acme Inc. has", "on 3 Sept. we", "fruit (e.g. apples", "pens, etc. and",
+        ] {
+            XCTAssertEqual(fixed(text), text)
+        }
+        for (typed, meant) in [("it is late. we", "it is late. We"), ("go home. but", "go home. But"), ("wait... then", "wait... Then"), ("is it you? yes", "is it you? Yes")] {
+            XCTAssertEqual(fixed(typed), meant)
+        }
+    }
+
+    /// The right word is too far from the typed one to be seen here, and a wrong one is near. The check of the sentence mends them.
+    ///
+    /// Fails without: the two cases in front of the spell checker.
+    func testWhatIsTwoWordsAndAPluralInYsStay() {
+        for word in ["infact", "alot", "aswell", "partys", "strawberrys", "factorys", "storys"] {
+            for judge in [nil, Eager()] as [WordChoiceJudge?] { XCTAssertEqual(fixed("we have two \(word)", judge), "we have two \(word)") }
+        }
+    }
+
     func testOnlyWordsInUseComeIn() {
         func words(_ typed: String, _ guesses: String...) -> [String] { FastTypoCorrector.wordsInUse(among: guesses, closeTo: typed) }
         XCTAssertEqual(words("flexbox", "flex box", "flex-box"), [], "nobody asked for a space or a hyphen")

@@ -33,4 +33,4 @@ What they do not do: they correct English only, they leave commas and style to y
 
 ## The earlier models
 
-Up to version 1.3.6 the app came with a version of Google's Gemma 3 270M and offered a version of Gemma 3 1B for download. A copy that has one of them can keep it. They are under the Gemma Terms of Use; see [NOTICE](NOTICE).
+Up to version 1.3.6 the app came with a version of Google's Gemma 3 270M and offered a version of Gemma 3 1B for download. The 270M is replaced by the new model with the update. A copy that downloaded the 1B keeps it until you choose another. They are under the Gemma Terms of Use; see [NOTICE](NOTICE).

@@ -286,7 +286,8 @@ extension ModelDownloader: URLSessionDownloadDelegate {
             try? fm.removeItem(atPath: partPath)
             try fm.moveItem(at: location, to: URL(fileURLWithPath: partPath))
             // Verify before the file is put where the app would load it
-            let failure = spec.map { ModelDownloader.verificationFailure(ofFileAtPath: partPath, against: $0) }
+            let failure = ModelDownloader.refusal(downloadTask.response)
+                ?? spec.map { ModelDownloader.verificationFailure(ofFileAtPath: partPath, against: $0) }
                 ?? "Downloaded model could not be verified."
             if let failure {
                 try? fm.removeItem(atPath: partPath)
@@ -321,6 +322,12 @@ extension ModelDownloader: URLSessionDownloadDelegate {
             guard let self, task === self.downloadTask else { return }
             self.isWaitingForNetwork = true
         }
+    }
+
+    /// What came is a page that says no, and not the file.
+    nonisolated static func refusal(_ response: URLResponse?) -> String? {
+        guard let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) else { return nil }
+        return "The server does not have the file at the moment (answer \(status)). Try again later."
     }
 
     @MainActor

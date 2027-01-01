@@ -308,6 +308,12 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         XCTAssertEqual(offer("my brian hurts", "my brain hurts"), "my brain hurts")
     }
 
+    /// Fails without: `GrammarGuardData.wordsBehindLest`.
+    func testLestWeForget() {
+        for (typed, reply) in [("Lest we forget.", "Let's we forget."), ("lest anyone ask, I was here", "let anyone ask, I was here")] { XCTAssertEqual(offer(typed, reply), typed) }
+        XCTAssertEqual(offer("lest go home", "let's go home"), "let's go home")
+    }
+
     /// Fails without: the case of `bringsANo`.
     func testDintIsDidnt() {
         XCTAssertEqual(offer("he dint came to work", "he didn't come to work"), "he didn't come to work")

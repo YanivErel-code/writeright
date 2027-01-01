@@ -348,9 +348,7 @@ public enum WordChoiceContext {
                     markIndex = before.index(before: markIndex)
                 }
                 if ".!?".contains(before[markIndex]) {
-                    let lowered = before[...markIndex].lowercased()
-                    let abbreviations = ["e.g.", "i.e.", "etc.", "vs.", "mr.", "mrs.", "ms.", "dr."]
-                    if !abbreviations.contains(where: { lowered.hasSuffix($0) }) {
+                    if !GrammarGuardData.endsWithAnAbbreviation(before[...markIndex]) {
                         start = index
                         break scan
                     }
