@@ -121,10 +121,15 @@ final class GrammarGuardShieldTests: XCTestCase {
             XCTAssertEqual(offer(typed, reply, of: 0.9), reply)
         }
         assertStays([("I can go now", "can I go now"), ("he will come.", "will he come.")])
-        assertRepaired([
+        // These say the same as before: a small word like any other
+        for (typed, right) in [
             ("I can come too?", "can I come too?"), ("where I can find it?", "where can I find it?"), ("am on my way", "I am on my way"),
             ("we tired now", "we are tired now"),
-        ], of: 0.75)
+        ] {
+            let result = SureModel.review(typed, right)
+            XCTAssertEqual(result.text, right)
+            XCTAssertTrue(Set(result.changes.compactMap(\.changeClass)).isDisjoint(with: [.meaningTurner]), typed)
+        }
     }
 
     /// Words that are right without their apostrophe: another word, and not a slip.

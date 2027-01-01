@@ -156,6 +156,8 @@ public enum GrammarGuard {
 
         /// What kind of change it is: each kind has a threshold of its own (`Thresholds`).
         public let changeClass: ChangeClass?
+        /// For a word put for another one: how far it is from the typed one.
+        public let reach: Reach?
         /// How sure the model was of it, from 0 to 1.
         public let confidence: Double?
         /// The word of the original it is about, counted from 0; for an added word the one it was put in
@@ -166,13 +168,14 @@ public enum GrammarGuard {
 
         init(
             from: String, to: String, kept: Bool, reason: Reason,
-            changeClass: ChangeClass? = nil, confidence: Double? = nil, place: Int? = nil, group: Int? = nil
+            changeClass: ChangeClass? = nil, reach: Reach? = nil, confidence: Double? = nil, place: Int? = nil, group: Int? = nil
         ) {
             self.from = from
             self.to = to
             self.kept = kept
             self.reason = reason
             self.changeClass = changeClass
+            self.reach = reach
             self.confidence = confidence
             self.place = place
             self.group = group
@@ -180,7 +183,7 @@ public enum GrammarGuard {
 
         /// The same change, dropped for `reason`.
         func dropped(_ reason: Reason) -> Change {
-            Change(from: from, to: to, kept: false, reason: reason, changeClass: changeClass, confidence: confidence, place: place, group: group)
+            Change(from: from, to: to, kept: false, reason: reason, changeClass: changeClass, reach: reach, confidence: confidence, place: place, group: group)
         }
     }
 
@@ -725,6 +728,9 @@ public enum GrammarGuard {
 
         /// The tokens of the original that are meant for a machine (`commands(in:)`). Only filled for `Latitude.byConfidence`.
         var commands: Set<Int> = []
+
+        /// How far the word is that comes in for a token of the original (`measureReaches`). Only filled for `Latitude.byConfidence`.
+        var reaches: [Int: Reach] = [:]
 
         /// Tokens of the original that will not stand in the offered text: a word removed, the
         /// first of two words that became one.

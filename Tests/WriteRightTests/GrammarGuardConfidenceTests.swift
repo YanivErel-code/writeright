@@ -59,7 +59,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
             (.capital, "yesterday we met mark there", "yesterday we met Mark there", "Mark"),
         ]
         for (changeClass, typed, right, word) in cases {
-            let threshold = GrammarGuard.Thresholds.standard[changeClass]
+            let threshold = GrammarGuard.Thresholds.standard[changeClass, review(typed, right).changes.first?.reach]
             let enough = review(typed, right, [word: threshold + 0.001]), tooLittle = review(typed, right, [word: threshold - 0.001])
             XCTAssertEqual(enough.text, right)
             XCTAssertEqual(tooLittle.text, typed)
@@ -74,8 +74,11 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
     /// "At least 0.5" is 0.5 as well.
     func testJustEnoughIsEnough() {
-        XCTAssertEqual(offer("the shop opens on monday", "the shop opens on Monday", ["Monday": 0.5]), "the shop opens on Monday")
-        XCTAssertEqual(offer("the air port is closed", "the airport is closed", ["airport": 0.5]), "the airport is closed")
+        var half = GrammarGuard.Thresholds.standard
+        half[.capital] = 0.5
+        half[.joined] = 0.5
+        XCTAssertEqual(review("the shop opens on monday", "the shop opens on Monday", ["Monday": 0.5], thresholds: half).text, "the shop opens on Monday")
+        XCTAssertEqual(review("the air port is closed", "the airport is closed", ["airport": 0.5], thresholds: half).text, "the airport is closed")
     }
 
     func testTheTableIsCompleteAndCanBeTurned() {
@@ -85,9 +88,9 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
         var strict = GrammarGuard.Thresholds.standard
         strict[.unknownToKnown] = 0.95
-        let typed = "I ride my byicle to work", right = "I ride my bicycle to work"
-        XCTAssertEqual(review(typed, right, ["bicycle": 0.9]).text, right)
-        XCTAssertEqual(review(typed, right, ["bicycle": 0.9], thresholds: strict).text, typed)
+        let typed = "we sat in the gardn", right = "we sat in the garden"
+        XCTAssertEqual(review(typed, right, ["garden": 0.9]).text, right)
+        XCTAssertEqual(review(typed, right, ["garden": 0.9], thresholds: strict).text, typed)
     }
 
     /// What a calibration needs to know about each change.

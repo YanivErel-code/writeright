@@ -15,6 +15,8 @@ import Foundation
 ///   CONFIDENCE   Every other change belongs to one class (`ChangeClass`), and is kept when the model was
 ///                as sure of it as the class asks for (`Thresholds`): little for a word that is in no
 ///                dictionary and so is wrong for certain, much for a word that turns the sentence round.
+///   NEARNESS     A word put for another one has a reach as well (`Reach`, in GrammarGuardReach.swift), and the
+///                further it is from what was typed the more is asked.
 ///   TOGETHER     Changes that lean on each other are kept together or not at all, by the lowest
 ///                confidence among them: "fi xthe" -> "fix the", "thanks" -> "thank you". See `tieTogether`.
 ///   STYLE        As for every other model, a capital at the start of a sentence and a mark at the very end
@@ -51,32 +53,52 @@ extension GrammarGuard {
         case punctuation
     }
 
-    /// How sure the model has to be of a change, for each class. The one table to turn.
+    /// How sure the model has to be of a change, for each class, and for some of them by how far the new word is from
+    /// the typed one. The one table to turn.
     public struct Thresholds: Equatable, Sendable {
         /// No model is ever as sure as this.
         public static let never = Double.infinity
 
-        public var table: [ChangeClass: Double]
+        /// The limits of one class.
+        public struct Limits: Equatable, Sendable {
+            /// For every reach that has none of its own.
+            public var usual: Double
+            public var byReach: [Reach: Double]
 
-        /// A class that is not in the table is never let through.
-        public subscript(_ changeClass: ChangeClass) -> Double {
-            get { table[changeClass] ?? Self.never }
-            set { table[changeClass] = newValue }
+            public init(_ usual: Double, _ byReach: [Reach: Double] = [:]) {
+                self.usual = usual
+                self.byReach = byReach
+            }
         }
 
-        /// First values, set by hand. They have not been measured yet.
+        public var table: [ChangeClass: Limits]
+
+        /// The usual limit of a class. Setting it sets it for every reach. A class that is not in the table is never let
+        /// through.
+        public subscript(_ changeClass: ChangeClass) -> Double {
+            get { table[changeClass]?.usual ?? Self.never }
+            set { table[changeClass] = Limits(newValue) }
+        }
+
+        /// `reach` nil: no word was put for another.
+        public subscript(_ changeClass: ChangeClass, _ reach: Reach?) -> Double {
+            reach.flatMap { table[changeClass]?.byReach[$0] } ?? self[changeClass]
+        }
+
+        /// Set by hand from the changes the model made in some 6,400 lines people typed: below a limit it was wrong about
+        /// as often as right.
         public static let standard = Thresholds(table: [
-            .unknownToKnown: 0.35,
-            .wordForm: 0.6,
-            .otherWord: 0.6,
-            .meaningTurner: 0.85,
-            .wordAdded: 0.7,
-            .wordRemoved: 0.7,
-            .joined: 0.5,
-            .split: 0.5,
-            .apostrophe: 0.5,
-            .capital: 0.5,
-            .punctuation: never,
+            .unknownToKnown: Limits(0.5, [.twoSlips: 0.9, .threeSlips: 0.9, .further: never]),
+            .wordForm: Limits(0.9),
+            .otherWord: Limits(0.9, [.twoSlips: 0.98, .threeSlips: 0.99, .further: 0.99]),
+            .meaningTurner: Limits(0.9, [.twoSlips: 0.95, .threeSlips: 0.98, .further: 0.98]),
+            .wordAdded: Limits(0.95),
+            .wordRemoved: Limits(0.9),
+            .joined: Limits(0.8),
+            .split: Limits(0.9),
+            .apostrophe: Limits(0.5),
+            .capital: Limits(0.9),
+            .punctuation: Limits(never),
         ])
     }
 
@@ -104,6 +126,8 @@ extension GrammarGuard {
         /// What stands there when the change is kept, without the marks around it.
         var word: String
         var changeClass: ChangeClass
+        /// For a word put for another one.
+        var reach: Reach?
         let confidence: Double
         /// The reason when it is kept.
         let reason: Reason
@@ -136,6 +160,7 @@ extension GrammarGuard {
             default: break
             }
         }
+        measureReaches(steps, &context)
         let moves = movedWords(steps, context)
         var items = whatIsWished(steps, moves, context, confidence)
         decide(&items, moves, context, thresholds, asAWhole: !hasAWordThatIsRight)
@@ -307,18 +332,16 @@ extension GrammarGuard {
 
     private static func replaced(_ i: Int, _ j: Int, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
         let from = context.a[i], to = context.b[j]
-        var changeClass = changeClass(from: from, to: to.lower)
-        if changeClass == .unknownToKnown, mayBeANameAtTheStart(i, becoming: to.lower, context) { changeClass = .otherWord }
+        let changeClass = changeClass(i, j, context)
         // "bu tI" -> "but I": the writer's own letters with the space in its place. And in "d Iid" -> "I did" and "buI t" ->
         // "but I" the capital belongs to the word I
-        let isOnlyMoved = isTheSpaceMoved(behind: i, j, context) || isTheSpaceMoved(behind: i - 1, j - 1, context)
-        let isOfTheWordI = hasTheCapitalOfTheWordI(i, j, context)
+        let isOnlyMoved = isTheSpaceMoved(i, j, context), isOfTheWordI = hasTheCapitalOfTheWordI(i, j, context)
         let word = isOnlyMoved ? straightened(to.core) : written(to.core, for: isOfTheWordI ? "" : from.core)
         let reasons: [ChangeClass: Reason] = [.unknownToKnown: .spelling, .wordForm: .wordForm, .apostrophe: .apostrophe]
         // (a sign that is no word at all, "&" or an emoji, is named as it stands)
         var wish = Wish(
             from: from.core.isEmpty ? from.text : from.core, to: to.core.isEmpty ? to.text : word, word: word, changeClass: changeClass,
-            confidence: confidence.ofWords(j...j), reason: reasons[changeClass] ?? .sure
+            reach: context.reaches[i], confidence: confidence.ofWords(j...j), reason: reasons[changeClass] ?? .sure
         )
         if !isOnlyMoved, !isOfTheWordI, let reason = shield(i, becoming: [to.lower], context) {
             wish.refused = reason
@@ -326,8 +349,15 @@ extension GrammarGuard {
             wish.refused = .punctuation
         } else if !isAWord(to.core, for: from.core, context) {
             wish.refused = .notAWord
+        } else if changeClass == .otherWord, context.reaches[i] == .further, !isAWordOfItsOwn(from) {
+            // "Tarnow is late" -> "Tomorrow is late": what may be a name is not given a far word however sure the model was
+            wish.refused = .notClose
         }
         return wish
+    }
+
+    static func isTheSpaceMoved(_ i: Int, _ j: Int, _ context: Context) -> Bool {
+        isTheSpaceMoved(behind: i, j, context) || isTheSpaceMoved(behind: i - 1, j - 1, context)
     }
 
     /// "bu tI" and "but I", "o nMonday" and "on Monday": letter for letter the same, capitals included. The apostrophe may
@@ -342,7 +372,7 @@ extension GrammarGuard {
         return typed == bothInOne(context.b, j)
     }
 
-    private static func hasTheCapitalOfTheWordI(_ i: Int, _ j: Int, _ context: Context) -> Bool {
+    static func hasTheCapitalOfTheWordI(_ i: Int, _ j: Int, _ context: Context) -> Bool {
         let a = context.a, b = context.b
         guard isPlainWord(a[i].core), a[i].core.contains("I"), !b[j].lower.hasPrefix("i") else { return false }
         return [(i - 1, j - 1), (i + 1, j + 1)].contains { a.indices.contains($0) && b.indices.contains($1) && b[$1].lower == "i" && a[$0].lower != "i" }
@@ -582,6 +612,12 @@ extension GrammarGuard {
 
     // MARK: Which class
 
+    /// By the place it stands in as well: what may be a name is no misspelt word. "Tarnow is late".
+    static func changeClass(_ i: Int, _ j: Int, _ context: Context) -> ChangeClass {
+        let found = changeClass(from: context.a[i], to: context.b[j].lower)
+        return found == .unknownToKnown && mayBeANameAtTheStart(i, becoming: context.b[j].lower, context) ? .otherWord : found
+    }
+
     static func changeClass(from token: Token, to proposed: String) -> ChangeClass {
         let data = GrammarGuardData.self, typed = token.lower
         if without("'", in: typed) == without("'", in: proposed) {
@@ -661,7 +697,7 @@ extension GrammarGuard {
         for (number, places) in Dictionary(grouping: items.indices.filter { items[$0].wish != nil }, by: { groups[$0] }) {
             let wishes = places.compactMap { items[$0].wish }
             let lowest = wishes.map(\.confidence).min() ?? 0
-            let asked = (wishes.map { thresholds[$0.changeClass] } + (asAWhole ? [thresholds[.otherWord]] : [])).max() ?? Thresholds.never
+            let asked = (wishes.map { thresholds[$0.changeClass, $0.reach] } + (asAWhole ? [thresholds[.otherWord]] : [])).max() ?? Thresholds.never
             let isKept = wishes.allSatisfy { $0.refused == nil } && lowest >= asked && !isLeftUnread
             for (place, wish) in zip(places, wishes) {
                 let reason: Reason
@@ -669,12 +705,13 @@ extension GrammarGuard {
                     reason = wish.reason
                 } else {
                     // (which one of them it was that the others go down with)
-                    let isAtFault = wishes.allSatisfy { $0.refused == nil } && !isLeftUnread ? wish.confidence < asked : wish.confidence < thresholds[wish.changeClass]
-                    reason = wish.refused ?? (isAtFault ? .notSure : .partOfARefusedChange)
+                    let limit = thresholds[wish.changeClass, wish.reach]
+                    let isAtFault = wishes.allSatisfy { $0.refused == nil } && !isLeftUnread && asked < Thresholds.never ? wish.confidence < asked : wish.confidence < limit
+                    reason = wish.refused ?? (limit == Thresholds.never ? .notClose : isAtFault ? .notSure : .partOfARefusedChange)
                 }
                 items[place].isKept = isKept
                 items[place].piece.changes = [Change(
-                    from: wish.from, to: wish.to, kept: isKept, reason: reason, changeClass: wish.changeClass, confidence: wish.confidence,
+                    from: wish.from, to: wish.to, kept: isKept, reason: reason, changeClass: wish.changeClass, reach: wish.reach, confidence: wish.confidence,
                     place: items[place].tokens.lowerBound, group: places.count > 1 ? number : nil
                 )]
             }
