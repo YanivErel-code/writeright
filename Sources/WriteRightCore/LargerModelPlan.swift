@@ -14,7 +14,7 @@ public enum LargerModelPlan: CaseIterable, Sendable {
     case inside
 
     /// The one place where this is decided.
-    public static let current: LargerModelPlan = .offered
+    public static let current: LargerModelPlan = .inside
 
     /// The model inside the full app. A Lite copy downloads the same one.
     var modelInside: MeasuredModel { self == .offered ? .reader : .largeReader }

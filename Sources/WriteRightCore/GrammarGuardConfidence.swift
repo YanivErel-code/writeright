@@ -117,7 +117,7 @@ extension GrammarGuard {
         /// outnumber wrong ones. On 3,336 lines the fit had not seen: 901 of 1,378 wrong lines fully repaired (65 %), and 23 of 1,958 right ones
         /// changed (1.2 %). By hand, about two in five of such changes do harm, and the others repair what the right text had missed.
         public static let largeReader = Thresholds(table: [
-            // (two slips and more by hand: in 91 sentences with medicines that look alike, this model was at most 0.82 sure of another name)
+            // (two slips and more by hand: in 86 sentences with medicines that look alike, this model was at most 0.82 sure of another name)
             .unknownToKnown: Limits(0.4, [.shortWord: 0.7, .edgeSlip: 0.9, .twoSlips: 0.94, .threeSlips: 0.94, .further: never, .listed: 0.7, .nearest: 0]),
             .otherWord: Limits(0.85, [.twoSlips: 0.95, .threeSlips: 0.99, .further: 0.99]),
             .meaningTurner: Limits(0.85, [.twoSlips: 0.98, .threeSlips: 0.99, .further: 0.99]),

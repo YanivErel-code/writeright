@@ -1,6 +1,6 @@
 # The models
 
-WriteRight comes with one language model, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf` (TO FILL IN MB), and offers a second one for download, `writeright-qwen3-1.7b-gec-Q4_K_M.gguf` (TO FILL IN MB), which finds more mistakes and takes longer. One of them is in use at a time. It does two things, both on your Mac: it writes the corrected form of a sentence, and it tells the instant typo fixer which of several words fits the sentence so far and whether an unusual word was meant as it was typed.
+WriteRight comes with one language model, `writeright-qwen3-1.7b-gec-Q4_K_M.gguf` (TO FILL IN MB), and offers a second one for download, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf` (TO FILL IN MB), which is faster on an older Mac and finds fewer mistakes. One of them is in use at a time. It does two things, both on your Mac: it writes the corrected form of a sentence, and it tells the instant typo fixer which of several words fits the sentence so far and whether an unusual word was meant as it was typed.
 
 ## What it is
 

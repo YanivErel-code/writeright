@@ -15,9 +15,9 @@ models, in this repository under licenses/).
 
 Qwen3 model weights
 -------------------
-WriteRight.dmg bundles `writeright-qwen3-0.6b-gec-Q4_K_M.gguf`.
+WriteRight.dmg bundles `writeright-qwen3-1.7b-gec-Q4_K_M.gguf`.
 WriteRight-Lite.dmg bundles no model. On request it downloads the same file,
-and both apps download `writeright-qwen3-1.7b-gec-Q4_K_M.gguf`, from the release
+and both apps download `writeright-qwen3-0.6b-gec-Q4_K_M.gguf`, from the release
 `model-reader-1` of the WriteRight repository.
 
   THESE FILES HAVE BEEN MODIFIED. They are not the original models. They are

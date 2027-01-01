@@ -78,8 +78,10 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
         .larger: [Mark(bytes: 806_064_992, samples: "d87d55527acb23c4aa7be4ba493b8ef4d89ba1a1648f35d469f582d006e0c28e")],
         .small: [Mark(bytes: 253_119_616, samples: "bcf1badbb1ecf75f9f8f2dad0126ef33c4c3abe3dd2f7d628a28f9f4942a4f68")],
         .reader: [
+            Mark(bytes: 396_706_464, samples: "ce1558c2294b9032e956ced73fa0efc91399b38059a28715d2939d35d217d078"),
         ],
         .largeReader: [
+            Mark(bytes: 1_107_410_592, samples: "87ae3ca9abca67700ed4361d94ab62d9ff05ccfaa65b74a1b9e51c0b9e47c9c0"),
         ],
     ]
 
@@ -88,6 +90,8 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
     static let wholeFile: [MeasuredModel: String] = [
         .larger: "80fc2f5aed900fa28cf31223b2054f245d59a90dace99f30e67978bd7a5b6849",
         .small: "40e934d11af44ee92b8c4033a7cfdea013cb6d8f8599a616de6b2d1f7c94fb68",
+        .largeReader: "cf483bbe0b17daf937654164fe9c4863a0ad3732e8797371dd122aab0950317b",
+        .reader: "86c91aeb96540500a9268923b9a529c1ef9b28372119b47c4b62c60510276bdd",
     ]
 
     static let sampleCount = 64
