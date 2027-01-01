@@ -36,7 +36,8 @@ extension GrammarGuard {
         case wordForm
         /// "writ" -> "write": a word of its own becomes another one.
         case otherWord
-        /// "now" -> "not", "he" -> "she", "nto" -> "not": one of the two says who, how many, which way or no.
+        /// "now" -> "not", "he" -> "she", "nto" -> "not": one of the two says who, how many, which way or no. (Not "yuo" ->
+        /// "you": what was typed says nothing that could be turned round.)
         case meaningTurner
         /// "want go" -> "want to go".
         case wordAdded
@@ -334,8 +335,8 @@ extension GrammarGuard {
     }
 
     private static func replaced(_ i: Int, _ j: Int, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
-        let from = context.a[i], to = context.b[j]
-        let changeClass = changeClass(i, j, context)
+        let from = context.a[i], to = context.b[j], isAContraction = contractionMeant(by: from) == to.lower
+        let changeClass = isAContraction ? .apostrophe : changeClass(i, j, context)
         // "bu tI" -> "but I": the writer's own letters with the space in its place. And in "d Iid" -> "I did" and "buI t" ->
         // "but I" the capital belongs to the word I
         let isOnlyMoved = isTheSpaceMoved(i, j, context), isOfTheWordI = hasTheCapitalOfTheWordI(i, j, context)
@@ -346,7 +347,10 @@ extension GrammarGuard {
             from: from.core.isEmpty ? from.text : from.core, to: to.core.isEmpty ? to.text : word, word: word, changeClass: changeClass,
             reach: context.reaches[i], confidence: confidence.ofWords(j...j), reason: reasons[changeClass] ?? .sure
         )
-        if !isOnlyMoved, !isOfTheWordI, let reason = shield(i, becoming: [to.lower], context) {
+        if isAContraction {
+            // It looks like a code, and is one only where a machine is spoken to
+            wish.refused = context.commands.contains(i) ? .protected : nil
+        } else if !isOnlyMoved, !isOfTheWordI, let reason = shield(i, becoming: [to.lower], context) {
             wish.refused = reason
         } else if changeClass == .punctuation {
             wish.refused = .punctuation
@@ -361,6 +365,14 @@ extension GrammarGuard {
 
     static func isTheSpaceMoved(_ i: Int, _ j: Int, _ context: Context) -> Bool {
         isTheSpaceMoved(behind: i, j, context) || isTheSpaceMoved(behind: i - 1, j - 1, context)
+    }
+
+    /// "can;t", "it;s", "didn\u{B4}t": the key beside the apostrophe, or an accent in its place. The contraction that was meant.
+    static func contractionMeant(by token: Token) -> String? {
+        let data = GrammarGuardData.self, marks = token.lower.filter(data.typedForAnApostrophe.contains)
+        guard marks.count == 1, let mark = marks.first else { return nil }
+        let word = token.lower.replacingOccurrences(of: String(mark), with: "'")
+        return data.writtenOut[word] != nil || data.contractionsWithoutApostrophe[without("'", in: word)] == word ? word : nil
     }
 
     /// "bu tI" and "but I", "o nMonday" and "on Monday": letter for letter the same, capitals included. The apostrophe may
@@ -615,10 +627,22 @@ extension GrammarGuard {
 
     // MARK: Which class
 
-    /// By the place it stands in as well: what may be a name is no misspelt word. "Tarnow is late".
+    /// By the place it stands in as well: what may be a name or a letter meant as one is no misspelt word. "Tarnow is late",
+    /// "plan o is ready".
     static func changeClass(_ i: Int, _ j: Int, _ context: Context) -> ChangeClass {
         let found = changeClass(from: context.a[i], to: context.b[j].lower)
-        return found == .unknownToKnown && mayBeANameAtTheStart(i, becoming: context.b[j].lower, context) ? .otherWord : found
+        guard found == .unknownToKnown else { return found }
+        return mayBeANameAtTheStart(i, becoming: context.b[j].lower, context) || isALetterMeantAsOne(i, context) ? .otherWord : found
+    }
+
+    /// "plan o", "type o or b", "n = 5", "from n to 9": beside what has a letter for a name, another letter, a number or a sign.
+    private static func isALetterMeantAsOne(_ i: Int, _ context: Context) -> Bool {
+        let a = context.a
+        guard a[i].core.count == 1 else { return false }
+        if !a[i].lead.isEmpty || GrammarGuardData.namedByALetter.contains(context.wordBack(i)) { return true }
+        return ((i - 2)...(i + 2)).contains { k in
+            k != i && a.indices.contains(k) && (a[k].core.isEmpty || a[k].core.contains(where: \.isNumber) || a[k].core.count == 1 && !["a", "i"].contains(a[k].lower))
+        }
     }
 
     static func changeClass(from token: Token, to proposed: String) -> ChangeClass {
@@ -633,6 +657,10 @@ extension GrammarGuard {
         let isKnown = isAWordOfItsOwn(token)
         // (first, because "is" and "are", "do" and "does" say the same thing of one and of many)
         if isKnown, !Inflection.relations(from: typed, to: proposed).isEmpty { return .wordForm }
+        // "yuo" is "you", and "o" a piece of "of": neither says anything that could be turned round. A "no" and a number have
+        // to be certain all the same: "nto" may be "to" as well
+        let isNoWord = !isKnown && !turnsTheMeaning(typed) || data.noWordsAtAll.contains(typed)
+        if isNoWord, !saysNo(proposed), data.valueOfANumber[proposed] == nil { return .unknownToKnown }
         if turnsTheMeaning(typed) || turnsTheMeaning(proposed) { return .meaningTurner }
         return isKnown ? .otherWord : .unknownToKnown
     }
@@ -801,7 +829,7 @@ extension GrammarGuard {
         if isShiftHeldTooLong(context.a[i]), word == context.a[i].core {
             return [word.lowercased(), capitalisingFirstLetter(word.lowercased())].contains(wanted) ? .capital : .refused
         }
-        guard !context.isProtected(context.a[i]) || isShiftHeldTooLong(context.a[i]) else { return .refused }
+        guard !context.isProtected(context.a[i]) || isShiftHeldTooLong(context.a[i]) || contractionMeant(by: context.a[i]) != nil else { return .refused }
         let start = context.sentenceStart(of: i)
         let opens = (start..<i).allSatisfy(context.gone.contains) && !(start...i).contains(where: added.contains)
         // (a name keeps its own: "Mark is late" -> "So Mark is late")

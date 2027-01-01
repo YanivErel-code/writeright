@@ -89,7 +89,7 @@ extension GrammarGuard {
             }
             let typed = context.a[i], proposed = context.b[j]
             guard typed.lower != proposed.lower else { continue }
-            let isHisOwn = isTheSpaceMoved(i, j, context) || hasTheCapitalOfTheWordI(i, j, context)
+            let isHisOwn = isTheSpaceMoved(i, j, context) || hasTheCapitalOfTheWordI(i, j, context) || contractionMeant(by: typed) == proposed.lower
             let reach = isHisOwn ? .sameWord : reach(from: typed.lower, to: proposed.lower)
             context.reaches[i] = reach
             guard reach != .sameWord, reach != .oneSlip, isMisspelt(i, j, context), context.suggestionListsLeft > 0 else { continue }

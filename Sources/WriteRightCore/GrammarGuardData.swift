@@ -509,6 +509,9 @@ enum GrammarGuardData {
         "wouldve": "would've", "shouldve": "should've", "mightve": "might've",
     ]
 
+    /// What people type for an apostrophe: the key beside it, and an accent of its own.
+    static let typedForAnApostrophe: Set<Character> = [";", "\u{B4}"]
+
     /// Of these, the ones that are a word of their own without the apostrophe ("well", "shell",
     /// "id"). They become the contraction only where a clause opens and a verb follows.
     static let contractionsThatAreWords: Set<String> = [
@@ -635,6 +638,16 @@ enum GrammarGuardData {
         "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "thirtieth",
         "nor", "neither", "nobody", "nothing", "nowhere", "hardly", "barely",
         "its", "mine", "who", "whom", "whose", "myself", "yourself", "himself", "herself", "itself", "ourselves", "yourselves", "themselves",
+    ]
+
+    /// Pieces of "of", "in", "it", "is", "you" that the spell checker takes for words: it knows every letter, and many a pair of
+    /// letters (a unit, initials, French). Not the letters people type on purpose: "u", "r", "k", "y", "x", "c", "b".
+    static let noWordsAtAll: Set<String> = ["f", "l", "n", "o", "s", "t", "fo", "jn", "jt", "ni", "od", "ot", "ou", "pf"]
+    /// What has a letter for a name: "plan n".
+    static let namedByALetter: Set<String> = [
+        "appendix", "block", "building", "chapter", "class", "column", "drive", "exhibit", "figure", "gate", "grade", "group", "item", "key", "letter", "level",
+        "line", "model", "number", "option", "part", "plan", "platform", "point", "room", "row", "section", "size", "step", "table", "team", "terminal", "type",
+        "unit", "value", "variable", "version", "vitamin",
     ]
 
     /// The small words of the grammar that a model may add or leave out when it is sure of it. No word that

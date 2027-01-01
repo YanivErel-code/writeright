@@ -237,4 +237,58 @@ final class GrammarGuardReachTests: XCTestCase {
         XCTAssertEqual(lists(typed, reply), most)
         XCTAssertEqual(review(typed, reply).text, typed, "what nobody was asked about stays")
     }
+
+    // MARK: Small gaps
+
+    /// The key beside the apostrophe, and the accent that looks like one.
+    func testAnotherMarkTypedForTheApostrophe() {
+        for (typed, right) in [
+            ("I can;t come", "I can't come"), ("it;s late and I;m tired", "it's late and I'm tired"), ("Don;t wait for me", "Don't wait for me"),
+            ("I CAN;T COME", "I CAN'T COME"), ("we didn\u{B4}t see it", "we didn't see it"), ("well, (that;s all)", "well, (that's all)"),
+            ("don;t wiat for me", "Don't wait for me."),
+        ] {
+            XCTAssertEqual(review(typed, right).text, right)
+        }
+        let limit = standard[.apostrophe]
+        XCTAssertEqual(review("I can;t come", "I can't come", ["can't": limit + 0.001]).changes.map(\.changeClass), [.apostrophe])
+        XCTAssertEqual(review("I can;t come", "I can't come", ["can't": limit - 0.001]).text, "I can;t come")
+        assertStays([
+            // the model wrote something else, and it is no contraction
+            ("I can;t come", "I can come"), ("I can;t come", "I cannot come"), ("we;ll see", "well see"), ("we ate;then we left", "we ate then we left"),
+            ("set a;b here", "set a'b here"), ("the lamp;s here", "the lamp's here"),
+            // a machine is spoken to
+            ("run ls;cd first", "run ls'cd first"), ("grep -v can;t notes.txt", "grep -v can't notes.txt"),
+        ])
+    }
+
+    /// What is no word by itself says nothing that could be turned round. A "no" and a number have to be certain all the same.
+    func testAPieceOfASmallWordIsAMisspeltWord() {
+        func classes(_ typed: String, _ right: String) -> [Class?] { review(typed, right).changes.map(\.changeClass) }
+        for (typed, right, word) in [
+            ("a cup o tea", "a cup of tea", "of"), ("we sat n the sun", "we sat in the sun", "in"), ("can ou open the box", "can you open the box", "you"),
+            ("can yuo open the box", "can you open the box", "you"), ("we left tehm there", "we left them there", "them"),
+        ] {
+            XCTAssertEqual(classes(typed, right), [.unknownToKnown], typed)
+            XCTAssertEqual(review(typed, right, [word: standard[.unknownToKnown, .oneSlip] + 0.001]).text, right)
+        }
+        for (typed, reply) in [
+            ("the lamp is nto red", "the lamp is not red"), ("we have fuor lamps", "we have four lamps"), ("we left wihtout them", "we left without them"), ("can u open the box", "can you open the box"),
+        ] {
+            XCTAssertEqual(classes(typed, reply), [.meaningTurner], typed)
+            XCTAssertEqual(review(typed, reply, of: standard[.meaningTurner] - 0.01).text, typed)
+        }
+        assertStays([("we couldnt come", "we could come")])
+    }
+
+    /// A letter may be meant as one.
+    func testALetterThatIsANameOrANumberIsNoPiece() {
+        for (typed, reply) in [
+            ("plan o is ready", "plan on is ready"), ("let n = 5 here", "let in = 5 here"), ("count from n to 9", "count from in to 9"), ("press s or t now", "press is or t now"),
+            ("the letter \"n\" is missing", "the letter \"in\" is missing"),
+        ] {
+            let result = review(typed, reply, of: standard[.otherWord] - 0.01)
+            XCTAssertEqual(result.text, typed)
+            XCTAssertEqual(result.changes.map(\.changeClass), [.otherWord], typed)
+        }
+    }
 }
