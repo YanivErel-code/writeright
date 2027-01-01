@@ -10,7 +10,7 @@ public enum GrammarEngineMode: String, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .localGGUF:
-            return "WriteRight model (about 44 ms)"
+            return "WriteRight model"
         case .appleIntelligence:
             return "Apple Intelligence (built in, 0 MB)"
         }

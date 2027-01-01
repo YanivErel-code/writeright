@@ -1,12 +1,12 @@
-# The model
+# The models
 
-WriteRight comes with one language model, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf` (TO FILL IN MB). It does two things, both on your Mac: it writes the corrected form of a sentence, and it tells the instant typo fixer which of several words fits the sentence so far and whether an unusual word was meant as it was typed.
+WriteRight comes with one language model, `writeright-qwen3-0.6b-gec-Q4_K_M.gguf` (TO FILL IN MB), and offers a second one for download, `writeright-qwen3-1.7b-gec-Q4_K_M.gguf` (TO FILL IN MB), which finds more mistakes and takes longer. One of them is in use at a time. It does two things, both on your Mac: it writes the corrected form of a sentence, and it tells the instant typo fixer which of several words fits the sentence so far and whether an unusual word was meant as it was typed.
 
 ## What it is
 
-[Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B), an open model with 0.6 billion parameters by Alibaba Cloud, trained further for WriteRight and made smaller (GGUF, Q4_K_M). It is not the original. Licence: Apache License 2.0, in [`licenses/QWEN3_LICENSE.txt`](licenses/QWEN3_LICENSE.txt).
+[Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) and [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B), open models with 0.6 and 1.7 billion parameters by Alibaba Cloud, trained further for WriteRight and made smaller (GGUF, Q4_K_M). They are not the originals. Licence: Apache License 2.0, in [`licenses/QWEN3_LICENSE.txt`](licenses/QWEN3_LICENSE.txt).
 
-It is asked in one way only: the text to be corrected is the whole message, without instructions. Of a longer text every paragraph, and every line of a list, is a message of its own; code between fences (three backticks) is not sent. The answer is the corrected text, and with it how likely each piece of it was. WriteRight uses that to decide about every change (see **What a suggestion may change** in the [README](README.md#what-a-suggestion-may-change)). It was trained for nothing else and is of no use as a chat model.
+Both are asked in one way only: the text to be corrected is the whole message, without instructions. Of a longer text every paragraph, and every line of a list, is a message of its own; code between fences (three backticks) is not sent. The answer is the corrected text, and with it how likely each piece of it was. WriteRight uses that to decide about every change (see **What a suggestion may change** in the [README](README.md#what-a-suggestion-may-change)). They were trained for nothing else and are of no use as chat models.
 
 ## What it was trained on
 
@@ -18,15 +18,17 @@ It is asked in one way only: the text to be corrected is the whole message, with
 | Sentences from the web with mistakes put in (C4_200M) | TO FILL IN | CC BY 4.0 (the mistakes), ODC-BY (the text) |
 | Sentences written for WriteRight | TO FILL IN | this repository's |
 
-**The BEA-2019 texts are for non-commercial use.** WriteRight is free, and they are used on that ground. Whoever wants to use this model or a version of it commercially has to take that into account.
+The rows are those of the 0.6B. Those of the 1.7B: TO FILL IN.
+
+**The BEA-2019 texts are for non-commercial use.** WriteRight is free, and they are used on that ground. Whoever wants to use these models or a version of them commercially has to take that into account.
 
 From the chat lines everything that holds an address, a telephone number or a mail address was left out, with conversations marked as toxic or redacted. Nothing typed in WriteRight is in the training: the app sends nothing to anybody.
 
 ## How good it is
 
-On texts kept aside from the training, through the whole app: TO FILL IN (the table is in the [README](README.md#features)).
+On texts kept aside from the training, through the whole app: TO FILL IN with the 0.6B, TO FILL IN with the 1.7B (the table is in the [README](README.md#features)).
 
-What it does not do: it corrects English only, it leaves commas and style to you, and it misses mistakes. A small model can be sure and wrong; the check in the app stops much of that and not all.
+What they do not do: they correct English only, they leave commas and style to you, and they miss mistakes. A small model can be sure and wrong; the check in the app stops much of that and not all.
 
 ## The earlier models
 

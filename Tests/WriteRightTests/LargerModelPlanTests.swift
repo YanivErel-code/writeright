@@ -279,4 +279,22 @@ final class LargerModelPlanTests: XCTestCase {
         XCTAssertTrue(manager.contains("liteModel: DownloadableModelSpec = LargerModelPlan.current.liteModel,"))
         for code in [settings, app, manager] { XCTAssertFalse(code.contains("ModelDownloader.largerModel")) }
     }
+
+    /// The papers say which of the two comes inside the app. When the switch is turned these sentences have to be turned with
+    /// it.
+    func testThePapersNameTheModelInside() throws {
+        let inside = LargerModelPlan.current.modelInside, other: MeasuredModel = inside == .reader ? .largeReader : .reader
+        let name = ModelDownloader.readerName, file = ModelDownloader.readerFilename, base = { name($0).replacingOccurrences(of: "WriteRight Qwen3 ", with: "Qwen3-") }
+        for (paper, sentences) in [
+            ("README.md", [
+                "bundles our own model, **\(name(inside))** (", "running our own model, **\(name(inside))** (", "offers a second one for download, **\(name(other))** (",
+                "a model made from **\(base(inside))**; the one for download is made from **\(base(other))** (",
+            ]),
+            ("MODEL.md", ["comes with one language model, `\(file(inside))` (", "offers a second one for download, `\(file(other))` ("]),
+            ("NOTICE", ["WriteRight.dmg bundles `\(file(inside))`.", "and both apps download `\(file(other))`, from"]),
+        ] {
+            let text = try RepositoryFiles.text(of: paper)
+            for sentence in sentences { XCTAssertTrue(text.contains(sentence), "\(paper): \(sentence)") }
+        }
+    }
 }
