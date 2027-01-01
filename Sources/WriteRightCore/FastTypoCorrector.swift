@@ -512,6 +512,9 @@ public final class FastTypoCorrector {
 
     static func isSettled(_ typed: String, as meant: String) -> Bool { settledMeaning(of: typed) == meant }
 
+    /// The instant typo fixer makes this of it at the next space, and asks nobody.
+    static func isMended(_ typed: String, as meant: String) -> Bool { safeSlips[typed] == meant }
+
     public static let preservedAcronyms: Set<String> = [
         "AI", "UI", "UX", "OS", "IP", "ID", "OK", "PR", "QA", "CI", "CD", "DB", "VM", "IO", "TV", "PC",
         "US", "UK", "EU", "UN", "NY", "LA", "SF", "CA", "TX", "FL", "IL",

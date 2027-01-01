@@ -304,6 +304,23 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         }
     }
 
+    /// The trial model was 0.49 sure of the "on" in the Playground's sample, and the instant typo fixer makes it without asking.
+    ///
+    /// Fails without: the class of a slip of the hand-made table.
+    func testASlipOfTheHandMadeTableIsAPlainTypo() {
+        for (typed, reply, word) in [("we left it omn the table", "we left it on the table", "on"), ("we saw oyu there", "we saw you there", "you")] {
+            XCTAssertEqual(review(typed, reply, [word: 0.49]).changes.map(\.changeClass), [.unknownToKnown])
+            XCTAssertEqual(offer(typed, reply, [word: 0.49]), reply)
+            XCTAssertEqual(offer(typed, reply, [word: 0.3]), typed)
+        }
+        XCTAssertEqual(offer(PlaygroundSamples.typos, PlaygroundSamples.typosCorrected, ["on": 0.49]), PlaygroundSamples.typosCorrected)
+        // Not for a "not", and not for a slip that is not in the table, or another word than the table's
+        for (typed, reply, word) in [("I am nto sure", "I am not sure", "not"), ("we left it onm the table", "we left it on the table", "on"), ("we left it omn the table", "we left it in the table", "in")] {
+            XCTAssertEqual(review(typed, reply, [word: 0.49]).changes.map(\.changeClass), [.meaningTurner])
+            XCTAssertEqual(offer(typed, reply, [word: 0.49]), typed)
+        }
+    }
+
     /// The sentence begins with another word now, and only one of the two has the capital.
     func testAWordAddedAtTheStartOfASentence() {
         XCTAssertEqual(offer("Is raining in the valley.", "It is raining in the valley."), "It is raining in the valley.")

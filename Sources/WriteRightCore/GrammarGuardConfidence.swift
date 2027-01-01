@@ -594,7 +594,10 @@ extension GrammarGuard {
         let isKnown = isAWordOfItsOwn(token)
         // (first, because "is" and "are", "do" and "does" say the same thing of one and of many)
         if isKnown, !Inflection.relations(from: typed, to: proposed).isEmpty { return .wordForm }
-        if turnsTheMeaning(typed) || turnsTheMeaning(proposed) { return .meaningTurner }
+        if turnsTheMeaning(typed) || turnsTheMeaning(proposed) {
+            // "omn" is "on" and "oyu" is "you": no other word was meant. (A "not" always has to be certain.)
+            return !isKnown && !saysNo(proposed) && FastTypoCorrector.isMended(typed, as: proposed) ? .unknownToKnown : .meaningTurner
+        }
         return isKnown ? .otherWord : .unknownToKnown
     }
 
