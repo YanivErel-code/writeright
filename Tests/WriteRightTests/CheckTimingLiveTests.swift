@@ -166,6 +166,8 @@ final class CheckTimingLiveTests: XCTestCase {
     }
 
     /// The word that is finished next must find the model free. The question about it has 80 ms.
+    /// Any key gives a check up, and a word has one letter and its space at least: its question comes no
+    /// sooner than one key later. Two keys of a fast writer are some 60 ms apart.
     ///
     /// Fails without: a reply that is asked for word by word. `LocalGrammarLLM` asks for it in one
     /// piece, and the server went on with a request that was cancelled.
@@ -188,6 +190,7 @@ final class CheckTimingLiveTests: XCTestCase {
                 let request = Task.detached { try await ask() }
                 try await Task.sleep(for: .milliseconds(wait))
                 request.cancel()
+                try await Task.sleep(for: .milliseconds(60))
                 slowest = max(slowest, question())
                 _ = await request.result
                 try await Task.sleep(for: .milliseconds(400))
