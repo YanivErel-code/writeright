@@ -215,7 +215,7 @@ final class WordBeforeAMarkTests: XCTestCase {
         typist.type("we leave tommorow, ")
         let keys = try XCTUnwrap(typist.lastKeys), one = LiveFix(word: keys.back, meant: keys.typed)
         XCTAssertEqual(one.keys, LiveFix(word: "tommorow", meant: "tomorrow").keys + 2)
-        XCTAssertLessThanOrEqual(one.keys, SecondLook.mostKeysInATerminal)
+        XCTAssertTrue(one.isTypedSoonEnough(at: .oneByOne(inPieces: false)))
     }
 
     /// The app's own part, which a test cannot load (see `OverlayCallsTests`).

@@ -47,6 +47,10 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The check of the sentence that is typed or clicked into: when it asks, and when it shows.
     private let sentenceCheck = SentenceCheck()
     private let answers = SentenceAnswers()
+    /// What of the answer is sure goes in without a key press.
+    private let byItself = SentenceByItself()
+    /// A paste, an undo or an arrow key changed the line, and nobody knows how: nothing of it is fixed by itself. Until the next line.
+    private var lineWasEdited = false
     /// How fast the person goes on after a word.
     private var rhythm = WritingRhythm()
     private var appObserver: NSObjectProtocol?
@@ -349,6 +353,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         buffer.startSomewhere(appBundleId: frontmostBundleId)
         replacer.terminal.forget()
         lastAutoCorrection = nil
+        anotherTextBegins()
         giveUpCheck()
         floatingPill.hideAll()
         wakeAccessibilityIfChecking(app)
@@ -399,6 +404,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         buffer.startSomewhere(appBundleId: activeBundleId)
         replacer.terminal.forget()
         lastAutoCorrection = nil
+        anotherTextBegins()
         giveUpCheck()
         floatingPill.hideAll()
         if settings.isEnabled && settings.floatingGrammarPill && !settings.isAppIgnored(activeBundleId) {
@@ -459,6 +465,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         } else {
             rhythm.interrupted()
         }
+        // The question about the sentence goes on below the letters of the next word. A key that may have a question of its own ends it.
+        if mayAct || effect == .leavesText { byItself.giveUp() }
 
         // 1. Global hotkey: Option+Shift+Space (Fix Now / Apply active suggestion)
         if mayAct && keyCode == 49 && hasAlt && hasShift && !hasCmd && !hasCtrl {
@@ -500,6 +508,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             }
             lastAutoCorrection = nil
             giveUpCheck()
+            // (Saving and copying change nothing)
+            if hasCtrl || keyCode != 1 && keyCode != 8 { lineWasEdited = true }
             floatingPill.hideAll()
             // After Cmd+V paste or Cmd+Z undo in a regular app, re-check the field cleanly
             if hasCmd && (keyCode == 9 || keyCode == 6) {
@@ -512,6 +522,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         if Self.navigationKeyCodes.contains(keyCode) || keyCode == 117 {
             invalidateTypedText(in: activeBundleId)
             lastAutoCorrection = nil
+            lineWasEdited = true
             if !buffer.isTerminalApp {
                 inspectFocusedField(.afterMove, preferAXField: true)
             }
@@ -520,19 +531,28 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
         // Return (36) or Enter (76), and plain Tab (48) below
         if keyCode == 36 || keyCode == 76 {
+            let latest = DispatchTime.now() + SentenceByItself.longestHoldAtReturn
+            let inTerminal = buffer.isTerminalApp, line = buffer.text
+            var span: LiveFix?
             if mayAct && settings.liveTypoAutoCorrect {
-                let inTerminal = buffer.isTerminalApp
                 switch correctionBeforeReturn(in: activeBundleId) {
-                case .fix(let span):
-                    guard let keys = replacer.keys(replacing: span.original, with: span.replacement, inTerminal: inTerminal, beforeReturn: true)
-                    else { break }
-                    // Return itself goes on behind these, and the keys pressed since behind it.
-                    return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: inTerminal), thenEvent: true)) { [self] in
-                        noteLiveFix(span, delimiter: "", in: activeBundleId)
-                        lineEnded()
-                    }
+                case .fix(let fix): span = fix
                 case .heldBack(let reason): noteSkip(reason)
                 case .nothingToFix: break
+                }
+            }
+            let sentence = mayAct ? sentenceFixBeforeReturn(after: span, in: activeBundleId, before: latest) : nil
+            if let whole = sentence?.whole ?? span,
+               let keys = replacer.keys(replacing: whole.original, with: whole.replacement, inTerminal: inTerminal, beforeReturn: true)
+            {
+                // Return itself goes on behind these, and the keys pressed since behind it.
+                return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: inTerminal), thenEvent: true)) { [self] in
+                    if let span { noteLiveFix(span, delimiter: "", in: activeBundleId) }
+                    if let sentence {
+                        noteSentenceFix(sentence.fix, delimiter: "", in: activeBundleId)
+                        byItself.noteChangedByReturn(line)
+                    }
+                    lineEnded()
                 }
             }
             lineEnded()
@@ -566,8 +586,16 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: buffer.isTerminalApp), thenEvent: false)) { [self] in
                     correctedBundleId = activeBundleId
                     lastAutoCorrection = nil
-                    learner.noteUndo(original: last.originalWord, replacement: last.correctedWord, buffer: buffer)
                     let toDrop = last.correctedWord.count + last.delimiter.count
+                    if let fix = last.ofTheSentence {
+                        // It stays as it was typed from now on
+                        byItself.noteTakenBack(fix)
+                        var before = buffer
+                        before.replaceTrailingWord(oldLength: toDrop, with: fix.keys.word, delimiter: fix.keys.behind)
+                        learner.noteSentenceUndo(fix, buffer: before)
+                    } else {
+                        learner.noteUndo(original: last.originalWord, replacement: last.correctedWord, buffer: buffer)
+                    }
                     buffer.replaceTrailingWord(oldLength: toDrop, with: last.originalWord, delimiter: last.delimiter)
                     // In place of the check that was scheduled with the fix. This one leaves the word
                     // alone that is being put back (`wordsJustPutBack`): what it is, the next key says.
@@ -624,7 +652,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 }
             }
             let inTerminal = buffer.isTerminalApp
-            if let span = liveSpan,
+            // One change for a key: what is sure of the sentence waits for the next word if this one was mended.
+            let sentenceFix = mayAct && liveSpan == nil && (typed == " " || !inTerminal) ? sentenceFixBetweenWords(in: activeBundleId) : nil
+            if let span = liveSpan ?? sentenceFix?.keys,
                let keys = replacer.keys(replacing: span.original, with: span.replacement, inTerminal: inTerminal)
             {
                 // The delimiter is not typed again: the key itself goes on behind these.
@@ -634,19 +664,27 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                         correctedWord: span.meant,
                         delimiter: span.behind + typed,
                         timestamp: Date(),
-                        appBundleId: activeBundleId
+                        appBundleId: activeBundleId,
+                        ofTheSentence: sentenceFix
                     )
-                    noteLiveFix(span, delimiter: typed, in: activeBundleId)
+                    if let sentenceFix {
+                        learner.noteSentenceFix(sentenceFix, buffer: buffer)
+                        noteSentenceFix(sentenceFix, delimiter: typed, in: activeBundleId)
+                    } else {
+                        noteLiveFix(span, delimiter: typed, in: activeBundleId)
+                    }
                     // The person's next key waits for these.
                     rhythm.interrupted()
                     let typingTime = keys.reduce(0) { $0 + $1.pauseAfter }
                     inspectFocusedField(pace(afterTyping: typed).later(by: typingTime), preferAXField: !inTerminal)
+                    askAboutTheSentence(after: typed)
                 }
             }
 
             lastAutoCorrection = nil
             buffer.append(typed)
             inspectFocusedField(pace(afterTyping: typed), preferAXField: !buffer.isTerminalApp)
+            askAboutTheSentence(after: typed)
             return .pass
         }
 
@@ -658,8 +696,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         return .pass
     }
 
-    /// The keys of an instant fix are on their way: the record of what was typed follows, and the history.
-    private func noteLiveFix(_ span: LiveFix, delimiter: String, in bundleId: String) {
+    /// The keys of a fix are on their way: the record of what was typed follows, and the history.
+    private func noteLiveFix(_ span: LiveFix, delimiter: String, in bundleId: String, kind: CorrectionKind = .liveTypo) {
         correctedBundleId = bundleId
         if buffer.text.hasSuffix(span.original) {
             buffer.replaceTrailingWord(oldLength: span.original.count, with: span.replacement, delimiter: delimiter)
@@ -669,11 +707,13 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             buffer.reset(appBundleId: bundleId)
             buffer.append(span.replacement + delimiter)
         }
-        recordCorrection(original: span.word, corrected: span.meant, kind: .liveTypo, appName: frontmostAppName)
+        recordCorrection(original: span.word, corrected: span.meant, kind: kind, appName: frontmostAppName)
     }
 
     /// Return or Enter goes on: a line was sent, or a new one begins. Delete behind it takes nothing back.
     private func lineEnded() {
+        byItself.lineEnded()
+        lineWasEdited = false
         buffer.submitLine()
         corrector.resetCapsLockStreak()
         lastAutoCorrection = nil
@@ -828,7 +868,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         secondLook.flatMap {
             learner.secondLook(
                 in: text, buffer: last.typed, marks: last.marks, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
-                before: latest, onScreen: onScreen, beforeReturn: beforeReturn
+                before: latest, pace: replacer.keyPace(inTerminal: buffer.isTerminalApp), onScreen: onScreen, beforeReturn: beforeReturn
             )
         }
     }
@@ -968,6 +1008,149 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         return (result, mayGetBetter)
     }
 
+    // MARK: Fixes of the sentence that go in by themselves (`SentenceByItself`)
+
+    /// The limits of the model that is in use. Nil: nothing goes in by itself.
+    private var sureFixes: SureFixes? {
+        guard settings.fixesGrammarAsYouType, settings.floatingGrammarPill, llamaManager.isServing, !llamaManager.isUsingAppleIntelligence else { return nil }
+        return llamaManager.measuredModel?.sureFixes
+    }
+
+    /// Another field, or another place in this one.
+    private func anotherTextBegins() {
+        lineWasEdited = false
+        byItself.forget()
+    }
+
+    /// The places where the instant fixes leave words alone, and every line that was changed in another way than by typing on at its end.
+    private func mayFixTheSentence(in bundleId: String, guardsCommands: Bool) -> Bool {
+        inputSource.isPlainKeyboardLayout && !buffer.lineTainted && !lineWasEdited && placeLeftAlone(in: bundleId, guardsCommands: guardsCommands) == nil
+    }
+
+    /// Some time has gone by since the key: whether the same line is still being typed, with nothing since but letters of the next word.
+    private func isStillTyping(behind asked: String, in bundleId: String) -> Bool {
+        buffer.appBundleId == bundleId && buffer.text.hasPrefix(asked) && NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId
+            && settings.isEnabled && !settings.isAppIgnored(bundleId) && !IsSecureEventInputEnabled()
+    }
+
+    /// What stands in front of the caret, where that may be changed: by the same proof as for an instant fix (`liveCorrection`), and only
+    /// where nothing follows on the line. `isWhole`: it begins where the field does.
+    private func textToFix(beforeReturn: Bool = false) -> (text: String, isWhole: Bool)? {
+        let typed = buffer.text
+        if buffer.isTerminalApp {
+            // (Whether the first word is the end of another one: `SentenceByItself.fix` leaves that one alone)
+            return terminalDisplaysTypedLine(typed) ? (typed, true) : nil
+        }
+        let caret = AccessibilityContext.caretContext(maxUTF16Length: 800, looksForAList: beforeReturn)
+        guard caret.kind == .editableText, !caret.offersAList, let text = caret.textBeforeCaret.map(SentenceByItself.plain),
+              !AccessibilityContext.lineGoesOnBehindTheCaret()
+        else { return nil }
+        return (text, caret.reachesFieldStart)
+    }
+
+    /// The word is finished, and the key goes on: asks about the sentence, and puts in what is sure of the answer.
+    private func askAboutTheSentence(after typed: String) {
+        let bundleId = buffer.appBundleId, asked = buffer.text
+        guard sureFixes != nil, typed == " " || !buffer.isTerminalApp,
+              mayFixTheSentence(in: bundleId, guardsCommands: settings.smartTerminalCommandGuard)
+        else { return }
+        let justPutBack = learner.wordsJustPutBack(in: buffer)
+        byItself.wordEnded(
+            read: { [weak self] in
+                guard let self, self.isStillTyping(behind: asked, in: bundleId), let front = self.textToFix() else { return nil }
+                // Letters of the next word may be there already
+                let since = self.buffer.text.dropFirst(asked.count)
+                guard front.text.hasSuffix(since) else { return nil }
+                return SentenceByItself.sentence(atTheEndOf: String(front.text.dropLast(since.count)), typed: asked, isWhole: front.isWhole)
+            },
+            ask: { [weak self] in try await self?.proofreadText($0, leavingAlone: justPutBack, isTypingCheck: true) },
+            answered: { [weak self] in self?.putTheSentenceRight(ifStillAt: asked, in: bundleId) }
+        )
+    }
+
+    /// The answer is there. If no letter has been typed since, now is the moment with the least to take back; if one has, it is the end of
+    /// that word.
+    private func putTheSentenceRight(ifStillAt asked: String, in bundleId: String) {
+        guard let limits = sureFixes, byItself.hasAFix(limits), buffer.text == asked, let keyTap else { return }
+        keyTap.whileKeysWait { [weak self] in
+            guard let self, self.isStillTyping(behind: asked, in: bundleId), self.buffer.text == asked,
+                  let fix = self.sentenceFixBetweenWords(in: bundleId)
+            else { return }
+            let inTerminal = self.buffer.isTerminalApp
+            guard let keys = self.replacer.keys(replacing: fix.keys.original, with: fix.keys.replacement, inTerminal: inTerminal),
+                  self.replacer.send(keys, self.replacer.pace(inTerminal: inTerminal))
+            else { return }
+            self.lastAutoCorrection = LastAutoCorrection(
+                originalWord: fix.keys.word, correctedWord: fix.keys.meant, delimiter: fix.keys.behind,
+                timestamp: Date(), appBundleId: bundleId, ofTheSentence: fix
+            )
+            self.learner.noteSentenceFix(fix, buffer: self.buffer)
+            self.noteSentenceFix(fix, delimiter: "", in: bundleId)
+            // (no key was pressed that took the signs of the old words off the screen)
+            self.floatingPill.hideOverlaysOnly()
+            let typingTime = keys.reduce(0) { $0 + $1.pauseAfter }
+            self.inspectFocusedField(self.pace(afterTyping: " ").later(by: typingTime), preferAXField: !inTerminal)
+        }
+    }
+
+    private func noteSentenceFix(_ fix: SentenceByItself.Fix, delimiter: String, in bundleId: String) {
+        noteLiveFix(fix.keys, delimiter: delimiter, in: bundleId, kind: .grammarFix)
+        byItself.noteMade(fix)
+    }
+
+    private func sentenceFixBetweenWords(in bundleId: String) -> SentenceByItself.Fix? {
+        guard let limits = sureFixes, byItself.hasAFix(limits),
+              mayFixTheSentence(in: bundleId, guardsCommands: settings.smartTerminalCommandGuard), let front = textToFix()
+        else { return nil }
+        return sentenceFix(in: front.text, typed: buffer, limits: limits, at: .betweenWords)
+    }
+
+    private func sentenceFix(in text: String, typed: KeystrokeBuffer, limits: SureFixes, at moment: SentenceByItself.Moment) -> SentenceByItself.Fix? {
+        byItself.fix(
+            in: text, buffer: typed, limits: limits, at: moment, pace: replacer.keyPace(inTerminal: typed.isTerminalApp),
+            cameBack: { [learner] in learner.cameBack($0, after: $1, in: typed.appBundleId) }
+        )
+    }
+
+    /// The last moment: what is sure of the whole line. The model is asked about it and waited for, but not beyond `latest`. A line that
+    /// reads as a command stays in a terminal whatever the setting says.
+    /// - Parameter span: the fix of the last word, which goes in first.
+    /// - Returns: the fix, and both as one.
+    private func sentenceFixBeforeReturn(
+        after span: LiveFix?, in bundleId: String, before latest: DispatchTime
+    ) -> (fix: SentenceByItself.Fix, whole: LiveFix)? {
+        guard let limits = sureFixes, buffer.wordCount > 1, mayFixTheSentence(in: bundleId, guardsCommands: true),
+              let front = textToFix(beforeReturn: true), span == nil || front.text.hasSuffix(span!.original)
+        else { return nil }
+        var text = front.text, typed = buffer
+        if let span {
+            text = String(text.dropLast(span.original.count)) + span.replacement
+            typed.replaceTrailingWord(oldLength: span.original.count, with: span.replacement, delimiter: "")
+        }
+        guard let sentence = SentenceByItself.sentence(atTheEndOf: text, typed: typed.text, isWhole: front.isWhole),
+              let conditions = try? answerConditions(leavingAlone: [])
+        else { return nil }
+        if let known = answers.known(sentence, under: conditions) {
+            byItself.remember(known, about: sentence)
+        } else {
+            giveUpCheck()
+            let port = llamaManager.port, localModel = self.localModel
+            byItself.askBeforeReturn(about: sentence, before: latest) { text in
+                try await GrammarProofreader.suggestion(
+                    for: text, engine: conditions.engine, personalDictionary: conditions.personalDictionary, typoFixer: { $0 },
+                    ask: { sent, withExamples in
+                        try await localModel.reply(
+                            to: sent, port: port, apiKey: conditions.serverKey, includeFewShot: withExamples, plainly: conditions.engine.asksPlainly
+                        )
+                    }
+                )
+            }
+        }
+        guard let fix = sentenceFix(in: text, typed: typed, limits: limits, at: .beforeReturn) else { return nil }
+        let whole = span.map { LiveFix.both($0, fix.keys, in: front.text) } ?? fix.keys
+        return SentenceByItself.isShortEnough(whole, at: replacer.keyPace(inTerminal: buffer.isTerminalApp), .beforeReturn) ? (fix, whole) : nil
+    }
+
     /// Nothing of the check under way is shown any more, its request is cancelled, and the model is
     /// free for the next question.
     func giveUpCheck() {
@@ -983,6 +1166,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The last answers hold sentences somebody wrote. Nothing of them stays once checking is off.
     private func forgetAnswers() {
         answers.forget()
+        byItself.forget()
         rememberingJudge?.forget()
         corrector.forgetLastSentence()
     }

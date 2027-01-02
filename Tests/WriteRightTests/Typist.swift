@@ -19,6 +19,18 @@ final class Typist {
     /// Asked about words that were left, when there is one.
     var secondLook: SecondLook?
     private(set) var buffer: KeystrokeBuffer
+    /// Puts in what is sure of the sentence, when there is somebody to ask (`sentences`).
+    let byItself = SentenceByItself()
+    /// What the check of the sentence answers. Nil: there is none.
+    var sentences: ((String) -> GrammarCheckResult?)?
+    var limits = SureFixes(limits: Dictionary(uniqueKeysWithValues: GrammarGuard.ChangeClass.allCases.map { ($0, .init(0.9, 0.9, 0.9, beforeReturn: 0.9)) }))
+    /// So many letters of the next word are typed before the answer comes.
+    var lettersUntilTheAnswer = 0
+    /// What the check was asked about.
+    private(set) var asked: [String] = []
+    private var openQuestion: (typed: String, letters: Int)?
+    private var lineWasEdited = false
+    private var lastSentenceFix: SentenceByItself.Fix?
     /// The text in front of the caret.
     var field = ""
     /// The messages shown to the person.
@@ -29,6 +41,9 @@ final class Typist {
     var terminalShowsItsText = true
     /// What such a terminal shows when `field` was typed there. (As a rule just that.)
     var screen: (_ typed: String) -> String = { $0 }
+    /// How fast the program in such a terminal takes keys.
+    var pace = KeyPace.oneByOne(inPieces: false)
+    private var keyPace: KeyPace { buffer.isTerminalApp ? pace : .app }
     /// The field offers a list to choose from (`AccessibilityContext.CaretContext.offersAList`).
     var offersAList = false
     /// False for a field of one line, where no capital is wanted at the start.
@@ -121,12 +136,14 @@ final class Typist {
     func click(caretAfter text: String? = nil) {
         buffer.reset(appBundleId: app)
         lastFix = nil
+        anotherTextBegins()
         if let text { field = text }
     }
 
     /// Another app comes to the front with the mouse: no key is seen for it.
     func switchApp(to other: String, field text: String = "") {
         app = other
+        anotherTextBegins()
         field = text
     }
 
@@ -156,6 +173,9 @@ final class Typist {
         }
         learner.noteKey(key, buffer: buffer, now: now)
 
+        // Only a letter leaves the question about the sentence standing
+        if keyCode != 0 || command || control || Self.delimiters.contains(typed ?? "") { openQuestion = nil }
+
         if keyCode == 53 { return } // Escape is passed through; the last fix is not forgotten
 
         if command || control {
@@ -169,12 +189,14 @@ final class Typist {
                 buffer.reset(appBundleId: app)
             }
             lastFix = nil
+            lineWasEdited = true
             return
         }
 
         if Self.navigationKeys.contains(keyCode) || keyCode == 117 {
             invalidateTypedText()
             lastFix = nil
+            lineWasEdited = true
             return
         }
 
@@ -182,9 +204,19 @@ final class Typist {
             if keyCode == 48 {
                 if buffer.isTerminalApp { buffer.invalidateLine() } else { buffer.reset(appBundleId: app) }
             } else {
-                if settings.liveTypoAutoCorrect, let fix = correctionBeforeReturn() {
-                    make(fix, delimiter: "")
+                let line = buffer.text
+                let span = settings.liveTypoAutoCorrect ? correctionBeforeReturn() : nil
+                let sentence = sentenceFixBeforeReturn(after: span)
+                if let whole = sentence?.whole ?? span {
+                    if let span { make(span, delimiter: "") }
+                    if let sentence {
+                        make(sentence.fix.keys, delimiter: "")
+                        byItself.noteChangedByReturn(line)
+                    }
+                    lastKeys = (whole.original, whole.replacement)
                 }
+                byItself.lineEnded()
+                lineWasEdited = false
                 buffer.submitLine()
             }
             corrector.resetCapsLockStreak()
@@ -196,8 +228,16 @@ final class Typist {
             if let last = lastFix, last.app == app, now.timeIntervalSince(last.time) < 4.0 {
                 // Right after a fix: the typed word comes back.
                 lastFix = nil
-                learner.noteUndo(original: last.original, replacement: last.corrected, buffer: buffer, now: now)
                 let toDrop = last.corrected.count + last.delimiter.count
+                if let fix = lastSentenceFix {
+                    lastSentenceFix = nil
+                    byItself.noteTakenBack(fix)
+                    var before = buffer
+                    before.replaceTrailingWord(oldLength: toDrop, with: fix.keys.word, delimiter: fix.keys.behind)
+                    learner.noteSentenceUndo(fix, buffer: before, now: now)
+                } else {
+                    learner.noteUndo(original: last.original, replacement: last.corrected, buffer: buffer, now: now)
+                }
                 buffer.replaceTrailingWord(oldLength: toDrop, with: last.original, delimiter: last.delimiter)
                 field.removeLast(min(toDrop, field.count))
                 field += last.original + last.delimiter
@@ -240,12 +280,97 @@ final class Typist {
                 return
             }
             lastFix = (fix.word, fix.meant, fix.behind + typed, now, app)
+            lastSentenceFix = nil
             make(fix, delimiter: typed)
+            askAboutTheSentence(after: typed)
+            return
+        }
+        if Self.delimiters.contains(typed), typed == " " || !buffer.isTerminalApp, let fix = sentenceFixBetweenWords() {
+            note(fix, delimiter: typed)
+            askAboutTheSentence(after: typed)
             return
         }
         lastFix = nil
         buffer.append(typed)
         field += typed
+        if Self.delimiters.contains(typed) {
+            askAboutTheSentence(after: typed)
+        } else if let question = openQuestion {
+            openQuestion = (question.typed, question.letters - 1)
+            if question.letters <= 1 { theAnswerComes() }
+        }
+    }
+
+    // MARK: - The sentence, as in `EventTapController`
+
+    private func anotherTextBegins() {
+        lineWasEdited = false
+        openQuestion = nil
+        byItself.forget()
+    }
+
+    private func mayFixTheSentence(guardsCommands: Bool) -> Bool {
+        sentences != nil && settings.fixesGrammarAsYouType && settings.floatingGrammarPill && plainKeyboardLayout && !buffer.lineTainted && !lineWasEdited
+            && buffer.commandGuardReason(guardEnabled: guardsCommands) == nil && (settings.autoCorrectInCodeEditors || !AppSettings.isCodeEditor(app))
+    }
+
+    private func textToFix() -> String? {
+        guard buffer.isTerminalApp else { return String(field.suffix(800)) }
+        if case .open = terminalGate(buffer.text) { return buffer.text }
+        return nil
+    }
+
+    private func askAboutTheSentence(after typed: String) {
+        guard typed == " " || !buffer.isTerminalApp, mayFixTheSentence(guardsCommands: settings.smartTerminalCommandGuard) else { return }
+        openQuestion = (buffer.text, lettersUntilTheAnswer)
+        if lettersUntilTheAnswer == 0 { theAnswerComes() }
+    }
+
+    private func theAnswerComes() {
+        guard let question = openQuestion, let front = textToFix() else { return }
+        openQuestion = nil
+        let since = buffer.text.dropFirst(question.typed.count)
+        guard front.hasSuffix(since),
+              let text = SentenceByItself.sentence(atTheEndOf: String(front.dropLast(since.count)), typed: question.typed, isWhole: front.count < 800),
+              SentenceByItself.isASentence(text)
+        else { return }
+        asked.append(text)
+        byItself.remember(sentences?(text), about: text)
+        if since.isEmpty, let fix = sentenceFixBetweenWords() { note(fix, delimiter: "") }
+    }
+
+    private func sentenceFixBetweenWords() -> SentenceByItself.Fix? {
+        guard byItself.hasAFix(limits), mayFixTheSentence(guardsCommands: settings.smartTerminalCommandGuard), let text = textToFix() else { return nil }
+        return sentenceFix(in: text, typed: buffer, at: .betweenWords)
+    }
+
+    private func sentenceFix(in text: String, typed: KeystrokeBuffer, at moment: SentenceByItself.Moment) -> SentenceByItself.Fix? {
+        byItself.fix(in: text, buffer: typed, limits: limits, at: moment, pace: keyPace, cameBack: { learner.cameBack($0, after: $1, in: app) })
+    }
+
+    private func note(_ fix: SentenceByItself.Fix, delimiter: String) {
+        lastFix = (fix.keys.word, fix.keys.meant, fix.keys.behind + delimiter, now, app)
+        lastSentenceFix = fix
+        learner.noteSentenceFix(fix, buffer: buffer, now: now)
+        make(fix.keys, delimiter: delimiter)
+        byItself.noteMade(fix)
+    }
+
+    private func sentenceFixBeforeReturn(after span: LiveFix?) -> (fix: SentenceByItself.Fix, whole: LiveFix)? {
+        guard !offersAList, buffer.wordCount > 1, mayFixTheSentence(guardsCommands: true), let front = textToFix() else { return nil }
+        var text = front, typed = buffer
+        if let span {
+            text = String(text.dropLast(span.original.count)) + span.replacement
+            typed.replaceTrailingWord(oldLength: span.original.count, with: span.replacement, delimiter: "")
+        }
+        guard let sentence = SentenceByItself.sentence(atTheEndOf: text, typed: typed.text, isWhole: front.count < 800) else { return nil }
+        if SentenceByItself.isASentence(sentence) {
+            asked.append(sentence)
+            byItself.remember(sentences?(sentence), about: sentence)
+        }
+        guard let fix = sentenceFix(in: text, typed: typed, at: .beforeReturn) else { return nil }
+        let whole = span.map { LiveFix.both($0, fix.keys, in: front) } ?? fix.keys
+        return SentenceByItself.isShortEnough(whole, at: keyPace, .beforeReturn) ? (fix, whole) : nil
     }
 
     /// `EventTapController.noteLiveFix`, and the keys of the fix.
@@ -348,7 +473,7 @@ final class Typist {
         secondLook.flatMap {
             learner.secondLook(
                 in: text, buffer: last.typed, marks: last.marks, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
-                before: .now() + 60, onScreen: buffer.isTerminalApp && terminalShowsItsText ? screen(field) : nil, beforeReturn: beforeReturn, now: now
+                before: .now() + 60, pace: keyPace, onScreen: buffer.isTerminalApp && terminalShowsItsText ? screen(field) : nil, beforeReturn: beforeReturn, now: now
             )
         }
     }

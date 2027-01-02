@@ -76,6 +76,17 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
         }
     }
 
+    /// How sure a reader has to be of a change that goes in without being asked. Nil for the models nothing was fitted for: their
+    /// suggestions stay suggestions.
+    public var sureFixes: SureFixes? {
+        switch self {
+        // WITH ANOTHER FILE: fit the table again, as SureFixes.swift says.
+        case .largeReader: return .largeReader
+        case .compactReader: return .compactReader
+        case .reader, .larger, .small: return nil
+        }
+    }
+
     /// How it is asked about single words, and from which lead on it is believed: each has margins of its own. Nil for
     /// the one that was never measured for it.
     var wordAsking: WordAsking? {

@@ -10,6 +10,8 @@ public struct LastAutoCorrection {
     public let delimiter: String
     public let timestamp: Date
     public let appBundleId: String
+    /// Set when it was no instant fix but one of the sentence.
+    var ofTheSentence: SentenceByItself.Fix?
 }
 
 public final class TextReplacer {
@@ -29,10 +31,11 @@ public final class TextReplacer {
     /// Who reads what is typed in the terminal in front. Looked at with every key that may be corrected at.
     var terminal = TerminalProgram()
 
+    /// How fast the program that is typed in takes keys.
+    func keyPace(inTerminal: Bool) -> KeyPace { inTerminal ? terminal.pace() : .app }
+
     /// The pause between two keys, WriteRight's own and those of the person that waited behind them.
-    func pace(inTerminal: Bool) -> TimeInterval {
-        inTerminal ? terminal.pace().betweenKeys : 0
-    }
+    func pace(inTerminal: Bool) -> TimeInterval { keyPace(inTerminal: inTerminal).betweenKeys }
 
     /// The keys that turn `old`, right before the cursor, into `new`; nil when macOS cannot make
     /// every one of them.
@@ -45,7 +48,7 @@ public final class TextReplacer {
     private var layoutKeys: [Character: LayoutKey] { KeyboardLayoutKeyCodes.typingKeys() }
 
     private func ownKeys(_ keys: [CorrectionKey], inTerminal: Bool, beforeReturn: Bool = false) -> [OwnKey]? {
-        let timed = CorrectionKeys.timed(keys, at: inTerminal ? terminal.pace() : .app, beforeReturn: beforeReturn)
+        let timed = CorrectionKeys.timed(keys, at: keyPace(inTerminal: inTerminal), beforeReturn: beforeReturn)
         let own = timed.compactMap {
             ownKey(
                 keyCode: $0.key.keyCode,

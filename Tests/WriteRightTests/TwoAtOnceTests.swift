@@ -83,4 +83,152 @@ final class TwoAtOnceTests: XCTestCase {
         typist.type("therre so? yes ")
         XCTAssertEqual(typist.field, "have you met those therre so? Yes ")
     }
+
+    // MARK: A fix of the sentence by itself, and what the person put back
+
+    /// - Parameter makes: what the check of the sentence makes of a word, whatever stands around it.
+    private func sentences(_ makes: [String: String]) -> (String) -> GrammarCheckResult? {
+        { text in
+            SentenceByItselfTests.answer(text, text.split(separator: " ", omittingEmptySubsequences: false).map { makes[String($0)] ?? String($0) }.joined(separator: " "))
+        }
+    }
+
+    /// Fails without: `cameBack` in `SentenceByItself.fix`.
+    func testAWordPutBackStaysInTheSentenceToo() throws {
+        for app in ["com.example.chat", terminal] {
+            // Taken back with Delete, or typed again in its place
+            for isTypedAgain in [false, true] {
+                let (typist, _) = try typist(app: app, sure: ["therre": "there"])
+                typist.sentences = sentences(["therre": "there", "it": "is"])
+                typist.type("So the key was therre ")
+                XCTAssertEqual(typist.field, "So the key was there ")
+                if isTypedAgain {
+                    typist.type("a")
+                    typist.delete("re a".count)
+                    typist.type("rre ")
+                } else {
+                    typist.delete()
+                }
+                typist.type("but it not on the hook ")
+                XCTAssertEqual(typist.field, "So the key was therre but is not on the hook ", "\(app) \(isTypedAgain)")
+                typist.pressReturn()
+                XCTAssertEqual(typist.lastLine, "So the key was therre but is not on the hook ")
+            }
+        }
+    }
+
+    /// Fails without: `remember` in `noteSentenceFix` and in `noteSentenceUndo`.
+    func testWhatWasPutBackInTheSentenceStaysForTheFixOfAWordToo() throws {
+        for isTypedAgain in [false, true] {
+            let (typist, _) = try typist(makes: ["compnies": "companies"])
+            typist.sentences = sentences(["compnies": "companies"])
+            typist.secondLook = nil
+            typist.type("So we met compnies ")
+            XCTAssertEqual(typist.fixes, ["compnies>companies"])
+            if isTypedAgain {
+                typist.type("a")
+                typist.delete("anies a".count)
+                typist.type("nies ")
+            } else {
+                typist.delete()
+            }
+            let reader = Reader()
+            reader.makes = ["compnies": "companies"]
+            typist.secondLook = SecondLook(reader: reader, pauseAfterFailure: 0)
+            typist.type("there and here ")
+            typist.pressReturn()
+            XCTAssertEqual(typist.lastLine, "So we met compnies there and here ", "\(isTypedAgain)")
+        }
+    }
+
+    /// A line with the same slip, typed a second time after the first was sent, is a new one.
+    func testTheNextLineIsANewOne() throws {
+        let (typist, _) = try typist()
+        typist.sentences = sentences(["it": "is"])
+        for _ in 0..<2 {
+            typist.type("So the key it not here ")
+            typist.pressReturn()
+            XCTAssertEqual(typist.lastLine, "So the key is not here ")
+        }
+    }
+
+    /// The sentence changes two words in front of one that was fixed and put back. It is known in its new place, and after Delete in its old one.
+    ///
+    /// Fails without: `wordInFrontChanged` in `noteSentenceFix`, `wordInFrontCameBack` in `noteSentenceUndo`.
+    func testThePlacesOfTheWordsBehindGoAlong() throws {
+        for isTakenBack in [false, true] {
+            let (typist, _) = try typist(sure: ["therre": "there"])
+            typist.type("So them keys it now therre ")
+            typist.sentences = sentences(["them": "the", "it": "are"])
+            typist.type("or ")
+            XCTAssertEqual(typist.field, "So the keys are now there or ")
+            if isTakenBack { typist.delete() } else { typist.wait(5) }
+            typist.sentences = nil
+            typist.delete("re or ".count)
+            typist.type("rre ok ")
+            XCTAssertEqual(typist.field, isTakenBack ? "So them keys it now therre ok " : "So the keys are now therre ok ")
+        }
+    }
+
+    // MARK: A program in a terminal that takes the keys at once, and one that takes one at a time
+
+    /// Fails without: `pace` in `SentenceByItself.isShortEnough` and in `WordLearner.secondLook`.
+    func testWhatFitsIntoTheTime() throws {
+        for (pace, goesIn) in [(KeyPace.together(beforeReturn: 0), true), (.oneByOne(inPieces: true), true), (.oneByOne(inPieces: false), false)] {
+            let (typist, _) = try typist(app: terminal)
+            typist.pace = pace
+            typist.type("So the key it not hanging")
+            typist.sentences = sentences(["it": "is"])
+            typist.type(" ")
+            XCTAssertEqual(typist.fixes, goesIn ? ["it>is"] : [], "\(pace)")
+
+            let (another, _) = try self.typist(app: terminal, makes: ["compnies": "companies"])
+            another.pace = pace
+            another.type("we met the compnies everywhere ")
+            XCTAssertEqual(another.fixes, goesIn ? ["compnies>companies"] : [], "\(pace)")
+        }
+    }
+
+    // MARK: The same word at the same moment
+
+    /// The word fix and the second look come first. What the sentence says to the same word is then an answer about an older text.
+    func testTheWordComesFirst() throws {
+        for app in ["com.example.chat", terminal] {
+            let (typist, _) = try typist(app: app, makes: ["compnies": "companies"])
+            typist.pace = .together(beforeReturn: 0)
+            typist.lettersUntilTheAnswer = 2
+            typist.type("So it met compnies")
+            typist.sentences = sentences(["compnies": "companions", "it": "is"])
+            typist.type(" ")
+            XCTAssertEqual(typist.fixes, [], "the answer is not there yet")
+            typist.type("here ")
+            XCTAssertEqual(typist.fixes, ["compnies>companies"], "one change for a key")
+            typist.type("now ")
+            XCTAssertEqual(typist.field, "So is met companies here now ", app)
+            XCTAssertEqual(typist.buffer.text, typist.field)
+        }
+    }
+
+    /// Return with all three waiting: the last word, the one in front of it, and what is certain in the sentence.
+    func testReturnWithAllThree() throws {
+        for (app, mark) in [("com.example.chat", ""), (terminal, ""), (terminal, "?")] {
+            // The last word is fixed: nothing looks at the one in front again, and the sentence goes in with it
+            let (typist, _) = try typist(app: app, sure: ["therre": "there"], makes: ["thos": "those"])
+            typist.pace = .together(beforeReturn: 0)
+            typist.sentences = sentences(["it": "is"])
+            typist.limits = SureFixes(limits: [.meaningTurner: .init(2, 2, 2, beforeReturn: 0.9)])
+            typist.type("So it met thos therre\(mark)")
+            typist.pressReturn(sendsTheMessage: true)
+            XCTAssertEqual(typist.lastLine, "So is met thos there\(mark)", app)
+
+            let (another, _) = try self.typist(app: app, makes: ["thos": "those"])
+            another.pace = .together(beforeReturn: 0)
+            another.sentences = sentences(["it": "is"])
+            another.limits = typist.limits
+            another.type("So it met thos there\(mark)")
+            another.pressReturn(sendsTheMessage: true)
+            XCTAssertEqual(another.lastLine, "So is met those there\(mark)", app)
+            XCTAssertEqual(another.buffer.text, "")
+        }
+    }
 }

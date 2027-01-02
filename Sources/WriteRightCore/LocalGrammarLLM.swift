@@ -4,11 +4,15 @@ public struct GrammarCheckResult: Equatable, Sendable {
     public let original: String
     public let corrected: String
     public let latencyMs: Int
+    /// Every change the model wanted and what was decided about it, from a model that says how sure it was; empty for any other.
+    /// Those that may go in by themselves are found here (`SentencePiece`).
+    public let changes: [GrammarGuard.Change]
 
-    public init(original: String, corrected: String, latencyMs: Int) {
+    public init(original: String, corrected: String, latencyMs: Int, changes: [GrammarGuard.Change] = []) {
         self.original = original
         self.corrected = corrected
         self.latencyMs = latencyMs
+        self.changes = changes
     }
 }
 

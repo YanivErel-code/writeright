@@ -455,6 +455,7 @@ public final class AppSettings: ObservableObject {
     private enum Keys {
         static let isEnabled = "wr.isEnabled"
         static let liveTypoAutoCorrect = "wr.liveTypoAutoCorrect"
+        static let fixesGrammarAsYouType = "wr.fixesGrammarAsYouType"
         static let floatingGrammarPill = "wr.floatingGrammarPill"
         static let smartTerminalCommandGuard = "wr.smartTerminalCommandGuard"
         static let engineMode = "wr.engineMode"
@@ -480,6 +481,11 @@ public final class AppSettings: ObservableObject {
 
     @Published public var liveTypoAutoCorrect: Bool {
         didSet { defaults.set(liveTypoAutoCorrect, forKey: Keys.liveTypoAutoCorrect) }
+    }
+
+    /// What is sure of a suggestion goes in without being asked (`SentenceByItself`).
+    @Published public var fixesGrammarAsYouType: Bool {
+        didSet { defaults.set(fixesGrammarAsYouType, forKey: Keys.fixesGrammarAsYouType) }
     }
 
     @Published public var floatingGrammarPill: Bool {
@@ -579,6 +585,7 @@ public final class AppSettings: ObservableObject {
         hasAModelInside = Self.bundledModelPath(in: resources) != nil
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
         self.liveTypoAutoCorrect = defaults.object(forKey: Keys.liveTypoAutoCorrect) as? Bool ?? true
+        self.fixesGrammarAsYouType = defaults.object(forKey: Keys.fixesGrammarAsYouType) as? Bool ?? SentenceByItself.isOnAtFirst
         self.floatingGrammarPill = defaults.object(forKey: Keys.floatingGrammarPill) as? Bool ?? true
         self.smartTerminalCommandGuard = defaults.object(forKey: Keys.smartTerminalCommandGuard) as? Bool ?? true
         let rawMode = defaults.string(forKey: Keys.engineMode) ?? GrammarEngineMode.localGGUF.rawValue

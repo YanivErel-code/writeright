@@ -99,6 +99,11 @@ public final class SentenceAnswers {
         return found.answer
     }
 
+    /// The answer that is known, which may be that there is nothing to suggest; nil when there is none.
+    public func known(_ text: String, under conditions: Conditions) -> GrammarCheckResult?? {
+        memory.answer(to: text, under: conditions)
+    }
+
     public func forget() {
         memory.forget()
     }

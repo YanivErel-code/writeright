@@ -32,7 +32,7 @@ public enum WordBeforeReturn {
     }
 
     /// A word people use, with or without a mark at its edge. No name, no number, no path.
-    private static func isOrdinary(_ token: String) -> Bool {
+    static func isOrdinary(_ token: String) -> Bool {
         let word = token.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").trimmingCharacters(in: marks)
         guard !word.isEmpty, word.unicodeScalars.allSatisfy({ (97...122).contains($0.value) || $0 == "'" }) else { return false }
         return KeystrokeBuffer.proseWords.contains(word) || WordLists.shared.isInUse(word)

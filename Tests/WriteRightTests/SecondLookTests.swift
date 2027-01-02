@@ -96,7 +96,7 @@ final class SecondLookTests: XCTestCase {
         }
     }
 
-    /// In a terminal every key takes its time. Fails without: `mostKeysInATerminal`.
+    /// In a terminal every key takes its time. Fails without: `isTypedSoonEnough`.
     func testInATerminalOnlyAShortWayBack() throws {
         for (app, field) in [("com.example.chat", "We met the companies everywhere "), (terminal, "We met the compnies everywhere ")] {
             let (typist, _) = try typist(app: app, ["We met the compnies everywhere": " companies everywhere"])
@@ -121,6 +121,15 @@ final class SecondLookTests: XCTestCase {
             XCTAssertEqual(typist.corrector.wordsLeft(in: "We met \(name) there"), [], name)
         }
         XCTAssertEqual(typist.corrector.wordsLeft(in: "We met the compnies there").map(\.typed), ["compnies"])
+    }
+
+    /// "set foo_bar to nul" became "null". Fails without: `isANameFromCode` in `wordsLeft`.
+    func testNextToANameFromCodeAnUnknownWordStays() throws {
+        let corrector = try typist([:]).0.corrector
+        for (line, isLeft) in [("set foo_bar to compnies there", true), ("the compnies in max_2 are", true), ("we _really_ met compnies there", false), ("a _ b compnies there", false)] {
+            XCTAssertEqual(corrector.wordsLeft(in: line).isEmpty, isLeft, line)
+        }
+        XCTAssertFalse(corrector.wordsLeft(in: "set foo_bar to one\nwe met compnies there").isEmpty, "another line")
     }
 
     /// Fails without: the test of what was typed just now, and of the word that may have begun before a click.
@@ -232,7 +241,7 @@ final class SecondLookTests: XCTestCase {
             "} ?? secondLook(in: allowed.text, upTo: last, onScreen: allowed.onScreen, before: latest)",
             "?? secondLook(in: allowed.text, upTo: last, onScreen: allowed.onScreen, before: latest, beforeReturn: true)",
             "in: typedText, personalDictionary: settings.personalDictionary, inTerminal: buffer.isTerminalApp",
-            "before: latest, onScreen: onScreen, beforeReturn: beforeReturn",
+            "before: latest, pace: replacer.keyPace(inTerminal: buffer.isTerminalApp), onScreen: onScreen, beforeReturn: beforeReturn",
             "return .open((text: typedText, fieldStartCapital: false, onScreen: onScreen, offersAList: false))",
         ] { XCTAssertTrue(app.contains(line), line) }
         XCTAssertEqual(app.components(separatedBy: "let latest = DispatchTime.now() + SecondLook.longestHold").count, 3)

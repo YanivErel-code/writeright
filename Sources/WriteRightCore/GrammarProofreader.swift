@@ -150,15 +150,19 @@ public enum GrammarProofreader {
         }
         /// The second one for a model that said how sure it was of every word of `proposal`. How sure it has to be is another
         /// matter for each `reader` (`MeasuredModel.thresholds`).
-        public var offerByConfidence: @Sendable (
+        public var reviewByConfidence: @Sendable (
             _ original: String, _ proposal: String, _ personalDictionary: Set<String>, _ confidence: ReplyConfidence, _ reader: MeasuredModel
-        ) -> String = { original, proposal, personalDictionary, confidence, reader in
-            guard let thresholds = reader.thresholds else { return original }
+        ) -> GrammarGuard.Review = { original, proposal, personalDictionary, confidence, reader in
+            guard let thresholds = reader.thresholds else { return GrammarGuard.Review(text: original, changes: []) }
             return GrammarGuard.review(
                 original: original, proposed: proposal, personalDictionary: personalDictionary, latitude: .byConfidence, dictionaryQuestions: nil,
                 confidence: confidence, thresholds: thresholds
-            ).text
+            )
         }
+        /// In its place, for a test or a tool that answers with a text and nothing else.
+        public var offerByConfidence: (@Sendable (
+            _ original: String, _ proposal: String, _ personalDictionary: Set<String>, _ confidence: ReplyConfidence, _ reader: MeasuredModel
+        ) -> String)?
 
         public init(
             worthSending: @escaping @Sendable (String, Set<String>) -> Bool,
@@ -316,9 +320,12 @@ public enum GrammarProofreader {
             replies.append((part.gap, reply))
         }
         guard hasAnswer, let confidence = ReplyConfidence(parts: replies) else { return nil }
-        let offered = await offTheCallersActor { gate.offerByConfidence(original, confidence.text, personalDictionary, confidence, reader) }
-        guard offered != original else { return nil }
-        return GrammarCheckResult(original: original, corrected: offered, latencyMs: latencyMs)
+        let review = await offTheCallersActor {
+            gate.offerByConfidence.map { GrammarGuard.Review(text: $0(original, confidence.text, personalDictionary, confidence, reader), changes: []) }
+                ?? gate.reviewByConfidence(original, confidence.text, personalDictionary, confidence, reader)
+        }
+        guard review.text != original else { return nil }
+        return GrammarCheckResult(original: original, corrected: review.text, latencyMs: latencyMs, changes: review.changes)
     }
 
     /// What to tell somebody who asked for a check when there is nothing to offer. "No mistakes" is

@@ -327,8 +327,9 @@ final class TerminalProgramTests: XCTestCase {
         ] { XCTAssertTrue(try XCTUnwrap(RepositoryFiles.part(of: app, from: start, to: end), start).contains("replacer.terminal.forget()"), start) }
         let replacer = try RepositoryFiles.code(of: "Sources/WriteRight/TextReplacer.swift")
         for line in [
-            "inTerminal ? terminal.pace().betweenKeys : 0",
-            "CorrectionKeys.timed(keys, at: inTerminal ? terminal.pace() : .app, beforeReturn: beforeReturn)",
+            "func keyPace(inTerminal: Bool) -> KeyPace { inTerminal ? terminal.pace() : .app }",
+            "func pace(inTerminal: Bool) -> TimeInterval { keyPace(inTerminal: inTerminal).betweenKeys }",
+            "CorrectionKeys.timed(keys, at: keyPace(inTerminal: inTerminal), beforeReturn: beforeReturn)",
             "pauseAfter: $0.pauseAfter,", "returnAfter: $0.returnAfter\n",
             "OwnKey(KeyTap.OwnKey(down: down, up: up), pauseAfter: pauseAfter, returnAfter: returnAfter)",
             "OwnKey(key, pauseAfter: last.pauseAfter, returnAfter: last.returnAfter)",

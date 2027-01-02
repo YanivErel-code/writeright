@@ -321,6 +321,16 @@ public enum CorrectionKeys {
         return (1...max(count, 1)).prefix(count).map { beforeReturn && $0 == count ? pauseBeforeReturn : terminalPace }
     }
 
+    /// The longest that is typed by itself at one key. All that the person types next waits behind it. (25 keys one by one in a terminal.)
+    public static let longestTyping: TimeInterval = 0.5
+
+    /// How long it takes until the last of these keys is out, and Return may follow. No time at all where the keys go together.
+    public static func typingTime(back: Int, letters: Int, at pace: KeyPace, beforeReturn: Bool) -> TimeInterval {
+        let inPieces = pace == .oneByOne(inPieces: true) && !beforeReturn
+        let count = back + (inPieces ? (letters + longestPiece - 1) / longestPiece : letters)
+        return pauses(behind: count, inTerminal: pace.betweenKeys > 0, beforeReturn: beforeReturn).reduce(0, +)
+    }
+
     /// A key with the pauses behind it, as in `KeyDelivery.Own`.
     public struct Timed: Equatable, Sendable {
         public let key: CorrectionKey

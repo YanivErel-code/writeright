@@ -53,8 +53,6 @@ public final class SecondLook {
     static let wordsBehind = 2
     /// At most this many characters are taken back.
     static let furthestBack = 25
-    /// And in a terminal, where 20 ms lie between two keys, at most this many are pressed: what the person types next waits behind them.
-    static let mostKeysInATerminal = 25
     /// A word with more slips than this in it is not recognised by its letters any more (`Slip.cost`).
     static let mostSlips = 3.0
     /// So long after the key was pressed an answer is waited for, the first look included. That leaves room below the 0.1 seconds from which
@@ -152,6 +150,12 @@ public final class SecondLook {
 
     private static let marks = CharacterSet(charactersIn: ".,!?;:\"")
 
+    /// "foo_bar".
+    static func isANameFromCode(_ text: some StringProtocol) -> Bool {
+        let parts = text.split(separator: "_", omittingEmptySubsequences: false)
+        return zip(parts, parts.dropFirst()).contains { [$0.last, $1.first].allSatisfy { $0.map { $0.isLetter || $0.isNumber } ?? false } }
+    }
+
     /// Letters and apostrophes: nothing but a word.
     static func isAWord(_ text: some StringProtocol) -> Bool {
         text.contains(where: \.isLetter) && text.unicodeScalars.allSatisfy {
@@ -227,6 +231,10 @@ public struct LiveFix: Equatable, Sendable {
     var back: Int { original.count - inCommon }
     /// How many keys that takes, with those that are typed.
     var keys: Int { back + replacement.count - inCommon }
+    /// Whether they are out soon enough (`CorrectionKeys.longestTyping`), by how fast the program takes them.
+    func isTypedSoonEnough(at pace: KeyPace, beforeReturn: Bool = false) -> Bool {
+        CorrectionKeys.typingTime(back: back, letters: keys - back, at: pace, beforeReturn: beforeReturn) <= CorrectionKeys.longestTyping + 1e-9
+    }
     private var inCommon: Int { zip(word, meant).prefix { $0 == $1 }.count }
 }
 
@@ -240,11 +248,12 @@ extension WordLearner {
     ///   - text: what stands in front of the caret.
     ///   - buffer: what was typed. A word that is not in it was not typed just now.
     ///   - marks: what closed the last word since, in a terminal (`WordBeforeAMark`). Neither `text` nor `buffer` has it; it is typed anew too.
+    ///   - pace: how fast the program takes keys.
     ///   - onScreen: in a terminal, the last of what it shows. Without that nothing is looked at again there: see `standsInOnePiece`.
     ///   - beforeReturn: the line is about to be sent. Then only where the word in front of Return would be fixed as well.
     public func secondLook(
         in text: String, buffer: KeystrokeBuffer, marks: String = "", asking second: SecondLook, for corrector: FastTypoCorrector,
-        personalDictionary: Set<String>, before deadline: DispatchTime, onScreen: String? = nil, beforeReturn: Bool = false, now: Date = Date()
+        personalDictionary: Set<String>, before deadline: DispatchTime, pace: KeyPace, onScreen: String? = nil, beforeReturn: Bool = false, now: Date = Date()
     ) -> LiveFix? {
         guard second.isReady, DispatchTime.now() + SecondLook.shortestQuestion < deadline, !beforeReturn || WordBeforeReturn.mayBeFixed(in: text) else { return nil }
         let inTerminal = buffer.isTerminalApp
@@ -260,7 +269,7 @@ extension WordLearner {
             let find = { () -> (oldLength: Int, original: String, replacement: String)? in
                 guard let meant = second.meant(by: word, before: deadline, isKnown: corrector.isAWordPeopleUse) else { return nil }
                 let found = LiveFix(word: word.typed, meant: meant, behind: word.behind + marks)
-                guard found.back <= SecondLook.furthestBack, !buffer.isTerminalApp || found.keys <= SecondLook.mostKeysInATerminal else { return nil }
+                guard found.back <= SecondLook.furthestBack, found.isTypedSoonEnough(at: pace, beforeReturn: beforeReturn) else { return nil }
                 fix = found
                 return (word.typed.count, word.typed, meant)
             }
@@ -341,6 +350,8 @@ extension FastTypoCorrector {
     ) -> [SecondLook.Word] {
         let line = text[(text.lastIndex(where: \.isNewline).map { text.index(after: $0) } ?? text.startIndex)...]
         let tokens = line.split(separator: " ", omittingEmptySubsequences: false)
+        // "set foo_bar to nul": next to a name from code, a word nobody knows is as a rule one too
+        guard !tokens.contains(where: SecondLook.isANameFromCode) else { return [] }
         return (1...SecondLook.wordsBehind).reversed().compactMap { count in
             guard tokens.count > count, tokens.suffix(count).allSatisfy(SecondLook.isAWord) else { return nil }
             if inTerminal, tokens.dropLast(count + 1).allSatisfy(\.isEmpty) { return nil }

@@ -250,6 +250,8 @@ public struct RejectionMemory {
     private var lineJustEnded: [Fix] = []
     private var nextID = 0
     private var latestFix: Int?
+    /// The number of the last fix of a sentence. All words of one have the same.
+    private var sentenceFix: Int?
     /// The fix whose first following key has not been seen yet.
     private var fixAwaitingFirstKey: Int?
     /// The fix that Delete undid, while the key after it has not been seen yet.
@@ -538,13 +540,18 @@ public struct RejectionMemory {
     /// now on, and its place goes along: typed again there, the word is known as before.
     /// - Parameter text: what stands in front of the caret. Like the buffer, it ends with `fix.original`.
     mutating func wordInFrontChanged(_ fix: LiveFix, in text: String, buffer: KeystrokeBuffer) {
-        guard let latestFix, !fix.behind.isEmpty, text.hasSuffix(fix.original), buffer.text.hasSuffix(fix.original) else { return }
+        if let latestFix { wordInFrontChanged(fix, by: latestFix, in: text, buffer: buffer) }
+    }
+
+    private mutating func wordInFrontChanged(_ fix: LiveFix, by id: Int, in text: String, buffer: KeystrokeBuffer) {
+        guard !fix.behind.isEmpty, text.hasSuffix(fix.original), buffer.text.hasSuffix(fix.original) else { return }
         let end = buffer.text.count - fix.behind.count
         for index in fixes.indices where fixes[index].app == buffer.appBundleId && fixes[index].run == buffer.typingRun {
             let old = fixes[index]
-            guard old.id != latestFix, old.wordStart > end, Self.fingerprint(String(buffer.text.prefix(old.wordStart))) == old.typedFront else { continue }
+            guard old.id != id, old.wordStart > end, Self.fingerprint(String(buffer.text.prefix(old.wordStart))) == old.typedFront else { continue }
             let changed = fix.meant + String(fix.behind.prefix(old.wordStart - end))
-            fixes[index].stoodAt = (latestFix, old.place, old.wordStart, old.typedFront)
+            // (a fix of the sentence may change several words in front of this one)
+            if old.stoodAt?.by != id { fixes[index].stoodAt = (id, old.place, old.wordStart, old.typedFront) }
             fixes[index].place = Self.place(after: text.dropLast(fix.original.count) + changed)
             fixes[index].wordStart += fix.meant.count - fix.word.count
             fixes[index].typedFront = Self.fingerprint(String(buffer.text.dropLast(fix.original.count)) + changed)
@@ -577,12 +584,7 @@ public struct RejectionMemory {
               fixes[index].state == .replaced
         else { return }
         fixes[index].state = .restored
-        for k in fixes.indices {
-            // And the words behind it stand where they stood
-            guard let old = fixes[k].stoodAt, old.by == id else { continue }
-            (fixes[k].place, fixes[k].wordStart, fixes[k].typedFront) = (old.place, old.wordStart, old.typedFront)
-            fixes[k].stoodAt = nil
-        }
+        wordInFrontCameBack(from: id)
         justPutBack = (id, buffer.typingRun)
         // Option-Delete asks for the word to go. The key listener puts the typed word back for it
         // all the same, but that is not the person saying "my word back": nothing waits for the
@@ -591,6 +593,69 @@ public struct RejectionMemory {
         fixes[index].putBackOnRequest = true
         fixes[index].deletedAtOnce = true
         undoAwaitingNextKey = (id, buffer.appBundleId, buffer.typingRun)
+    }
+
+    /// The words behind the one that was changed by the fix `id` stand where they stood before.
+    private mutating func wordInFrontCameBack(from id: Int) {
+        for k in fixes.indices {
+            guard let old = fixes[k].stoodAt, old.by == id else { continue }
+            (fixes[k].place, fixes[k].wordStart, fixes[k].typedFront) = (old.place, old.wordStart, old.typedFront)
+            fixes[k].stoodAt = nil
+        }
+    }
+
+    // MARK: - A fix of the sentence that goes in by itself (`SentenceByItself`)
+
+    /// Whether `word` was changed behind `front` before, by whichever fix. Where it stands there as it was typed, the person has put it back
+    /// or typed it again. (Not if the words in front were typed again too, as in `review`.)
+    func cameBack(_ word: String, after front: String, in app: String) -> Bool {
+        (fixes + lineJustEnded).contains {
+            $0.app == app && $0.original == word && !$0.frontDeleted && $0.place == Self.place(after: front)
+        }
+    }
+
+    /// The fix is about to be made. Its words are remembered like that of an instant fix: typed again there, they are left alone by the instant
+    /// fixer and the second look too. It teaches nothing: they may be words everybody uses. And the places of the words behind it go along.
+    /// - Parameter buffer: as it is before the fix.
+    mutating func noteSentenceFix(_ fix: SentenceByItself.Fix, buffer: KeystrokeBuffer, now: Date) {
+        forgetOld(now: now)
+        guard buffer.text.hasSuffix(fix.keys.original) else { return }
+        nextID += 1
+        var text = fix.front + fix.keys.original, typed = buffer
+        for step in fix.steps {
+            remember(wordsOf: step, in: text, buffer: typed, id: nextID, now: now)
+            wordInFrontChanged(step, by: nextID, in: text, buffer: typed)
+            text = text.dropLast(step.original.count) + step.replacement
+            typed.replaceTrailingWord(oldLength: step.original.count, with: step.replacement, delimiter: "")
+        }
+        sentenceFix = nextID
+    }
+
+    /// Delete took it back right away: everything stands where it stood.
+    /// - Parameter buffer: as it was before the fix.
+    mutating func noteSentenceUndo(_ fix: SentenceByItself.Fix, buffer: KeystrokeBuffer, now: Date) {
+        forgetOld(now: now)
+        guard let id = sentenceFix else { return }
+        sentenceFix = nil
+        wordInFrontCameBack(from: id)
+        fixes.removeAll { $0.id == id }
+        for step in fix.steps { remember(wordsOf: step, in: fix.front + fix.keys.original, buffer: buffer, id: id, now: now) }
+    }
+
+    /// - Parameter text: what stands in front of the caret. Like the buffer, it ends with `step.original`.
+    private mutating func remember(wordsOf step: LiveFix, in text: String, buffer: KeystrokeBuffer, id: Int, now: Date) {
+        let front = String(text.dropLast(step.original.count)), typedFront = String(buffer.text.dropLast(step.original.count))
+        for (word, before) in SentenceByItself.words(of: step.word, behind: "") {
+            let place = Self.place(after: front + before)
+            fixes.removeAll { $0.app == buffer.appBundleId && $0.original == word && $0.place == place }
+            var fix = Fix(
+                id: id, original: word, replacement: step.meant, app: buffer.appBundleId, time: now, place: place, run: buffer.typingRun,
+                wordStart: typedFront.count + before.count, typedFront: Self.fingerprint(typedFront + before), mayBeLearned: false
+            )
+            fix.state = .rejected
+            fixes.append(fix)
+        }
+        if fixes.count > Self.capacity { fixes.removeFirst(fixes.count - Self.capacity) }
     }
 
     // MARK: - Every key
@@ -885,6 +950,7 @@ public struct RejectionMemory {
         fixes.removeAll()
         lineJustEnded = []
         latestFix = nil
+        sentenceFix = nil
         fixAwaitingFirstKey = nil
         undoAwaitingNextKey = nil
         wordEndWatch = nil

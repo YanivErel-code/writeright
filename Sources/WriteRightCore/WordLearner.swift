@@ -121,6 +121,25 @@ public final class WordLearner {
         memory.wordInFrontChanged(fix, in: text, buffer: buffer)
     }
 
+    /// Whether `word` was changed behind `front` before and stands there again as it was typed: what goes in by itself leaves it so.
+    public func cameBack(_ word: String, after front: String, in app: String) -> Bool {
+        memory.cameBack(word, after: front, in: app)
+    }
+
+    /// A sure fix of the sentence is about to be made (`SentenceByItself`). `buffer`: as it is before it.
+    public func noteSentenceFix(_ fix: SentenceByItself.Fix, buffer: KeystrokeBuffer, now: Date = Date()) {
+        memory.noteSentenceFix(fix, buffer: buffer, now: now)
+    }
+
+    /// Delete was pressed right after it. Its words stay there as they were typed, and a word nobody knows counts as with a suggestion that
+    /// is dismissed.
+    /// - Parameter buffer: as it was before the fix.
+    public func noteSentenceUndo(_ fix: SentenceByItself.Fix, buffer: KeystrokeBuffer, now: Date = Date()) {
+        memory.noteSentenceUndo(fix, buffer: buffer, now: now)
+        let front = String(buffer.text.dropLast(fix.keys.original.count))
+        noteDismissal(original: front + fix.keys.word, corrected: front + fix.keys.meant, from: buffer.appBundleId, now: now)
+    }
+
     /// True when the word at the end of `text` stands where the person put it back.
     private func leavesAsPutBack(_ text: String, buffer: KeystrokeBuffer, now: Date) -> Bool {
         guard let review = memory.reviewWordPutBack(in: text, buffer: buffer, now: now) else { return false }

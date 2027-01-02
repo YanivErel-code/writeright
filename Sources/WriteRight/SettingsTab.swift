@@ -59,12 +59,18 @@ struct SettingsTab: View {
                 Text("Auto-fix obvious typos as I type")
                 Text("When you press Space or a punctuation mark. Press Delete right after a fix to undo it; keep typing and WriteRight learns the word.")
             }
+            Toggle(isOn: $settings.fixesGrammarAsYouType) {
+                Text("Fix grammar as I type")
+                Text("What is certain in a sentence is put right while you go on typing, and before Return sends it. Press Delete right after a fix to change it back.")
+            }
+            // It is a part of the suggestions: without them no sentence is read.
+            .disabled(!settings.floatingGrammarPill)
             Toggle(isOn: $settings.autoCorrectInCodeEditors) {
                 Text("Also auto-fix in code editors")
                 Text("Off keeps code untouched in VS Code, Xcode, JetBrains and similar editors.")
             }
-            // Belongs to the switch above and does nothing without it.
-            .disabled(!settings.liveTypoAutoCorrect)
+            // Belongs to the switches above and does nothing without one of them.
+            .disabled(!settings.liveTypoAutoCorrect && !settings.fixesGrammarAsYouType)
             Toggle(isOn: $settings.floatingGrammarPill) {
                 Text("Suggest grammar corrections")
                 Text("After a pause in typing, a sentence with a mistake gets red underlines and a small badge.")
