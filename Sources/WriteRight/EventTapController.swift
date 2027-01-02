@@ -43,6 +43,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     private var keyTap: KeyTap?
     /// The app the last correction was sent to.
     private var correctedBundleId: String?
+    /// Return waits for letters (`returnInIPadApp`). Nobody else types anything then, or lets the keys go: the message would be cut.
+    private var returnIsWaiting = false
     private var permissionTimer: Timer?
     /// The check of the sentence that is typed or clicked into: when it asks, and when it shows.
     private let sentenceCheck = SentenceCheck()
@@ -105,6 +107,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             self.correctedBundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
             return keyTap.send(keys, pace: pace)
         }
+        replacer.holdOn = { [weak self] in self?.keyTap?.holdOn() ?? false }
 
         updateFrontmostApp(NSWorkspace.shared.frontmostApplication)
         // If that is a terminal, nothing is known about the line the person is on (WriteRight may
@@ -249,8 +252,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
     /// "Paused means off": the listener then lets every key go on without a look at it.
     private func tellListenerWhetherPaused() {
-        let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
-        keyTap?.setPaused(!settings.isEnabled || settings.isAppIgnored(front))
+        let front = NSWorkspace.shared.frontmostApplication
+        keyTap?.setPaused(!settings.isEnabled || settings.isAppIgnored(front?.bundleIdentifier))
+        keyTap?.setReturnOvertakes(AccessibilityContext.isMadeForIPad(front))
         if !mayKeepAnswers {
             // First the check: its answer would come after the others are gone.
             giveUpCheck()
@@ -539,27 +543,24 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
         // Return (36) or Enter (76), and plain Tab (48) below
         if keyCode == 36 || keyCode == 76 {
-            let latest = DispatchTime.now() + SentenceByItself.longestHoldAtReturn
-            let inTerminal = buffer.isTerminalApp, line = buffer.text
-            var span: LiveFix?
-            if mayAct && settings.liveTypoAutoCorrect {
-                switch correctionBeforeReturn(in: activeBundleId) {
-                case .fix(let fix): span = fix
-                case .heldBack(let reason): noteSkip(reason)
-                case .nothingToFix: break
+            if mayAct, !buffer.text.isEmpty, AccessibilityContext.isMadeForIPad(NSWorkspace.shared.frontmostApplication) {
+                // There it overtakes the letters in front of it. It waits, with all behind it, until they are in the text.
+                return KeyDecision(answer: .replaceAndHold([], KeyTap.longestHold)) { [self] in
+                    returnIsWaiting = true
+                    Task { @MainActor in
+                        await returnInIPadApp(activeBundleId)
+                        returnIsWaiting = false
+                        keyTap?.release()
+                    }
                 }
             }
-            let sentence = mayAct ? sentenceFixBeforeReturn(after: span, in: activeBundleId, before: latest) : nil
-            if let whole = sentence?.whole ?? span,
-               let keys = replacer.keys(replacing: whole.original, with: whole.replacement, inTerminal: inTerminal, beforeReturn: true)
+            let inTerminal = buffer.isTerminalApp
+            if mayAct, let (fix, noteIt) = fixBeforeReturn(in: activeBundleId),
+               let keys = replacer.keys(replacing: fix.original, with: fix.replacement, inTerminal: inTerminal, beforeReturn: true)
             {
                 // Return itself goes on behind these, and the keys pressed since behind it.
                 return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: inTerminal), thenEvent: true)) { [self] in
-                    if let span { noteLiveFix(span, delimiter: "", in: activeBundleId) }
-                    if let sentence {
-                        noteSentenceFix(sentence.fix, delimiter: "", in: activeBundleId)
-                        byItself.noteChangedByReturn(line)
-                    }
+                    noteIt()
                     lineEnded()
                 }
             }
@@ -722,6 +723,55 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         recordCorrection(original: span.word, corrected: span.meant, kind: kind, appName: frontmostAppName)
     }
 
+    /// What is put right in front of Return, and what is to be done once its keys are on their way.
+    private func fixBeforeReturn(in bundleId: String) -> (fix: LiveFix, noteIt: () -> Void)? {
+        let latest = DispatchTime.now() + SentenceByItself.longestHoldAtReturn, line = buffer.text
+        var span: LiveFix?
+        if settings.liveTypoAutoCorrect {
+            switch correctionBeforeReturn(in: bundleId) {
+            case .fix(let fix): span = fix
+            case .heldBack(let reason): noteSkip(reason)
+            case .nothingToFix: break
+            }
+        }
+        let sentence = sentenceFixBeforeReturn(after: span, in: bundleId, before: latest)
+        guard let whole = sentence?.whole ?? span else { return nil }
+        return (whole, { [self] in
+            if let span { noteLiveFix(span, delimiter: "", in: bundleId) }
+            guard let sentence else { return }
+            noteSentenceFix(sentence.fix, delimiter: "", in: bundleId)
+            byItself.noteChangedByReturn(line)
+        })
+    }
+
+    /// Return in an app that was made for the iPad, while it waits in front of every key behind it: first for the letters that are still
+    /// on their way, then for those of its own fix.
+    private func returnInIPadApp(_ bundleId: String) async {
+        guard let keyTap else { return }
+        let holdOn = { keyTap.holdOn() }
+        if let letters = ReturnInIPadApps.letters(typed: buffer.text, behind: keyTap.ownKeysSent) {
+            await ReturnInIPadApps.arrival(of: letters, holdOn: holdOn)
+        }
+        // As long as for any other decision: the spell checker or the app may take their time.
+        if keyTap.holdOn(for: KeyTap.patience), let (fix, noteIt) = fixBeforeReturn(in: bundleId) {
+            if let keys = replacer.keys(replacing: fix.original, with: fix.replacement, inTerminal: false, beforeReturn: true),
+               keys.count <= LettersOnTheirWay.mostKeysBeforeReturn,
+               let letters = ReturnInIPadApps.letters(after: fix.original, becomes: fix.replacement, keys: keys.count),
+               NSWorkspace.shared.frontmostApplication?.bundleIdentifier == bundleId,
+               holdOn(), replacer.send(keys, replacer.pace(inTerminal: false))
+            {
+                noteIt()
+                await ReturnInIPadApps.arrival(of: letters, holdOn: holdOn)
+            } else {
+                learner.forgetRecent() // (it has noted a fix that is not made)
+            }
+        }
+        debug.wordStays()
+        lineEnded()
+        // Return has gone on by itself, and perhaps letters of the next message behind it.
+        if !holdOn() { forgetLineAfterMissedKeys() }
+    }
+
     /// Return or Enter goes on: a line was sent, or a new one begins. Delete behind it takes nothing back.
     private func lineEnded() {
         byItself.lineEnded()
@@ -737,8 +787,10 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     private func acceptSuggestion() -> KeyDecision {
         KeyDecision(answer: .swallowAndHold(KeyTap.longestHold)) { [self] in
             debug.suggestionIsTaken(by: .optionTab)
-            applySuggestionNow()
-            keyTap?.release()
+            Task { @MainActor in
+                await applySuggestionNow()
+                keyTap?.release()
+            }
         }
     }
 
@@ -1101,7 +1153,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     private func putTheSentenceRight(ifStillAt asked: String, in bundleId: String) {
         guard let limits = sureFixes else { return }
         byItself.tellsWhatStays(limits)
-        guard byItself.hasAFix(limits), buffer.text == asked, let keyTap else { return }
+        guard byItself.hasAFix(limits), buffer.text == asked, !returnIsWaiting, let keyTap else { return }
         keyTap.whileKeysWait { [weak self] in
             guard let self, self.isStillTyping(behind: asked, in: bundleId), self.buffer.text == asked,
                   let fix = self.sentenceFixBetweenWords(in: bundleId)
@@ -1303,6 +1355,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// Shows the underlines and the badge for a suggestion in the field that was read just now.
     private func show(_ result: GrammarCheckResult, for field: FieldReading) {
         lastLatencyMs = result.latencyMs
+        // It would take a picture out of the message, or a mention that stands there as one.
+        guard TextChange.changes(from: result.original, to: result.corrected) != nil else {
+            DebugCheck.doesNotShow(because: .picture)
+            return floatingPill.hideSuggestion()
+        }
         let context = field.context
         let spans = WordDiff.issueSpans(original: result.original, corrected: result.corrected)
 
@@ -1370,14 +1427,14 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     public func applyCurrentSuggestion() {
         guard let keyTap else { return }
         keyTap.whileKeysWait { [weak self] in
-            self?.applySuggestionNow()
+            await self?.applySuggestionNow()
         }
     }
 
     /// To be called while `keyTap` holds the keys.
-    private func applySuggestionNow() {
+    private func applySuggestionNow() async {
         guard let suggestion = floatingPill.suggestionToApply() else { return }
-        let context = AccessibilityContext.captureFocusedContext()
+        let context = await contextToTypeInto()
         if let source = suggestion.sourceAppBundleId, source != context.appBundleId {
             // Focus moved to another app since the suggestion was made: never type into it.
             floatingPill.hideAll()
@@ -1389,7 +1446,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         floatingPill.hideAll()
         dismissedOriginals.remove(suggestion.original)
 
-        let applied = replacer.applyFullSuggestion(
+        let outcome = await replacer.applyFullSuggestion(
             suggestion,
             currentBufferText: currentBuf,
             cursorMoved: moved,
@@ -1397,8 +1454,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             brokenOff: { [weak self] in self?.suggestionWasBrokenOff(context) }
         )
 
-        debug.applied(suggestion.original, suggestion.corrected, applied)
-        if applied {
+        debug.applied(suggestion.original, suggestion.corrected, outcome)
+        if outcome == .done {
             if let plan = KeystrokeBuffer.tailReplacementPlan(
                 buffer: currentBuf,
                 original: suggestion.original,
@@ -1418,8 +1475,30 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             )
             floatingPill.showToast("Fixed", style: .success, near: context, duration: 1.2)
         } else {
-            floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: context)
+            saysItIsCopied(outcome, near: context)
         }
+    }
+
+    /// What is in the field that a suggestion is to be put into. An app that was made for the iPad gets a second if it is busy: there every
+    /// other way would replace the whole sentence.
+    private func contextToTypeInto() async -> FocusedContext {
+        var context = AccessibilityContext.captureFocusedContext()
+        let began = ReturnInIPadApps.now
+        while context.fullValue == nil, !context.isSecureField, ReturnInIPadApps.now - began < 1,
+              AccessibilityContext.isMadeForIPad(NSWorkspace.shared.frontmostApplication), keyTap?.holdOn() == true
+        {
+            await ReturnInIPadApps.pause()
+            context = AccessibilityContext.captureFocusedContext()
+        }
+        return context
+    }
+
+    /// A suggestion that did not go in, or not all of it.
+    private func saysItIsCopied(_ outcome: TextChange.Outcome, near context: FocusedContext, duration: TimeInterval = 1.8) {
+        guard outcome == .partly else { return floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: context, duration: duration) }
+        // With the whole sentence pasted behind it, it would stand there twice.
+        invalidateTypedText(in: context.appBundleId)
+        floatingPill.showToast("Only partly corrected. The whole sentence is copied.", style: .problem, near: context, duration: 3)
     }
 
     /// Another app came to the front while the keys of a suggestion were being sent: the rest of them
@@ -1544,6 +1623,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 self.lastLatencyMs = result.latencyMs
                 let diffs = WordDiff.diff(original: result.original, corrected: result.corrected)
                 let spans = WordDiff.issueSpans(original: result.original, corrected: result.corrected)
+                guard !self.returnIsWaiting else { return self.floatingPill.hideAll() } // (the message is being sent)
                 let suggestion = GrammarSuggestion(
                     original: result.original,
                     corrected: result.corrected,
@@ -1567,7 +1647,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
                 // The model took a while. Apply against what is on screen NOW, not the snapshot taken
                 // before the request: the user may have kept typing or switched apps meanwhile.
-                let liveContext = AccessibilityContext.captureFocusedContext()
+                let liveContext = await self.contextToTypeInto()
                 guard liveContext.appBundleId == context.appBundleId else {
                     self.replacer.copyToClipboard(suggestion.corrected)
                     self.floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: liveContext, duration: 2.0)
@@ -1577,7 +1657,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 // keeps the context it was captured with.
                 let applyContext = reusesCapturedContext ? context : liveContext
                 let liveBuffer = self.buffer.text
-                let applied = self.replacer.applyFullSuggestion(
+                let outcome = await self.replacer.applyFullSuggestion(
                     suggestion,
                     currentBufferText: isBufferReplacement ? liveBuffer : "",
                     cursorMoved: isBufferReplacement ? self.buffer.cursorMoved : true,
@@ -1585,8 +1665,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     brokenOff: { [weak self] in self?.suggestionWasBrokenOff(applyContext) }
                 )
 
-                self.debug.applied(suggestion.original, suggestion.corrected, applied, by: .askedFor)
-                if applied {
+                self.debug.applied(suggestion.original, suggestion.corrected, outcome, by: .askedFor)
+                if outcome == .done {
                     if isBufferReplacement {
                         self.buffer.replaceText(with: KeystrokeBuffer.tailReplacementPlan(
                             buffer: liveBuffer,
@@ -1603,7 +1683,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     )
                     self.floatingPill.showToast("Fixed · \(result.latencyMs) ms", style: .success, near: context, duration: 1.4)
                 } else {
-                    self.floatingPill.showToast("Correction copied. Press ⌘V to paste.", near: context, duration: 2.0)
+                    self.saysItIsCopied(outcome, near: context, duration: 2)
                 }
             } catch {
                 self.floatingPill.showToast("The check did not work", style: .problem, near: context)

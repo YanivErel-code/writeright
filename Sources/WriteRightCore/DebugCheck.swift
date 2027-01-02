@@ -17,6 +17,7 @@ public final class DebugCheck: @unchecked Sendable {
         case onScreen = "too little text, it could not be seen on screen, or the field is not one for text"
         case length = "too short to check"
         case dismissed = "a suggestion for this sentence was dismissed"
+        case picture = "it would take a picture or a mention out of the text"
     }
 
     /// Why a whole reply was dropped before anybody looked at the changes in it.
@@ -109,6 +110,9 @@ public final class DebugCheck: @unchecked Sendable {
         }
     }
 
+    /// The answer is there, and something other than the field speaks against it.
+    public static func doesNotShow(because step: Step) { current?.leaves(because: step.rawValue) }
+
     /// At the first look nothing was asked yet. At the one before something is shown there is an answer, and it is not shown.
     private func leaves(because why: String) {
         note { if ending == .answered { notShownBecause = why } else { ending = .leftAlone(why) } }
@@ -152,10 +156,10 @@ public final class DebugCheck: @unchecked Sendable {
     }
 
     /// Every change the reply makes, and which rule let it through or held it back.
-    func wants(_ wanted: [GrammarGuard.Change], tooManyLookups: Bool, _ thresholds: GrammarGuard.Thresholds) {
+    func wants(_ wanted: [GrammarGuard.Change], tooManyLookups: Bool, needed: (GrammarGuard.Change) -> Double?) {
         let lines = wanted.map { change -> DebugValue in
             let isKept = change.kept && !tooManyLookups, why = change.kept && tooManyLookups ? GrammarGuard.Reason.tooManyLookups : change.reason
-            let needed = change.changeClass.map { thresholds[$0, change.reach] }
+            let needed = needed(change)
             return .fields([
                 "from": .text(change.from), "to": .text(change.to), "done": .text(isKept ? "let through" : "held back"), "why": .text(why.rawValue),
                 "sure": change.confidence.map(DebugValue.part), "needed": change.confidence == nil ? nil : needed.map { $0.isFinite ? .part($0) : .text("never") },

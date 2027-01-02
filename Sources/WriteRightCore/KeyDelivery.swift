@@ -60,6 +60,9 @@ public struct KeyDelivery<Event, Key> {
         /// - Parameter pace: the pause between two key presses, also of the person, until the queue
         ///   has been empty for that long.
         case replace([Own], pace: TimeInterval, thenEvent: Bool)
+        /// Send these keys, and let the key press itself and every key behind it wait until `release()`, for this many seconds at most:
+        /// the app in front would act on it before it has put the keys into its text.
+        case replaceAndHold([Own], TimeInterval)
     }
 
     /// Something to do now, in this order.
@@ -80,9 +83,14 @@ public struct KeyDelivery<Event, Key> {
         case asked(Event, number: Int, giveUpAt: TimeInterval, rest: TimeInterval)
         /// Decided: goes on as it is. Nothing follows it sooner than `rest`, which only Return has.
         case settled(Event, rest: TimeInterval)
+        /// Decided as well, but it waits while keys are held.
+        case held(Event, rest: TimeInterval)
     }
 
     public let patience: TimeInterval
+    /// The app in front was made for the iPad: Return gets in front of keys that it has not taken yet (`LettersOnTheirWay`). So a Return
+    /// that nobody decides about does not go while those of a correction may still be on their way.
+    public var returnOvertakes = false
 
     /// What is pressed while Return waits would go out in the same moment as Return. A program in a terminal reads the two as one
     /// piece then, takes them for a pasted text and sends nothing.
@@ -98,6 +106,8 @@ public struct KeyDelivery<Event, Key> {
     private var returnAfter: TimeInterval = 0
     private var lastPressAt: TimeInterval = -1000
     private var holdUntil: TimeInterval?
+    /// The last keys of WriteRight's own that were sent in one go, and when the last of them was.
+    public private(set) var ownKeysSent: (count: Int, at: TimeInterval)?
     private var lastNumber = 0
     /// The question that was given up. Whoever should answer is busy: ask nothing more until then.
     private var givenUp: Int?
@@ -148,6 +158,9 @@ public struct KeyDelivery<Event, Key> {
         case .replace(let keys, let pace, let thenEvent):
             items.replaceSubrange(place...place, with: keys.map { .own($0) } + (thenEvent ? [.settled(event, rest: rest)] : []))
             keepPace(pace, at: now)
+        case .replaceAndHold(let keys, let limit):
+            items.replaceSubrange(place...place, with: keys.map { .own($0) } + [.held(event, rest: rest)])
+            holdUntil = now + limit
         }
         return true
     }
@@ -158,12 +171,29 @@ public struct KeyDelivery<Event, Key> {
         holdUntil = now + limit
     }
 
+    private func giveUp(_ kind: Kind, at now: TimeInterval) -> TimeInterval {
+        let own = kind == .returnKey && returnOvertakes ? ownKeysSent : nil
+        return max(now + patience, own.map { $0.at + LettersOnTheirWay.longestWait(keys: $0.count) } ?? now)
+    }
+
+    /// The same for keys that are held: they wait on for this long, and no longer. False when they are not held (any more); then nothing changes.
+    public mutating func holdOn(for limit: TimeInterval, at now: TimeInterval) -> Bool {
+        guard isHolding(at: now) else { return false }
+        holdUntil = now + limit
+        return true
+    }
+
     /// Puts keys in front of everything that is held. Only while keys are held; false when they are
     /// not (any more): something may have gone on that these keys do not reckon with.
     public mutating func insert(_ keys: [Own], pace: TimeInterval, at now: TimeInterval) -> Bool {
         guard isHolding(at: now) else { return false }
         // Behind what is settled already: whoever made up these keys knows of that.
-        let place = items.firstIndex { if case .event = $0 { return true } else { return false } }
+        let place = items.firstIndex {
+            switch $0 {
+            case .event, .held: return true
+            case .own, .asked, .settled: return false
+            }
+        }
         items.insert(contentsOf: keys.map { .own($0) }, at: place ?? items.count)
         keepPace(pace, at: now)
         return true
@@ -194,16 +224,18 @@ public struct KeyDelivery<Event, Key> {
         var steps: [Step] = []
         while let first = items.first, now >= notBefore {
             switch first {
-            case .event where holding:
+            case .event where holding, .held where holding:
                 return steps
-            case .settled(_, let rest) where rest > 0 && now < returnNotBefore:
+            case .settled(_, let rest) where rest > 0 && now < returnNotBefore, .held(_, let rest) where rest > 0 && now < returnNotBefore:
                 return steps
             case .own(let own):
                 items.removeFirst()
                 steps.append(.send(own.key))
                 returnAfter = own.returnAfter
+                let goesOn = ownKeysSent.map { now - $0.at < 0.1 } ?? false
+                ownKeysSent = ((goesOn ? ownKeysSent?.count ?? 0 : 0) + 1, now)
                 pressed(at: now, pause: own.pauseAfter)
-            case .settled(let event, let rest):
+            case .settled(let event, let rest), .held(let event, let rest):
                 items.removeFirst()
                 steps.append(.pass(event))
                 pressed(at: now, pause: max(pace, rest))
@@ -221,7 +253,7 @@ public struct KeyDelivery<Event, Key> {
                     continue
                 }
                 lastNumber += 1
-                items[0] = .asked(event, number: lastNumber, giveUpAt: now + patience, rest: kind == .returnKey ? restBehindReturn : 0)
+                items[0] = .asked(event, number: lastNumber, giveUpAt: giveUp(kind, at: now), rest: kind == .returnKey ? restBehindReturn : 0)
                 steps.append(.ask(event, lastNumber))
                 return steps
             case .asked(let event, let number, let giveUpAt, let rest):
@@ -240,6 +272,7 @@ public struct KeyDelivery<Event, Key> {
         var next = max(now, notBefore)
         switch first {
         case .event: next = max(next, holdUntil ?? next)
+        case .held(_, let rest): next = max(next, holdUntil ?? next, rest > 0 ? returnNotBefore : next)
         case .asked(_, _, let giveUpAt, _): next = max(next, giveUpAt)
         case .settled(_, let rest) where rest > 0: next = max(next, returnNotBefore)
         case .own, .settled: break
@@ -259,7 +292,7 @@ public struct KeyDelivery<Event, Key> {
         return waiting.flatMap { item -> [Step] in
             switch item {
             case .own(let own): return [.send(own.key)]
-            case .settled(let event, _), .asked(let event, _, _, _), .event(let event, .other): return [.pass(event)]
+            case .settled(let event, _), .held(let event, _), .asked(let event, _, _, _), .event(let event, .other): return [.pass(event)]
             case .event(let event, _): return [.report(event), .pass(event)]
             }
         }
@@ -326,6 +359,7 @@ public enum CorrectionKeys {
 
     /// How long it takes until the last of these keys is out, and Return may follow. No time at all where the keys go together.
     public static func typingTime(back: Int, letters: Int, at pace: KeyPace, beforeReturn: Bool) -> TimeInterval {
+        if pace == .appForIPad, beforeReturn { return Double(back + letters) * longestTyping / Double(LettersOnTheirWay.mostKeysBeforeReturn) }
         let inPieces = pace == .oneByOne(inPieces: true) && !beforeReturn
         let count = back + (inPieces ? (letters + longestPiece - 1) / longestPiece : letters)
         return pauses(behind: count, inTerminal: pace.betweenKeys > 0, beforeReturn: beforeReturn).reduce(0, +)
@@ -346,7 +380,7 @@ public enum CorrectionKeys {
         let pauses = pauses(behind: sent.count, inTerminal: pace.betweenKeys > 0, beforeReturn: beforeReturn)
         let returnAfter: TimeInterval
         switch pace {
-        case .app: returnAfter = 0
+        case .app, .appForIPad: returnAfter = 0
         case .together(let pause): returnAfter = pause
         case .oneByOne: returnAfter = sent.count < keys.count ? pauseBehindTogether : pauseBeforeReturn
         }

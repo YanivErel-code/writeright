@@ -461,8 +461,8 @@ final class SentenceByItselfTests: XCTestCase {
         func holds(_ part: String, _ lines: [String]) { for line in lines { XCTAssertTrue(part.contains(line), line) } }
         holds(app, ["learner.noteSentenceFix(sentenceFix, buffer: buffer)\n                        noteSentenceFix(", "pace: replacer.keyPace(inTerminal: typed.isTerminalApp),", "learner.cameBack($0, after: $1, in: typed.appBundleId)", "originalWord: span.word,", "ofTheSentence: sentenceFix", "originalWord: fix.keys.word, correctedWord: fix.keys.meant, delimiter: fix.keys.behind,", "ofTheSentence: fix\n", "if mayAct || effect == .leavesText { byItself.giveUp() }", "if hasCtrl || keyCode != 1 && keyCode != 8 { lineWasEdited = true }"])
         holds(try part("if Self.navigationKeyCodes.contains(keyCode)", "if keyCode == 36"), ["lineWasEdited = true"])
-        holds(try part("if keyCode == 36 || keyCode == 76 {", "if keyCode == 48 {"), [
-            "DispatchTime.now() + SentenceByItself.longestHoldAtReturn", "sentenceFixBeforeReturn(after: span, in: activeBundleId, before: latest)",
+        holds(try part("private func fixBeforeReturn(", "private func returnInIPadApp("), [
+            "DispatchTime.now() + SentenceByItself.longestHoldAtReturn", "sentenceFixBeforeReturn(after: span, in: bundleId, before: latest)",
             "sentence?.whole ?? span", "byItself.noteChangedByReturn(line)",
         ])
         holds(try part("if keyCode == 51 {", "if !inputSource.isPlainKeyboardLayout {"), ["byItself.noteTakenBack(fix)", "learner.noteSentenceUndo(fix, buffer: before)"])
@@ -477,6 +477,8 @@ final class SentenceByItselfTests: XCTestCase {
         ])
         holds(try part("private func putTheSentenceRight(", "private func sentenceFixBetweenWords("), ["keyTap.whileKeysWait {", "self.isStillTyping(behind: asked, in: bundleId), self.buffer.text == asked,", "let fix = self.sentenceFixBetweenWords(in: bundleId)", "self.learner.noteSentenceFix(fix, buffer: self.buffer)\n            self.noteSentenceFix(", "self.floatingPill.hideOverlaysOnly()"])
         holds(try part("private func sentenceFixBeforeReturn(", "func giveUpCheck()"), ["guardsCommands: true", "textToFix(beforeReturn: true)", "before: latest", "SentenceByItself.isShortEnough(whole"])
+        let endOfLine = try RepositoryFiles.code(of: "Sources/WriteRight/EndOfLine.swift")
+        holds(endOfLine, ["let proposed = lettersProposed(behind: end, in: element,", "CFRange(location: end + proposed, length: 1)"])
         holds(try part("private var sureFixes: SureFixes? {", "private func anotherTextBegins"), ["settings.fixesGrammarAsYouType, settings.floatingGrammarPill, llamaManager.isServing"])
         XCTAssertEqual(app.components(separatedBy: "        anotherTextBegins()\n").count, 3, "a click and another app")
         holds(try part("private func lineEnded() {", "floatingPill.lineEnded()"), ["byItself.lineEnded()", "lineWasEdited = false"])

@@ -33,7 +33,7 @@ final class DebugLogStoryTests: XCTestCase {
         await desk.wait(1)
         log.onScreen(false, card: false, message: nil)
         log.suggestionIsTaken(by: .optionTab)
-        log.applied("We met Jonhson at the house and he go home", try XCTUnwrap(desk.shown.last), true)
+        log.applied("We met Jonhson at the house and he go home", try XCTUnwrap(desk.shown.last), .done)
         log.onScreen(false, card: false, message: "Fixed")
         await desk.wait(1.2)
         log.onScreen(false, card: false, message: nil)

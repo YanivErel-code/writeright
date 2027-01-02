@@ -19,7 +19,9 @@ final class DebugLogCallsTests: XCTestCase {
         try hold(app, from: "public func refreshAccessibilityAndTap()", to: "private func tellListenerWhetherPaused()", ["debug.timePasses()"])
         // Behind the ways out for WriteRight itself, paused apps and secure keyboard entry
         try hold(app, from: "if IsSecureEventInputEnabled() {", to: "learner.noteKeyDown(", ["return .pass", "debug.keyPressed(at: event.timestamp)"])
-        try hold(app, from: "switch correctionBeforeReturn(in: activeBundleId) {", to: "return .pass", ["debug.wordStays()\n            lineEnded()"])
+        try hold(app, from: "let (fix, noteIt) = fixBeforeReturn(in: activeBundleId)", to: "return .pass", ["debug.wordStays()\n            lineEnded()"])
+        try hold(app, from: "private func returnInIPadApp(", to: "private func lineEnded()", ["noteIt()", "debug.wordStays()\n        lineEnded()"])
+        try hold(app, from: "private func show(_ result", to: "TerminalScreen.place(", ["DebugCheck.doesNotShow(because: .picture)\n            return floatingPill.hideSuggestion()"])
         try hold(app, from: "if keyCode == 51 {", to: "learner.noteUndo(", ["debug.putBack(last.correctedWord, last.originalWord)"])
         try hold(app, from: "switch liveCorrection(afterDelimiter: typed", to: "private func noteLiveFix(", ["debug.wordStays()\n            lastAutoCorrection = nil\n            buffer.append(typed)"])
         try hold(app, from: "private func noteLiveFix(", to: "recordCorrection(", ["if kind == .liveTypo { debug.fixed(span) }"])
@@ -27,9 +29,9 @@ final class DebugLogCallsTests: XCTestCase {
         try hold(app, from: "private func liveCorrection(", to: "LiveCorrectionSteps.run(", ["debug.word(typedText, endedBy: delimiter, fixer: corrector)"])
         try hold(app, from: "private func correctionBeforeReturn(", to: "LiveCorrectionSteps.run(", [#"debug.word(typedText, endedBy: "\r", fixer: corrector)"#])
         try hold(app, from: "private func correctionBeforeReturn(", to: "private func mayTakeASecondLook", ["allowed.offersAList ? debug.returnMayChoose(behind: allowed.text) :"])
-        try hold(app, from: "private func applySuggestionNow()", to: "private func suggestionWasBrokenOff", ["debug.applied(suggestion.original, suggestion.corrected, applied)"])
+        try hold(app, from: "private func applySuggestionNow()", to: "private func suggestionWasBrokenOff", ["debug.applied(suggestion.original, suggestion.corrected, outcome)"])
         try hold(app, from: "private func runImmediateFix(", to: "self.recordCorrection(", [
-            "self.debug.askedFor(text, {", "self.debug.applied(suggestion.original, suggestion.corrected, applied, by: .askedFor)",
+            "self.debug.askedFor(text, {", "self.debug.applied(suggestion.original, suggestion.corrected, outcome, by: .askedFor)",
         ])
     }
 

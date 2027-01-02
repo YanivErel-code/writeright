@@ -394,13 +394,18 @@ public final class DebugLog: ObservableObject, @unchecked Sendable {
     /// Who puts in the suggestion that is on screen. Without it, a click on the badge or its card.
     public func suggestionIsTaken(by fixer: DebugFixer) { fixedBy = fixer }
 
-    /// A suggestion was put into the text, or could only be copied.
-    public func applied(_ from: String, _ to: String, _ isInText: Bool, by asked: DebugFixer? = nil) {
+    /// A suggestion was put into the text, or a part of it, or could only be copied.
+    public func applied(_ from: String, _ to: String, _ outcome: TextChange.Outcome, by asked: DebugFixer? = nil) {
         let by = asked ?? fixedBy
         fixedBy = .badge
         guard isOn else { return }
+        let done: String? = switch outcome {
+        case .done: nil
+        case .untouched: "not put in: copied to the clipboard"
+        case .partly: "only a part of it went in: all of it is on the clipboard"
+        }
         writeTyped(.fix, hidden: (by == .askedFor ? askedWas : nil) ?? hides(in: place())) {
-            DebugFixer.fields(by, from: from, to: to) + ["done": isInText ? nil : .text("not put in: copied to the clipboard")]
+            DebugFixer.fields(by, from: from, to: to) + ["done": done.map { .text($0) }]
         }
     }
 

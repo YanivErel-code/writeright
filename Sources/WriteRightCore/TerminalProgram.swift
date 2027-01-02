@@ -14,6 +14,9 @@ import Foundation
 public enum KeyPace: Equatable, Sendable {
     /// An app with a text field.
     case app
+    /// The same in an app that was made for the iPad: it puts one key after the other into its text, and Return waits for the last of them
+    /// (`LettersOnTheirWay`).
+    case appForIPad
     /// A program in a terminal that was measured: the keys go together, and Return so long after the last of them.
     case together(beforeReturn: TimeInterval)
     /// Any other program in a terminal: one key after the other.
@@ -23,7 +26,7 @@ public enum KeyPace: Equatable, Sendable {
     /// Between two key presses, WriteRight's own and those of the person that waited behind them.
     public var betweenKeys: TimeInterval {
         switch self {
-        case .app, .together: return 0
+        case .app, .appForIPad, .together: return 0
         case .oneByOne: return CorrectionKeys.terminalPace
         }
     }

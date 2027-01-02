@@ -28,7 +28,7 @@ final class DebugLogTests: XCTestCase {
         typist.pressReturn()
         box.log.left(.secureInput)
         box.log.putBack("the", "teh")
-        box.log.applied("teh cat", "the cat", true)
+        box.log.applied("teh cat", "the cat", .done)
         box.log.byItself("teh cat", "the cat")
         box.log.signs(underlines: 1, badge: nil)
         box.log.onScreen(true, card: true, message: "Fixed")

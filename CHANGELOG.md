@@ -66,6 +66,15 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - **In all apps** the underlines and the badge are now gone at once with the next key. Until now they faded out over a fifth of a second.
 - This was measured with Terminal. A terminal that does not tell other apps where its letters are keeps the badge in the title bar.
 
+**Messages, and other apps that were made for the iPad.** Their text boxes work in another way than those of a Mac app, and that went wrong in four places. WriteRight now knows such an app by its own description.
+
+- **Return no longer cuts a message in two.** Such a box takes letters and Backspaces one after the other, and Return at once. So when Return fixed the last word, the message went out in the middle of it: "on my way ho" was sent, and the "me" of "home" stood in front of the next message. Now Return waits until the fix is in the text, which takes about 0.06 seconds, and it never waits longer than 0.3. The same goes for Return pressed right behind a fix at the last space.
+- **A suggestion leaves the rest of the message alone.** With `⌥Tab` or a click on **Apply**, the whole text was put in again as plain letters: a mention was no mention any more, a link no link, and a picture was gone. Now only the words that change are typed over, and `⌘Z` takes them back. A suggestion that would take a picture away is not made.
+- **The first word gets its capital.** The box of Messages calls itself a field of one line, like a search or an address, and there WriteRight adds none. When it fixed the first word, macOS did not give it a capital either, so "tomorow works for me" became "tomorrow works for me".
+- **The grey words macOS proposes are not your text.** "On my way h" stands in the box as "On my way home", with the end in grey, and was checked like that.
+
+To see it, 40 made-up messages, 31 of them with a slip, were typed six times each into a box built like that of Messages: at 60, 100 and 130 words a minute, with the corrections of macOS on and off. Of these 240 messages 37 went out cut, or with letters of the one before, and now 2 do (one pair, in a second in which the whole test Mac stood still). Right to the last capital were 70, and now 190 are. 36 still go out with their slip: nearly all have it in the last word, with too little in front of it for Return to change it.
+
 **A debug log, for finding out why.** Was a word or a sentence not fixed, or fixed wrongly? **Settings → Troubleshooting → Debug log** writes down what WriteRight looks at while you type, what the model said, what was fixed or offered, and the reason for everything that was left.
 
 - It is off unless you switch it on, and it switches itself off after seven days. While it is on, the menu of WriteRight says so, and a click there switches it off.

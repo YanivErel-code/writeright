@@ -267,7 +267,7 @@ final class DebugLogHiddenTests: XCTestCase {
         box.log.fixed(LiveFix(word: "sunshne", meant: "sunshine"))
         box.log.fieldShows("what is typed here")
         box.app = (name: "Chat", id: "com.example.chat")
-        box.log.applied("sunshne", "sunshine", true)
+        box.log.applied("sunshne", "sunshine", .done)
         box.app = (name: "Notes", id: "com.example.notes")
         box.log.switchOff()
         box.log.switchOn()
@@ -275,7 +275,7 @@ final class DebugLogHiddenTests: XCTestCase {
         XCTAssertEqual(try box.lines("fix", "by itself").count, 3)
         XCTAssertFalse(box.text.contains("sunsh"))
         box.log.fieldShows("what is typed here")
-        box.log.applied("sunshne", "sunshine", true)
+        box.log.applied("sunshne", "sunshine", .done)
         XCTAssertEqual(try box.told("fix", fields: ["from", "to"]).last, "sunshne, sunshine")
     }
 

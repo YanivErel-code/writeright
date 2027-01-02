@@ -505,6 +505,7 @@ final class KeyDeliveryTests: XCTestCase {
                 case ..<0.3: (answer, swallows) = (.pass, false)
                 case ..<0.4: (answer, swallows) = (.swallow, true)
                 case ..<0.5: (answer, swallows) = (.swallowAndHold(1), true)
+                case ..<0.6: (answer, swallows) = (.replaceAndHold(keys, 0.3), false)
                 case ..<0.9: (answer, swallows) = (.replace(keys, pace: pace, thenEvent: true), false)
                 default: (answer, swallows) = (.replace(keys, pace: pace, thenEvent: false), true)
                 }
@@ -612,6 +613,107 @@ final class KeyDeliveryTests: XCTestCase {
             }
         }
         XCTAssertEqual(order, ["<", " ", "suggestion", "x"])
+    }
+
+    // MARK: Return that waits for the letters in front of it
+
+    /// Return right behind the keys of a fix sent "on my way ho" in Messages, and the "me" of "home" landed in the next message.
+    ///
+    /// Fails without: `.held` in `steps(at:)`.
+    func testReturnWaitsUntilTheFixIsInTheText() {
+        var delivery = Delivery(patience: 0.5)
+        let enter = Pressed(text: "return"), o = Pressed(text: "o"), k = Pressed(text: "k")
+        _ = delivery.arrive(enter, .returnKey, at: 1)
+        XCTAssertTrue(delivery.answer(1, with: .replaceAndHold(CorrectionKeys.replacing("hoem", with: "home", layout: us).map { .init($0) }, 0.3), at: 1.01))
+        let fix = delivery.steps(at: 1.01)
+        XCTAssertEqual(fix.count, 4, "two Backspaces and two letters go out at once, and Return does not")
+        for step in fix { guard case .send = step else { return XCTFail("\(step)") } }
+        XCTAssertTrue(delivery.arrive(o, .press, at: 1.03).isEmpty, "what is typed meanwhile belongs to the next message")
+        delivery.release()
+        var out: [Pressed] = []
+        for time in [1.05, 1.1, 1.2] {
+            for step in delivery.steps(at: time) { if case .pass(let event) = step { out.append(event) } }
+        }
+        for step in delivery.arrive(k, .press, at: 1.3) { if case .pass(let event) = step { out.append(event) } }
+        XCTAssertEqual(out, [enter, o, k])
+    }
+
+    func testReturnGoesOnByItselfWhenNobodyLetsItGo() throws {
+        var delivery = Delivery(patience: 0.5)
+        _ = delivery.arrive(Pressed(text: "return"), .returnKey, at: 1)
+        _ = delivery.answer(1, with: .replaceAndHold([.init(.backspace)], 0.3), at: 1)
+        XCTAssertEqual(delivery.steps(at: 1).count, 1)
+        XCTAssertEqual(try XCTUnwrap(delivery.secondsToNextStep(at: 1)), 0.3, accuracy: 1e-9)
+        guard case .pass? = delivery.steps(at: 1.3).first else { return XCTFail("Return is lost") }
+    }
+
+    /// Return waits first, and its fix is found while it does.
+    ///
+    /// Fails without: `.held` in `insert`, `holdOn`.
+    func testAFixGoesInFrontOfAReturnThatWaits() {
+        var delivery = Delivery(patience: 0.5)
+        let enter = Pressed(text: "return"), o = Pressed(text: "o")
+        _ = delivery.arrive(enter, .returnKey, at: 1)
+        XCTAssertTrue(delivery.answer(1, with: .replaceAndHold([], 0.3), at: 1))
+        XCTAssertTrue(delivery.steps(at: 1).isEmpty)
+        XCTAssertTrue(delivery.arrive(o, .press, at: 1.1).isEmpty)
+        XCTAssertTrue(delivery.holdOn(for: 9, at: 1.2))
+        XCTAssertTrue(delivery.holdOn(for: 0.3, at: 1.2), "a shorter wait is the one that counts")
+        XCTAssertTrue(delivery.insert([.init(.backspace)], pace: 0, at: 1.4))
+        XCTAssertEqual(delivery.steps(at: 1.4).count, 1)
+        XCTAssertEqual(delivery.ownKeysSent?.count, 1)
+        // Nobody says anything any more: Return goes, the next letter behind it, and nothing of WriteRight's own behind that
+        var out = delivery.steps(at: 1.51)
+        XCTAssertFalse(delivery.holdOn(for: 0.3, at: 1.52))
+        XCTAssertFalse(delivery.insert([.init(.backspace)], pace: 0, at: 1.52))
+        out += delivery.steps(at: 1.6)
+        XCTAssertEqual(out.compactMap { if case .pass(let event) = $0 { return event } else { return nil } }, [enter, o])
+    }
+
+    /// The keys of its fix want a distance: a Return that is let go keeps it.
+    ///
+    /// Fails without: `returnNotBefore` for `.held`, in `steps(at:)` and in `secondsToNextStep`.
+    func testAReturnThatIsLetGoKeepsItsDistance() throws {
+        var delivery = Delivery(patience: 0.5)
+        let enter = Pressed(text: "return")
+        _ = delivery.arrive(enter, .returnKey, at: 1)
+        XCTAssertTrue(delivery.answer(1, with: .replaceAndHold([.init(.backspace, returnAfter: 0.24)], 1), at: 1))
+        XCTAssertEqual(delivery.steps(at: 1).count, 1)
+        delivery.release()
+        XCTAssertTrue(delivery.steps(at: 1.1).isEmpty)
+        XCTAssertEqual(try XCTUnwrap(delivery.secondsToNextStep(at: 1.1)), 0.14, accuracy: 1e-9)
+        guard case .pass(enter)? = delivery.steps(at: 1.25).first else { return XCTFail("Return is lost") }
+    }
+
+    /// Fails without: the count that begins again after a while.
+    func testTheKeysOfOneFixAreCounted() {
+        var delivery = Delivery(patience: 0.5)
+        for (number, time) in [(1, 1.0), (2, 1.5)] {
+            _ = delivery.arrive(Pressed(text: " "), .question, at: time)
+            _ = delivery.answer(number, with: .replace([.init(.backspace, pauseAfter: 0.02), .init(.backspace)], pace: 0.02, thenEvent: true), at: time)
+            for step in 0...4 { _ = delivery.steps(at: time + Double(step) * 0.02) }
+            XCTAssertEqual(delivery.ownKeysSent?.count, 2)
+            XCTAssertEqual(delivery.ownKeysSent?.at ?? 0, time + 0.02, accuracy: 0.001)
+        }
+    }
+
+    /// The app stands still right behind a fix at the last Space, and so does WriteRight, which asks it for its text. Return, which nobody
+    /// decides about meanwhile, would get in front of the last keys of the fix.
+    ///
+    /// Fails without: `giveUp`.
+    func testReturnDoesNotGoByItselfWhileAFixIsOnItsWay() throws {
+        for (overtakes, sentBefore, patience) in [(true, 0.1, 0.99), (false, 0.1, 0.5), (true, 3, 0.5)] {
+            var delivery = Delivery(patience: 0.5)
+            delivery.returnOvertakes = overtakes
+            let sent = 10 - sentBefore
+            _ = delivery.arrive(Pressed(text: " "), .question, at: sent)
+            _ = delivery.answer(1, with: .replace([.init(.backspace), .init(.backspace), .init(.backspace)], pace: 0, thenEvent: false), at: sent)
+            XCTAssertEqual(delivery.steps(at: sent).count, 3)
+            _ = delivery.arrive(Pressed(text: "return"), .returnKey, at: 10)
+            XCTAssertEqual(try XCTUnwrap(delivery.secondsToNextStep(at: 10)), patience, accuracy: 1e-9)
+            XCTAssertTrue(delivery.steps(at: 10 + patience - 0.01).isEmpty)
+            guard case .pass? = delivery.steps(at: 10 + patience + 0.01).first else { return XCTFail("Return is lost") }
+        }
     }
 
     // MARK: Which keys a correction is made of

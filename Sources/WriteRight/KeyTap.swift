@@ -59,7 +59,7 @@ final class KeyTap: @unchecked Sendable {
     typealias Delivery = KeyDelivery<CGEvent, OwnKey>
 
     /// How long a key press waits for the decision about it. Then it goes on as typed.
-    private static let patience: TimeInterval = 0.5
+    static let patience: TimeInterval = 0.5
     /// How long keys are held for a suggestion that is being applied.
     static let longestHold: TimeInterval = 1
     private static let markerTag: Int64 = kWriteRightEventTag + 1
@@ -191,16 +191,20 @@ final class KeyTap: @unchecked Sendable {
         lock.withLock { isPaused = paused }
     }
 
+    func setReturnOvertakes(_ overtakes: Bool) {
+        lock.withLock { delivery.returnOvertakes = overtakes }
+    }
+
     // MARK: For a suggestion that is being applied
 
     /// Runs `apply` when every key press that has gone on so far is noted, with all later ones held
     /// until it has finished.
     @MainActor
-    func whileKeysWait(_ apply: @escaping @MainActor () -> Void) {
+    func whileKeysWait(_ apply: @escaping @MainActor () async -> Void) {
         hold()
         DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                apply()
+            Task { @MainActor in
+                await apply()
                 self.release()
             }
         }
@@ -209,6 +213,15 @@ final class KeyTap: @unchecked Sendable {
     func hold() {
         lock.withLock { delivery.hold(for: Self.longestHold, at: now) }
     }
+
+    /// The keys that are held wait on: to be called while what they wait for goes on. False when none are held (any more).
+    @discardableResult
+    func holdOn(for limit: TimeInterval = longestHold) -> Bool {
+        lock.withLock { delivery.holdOn(for: limit, at: now) }
+    }
+
+    /// The last keys of WriteRight's own that were sent in one go. The app in front may not have put them into its text yet.
+    var ownKeysSent: (count: Int, at: TimeInterval)? { lock.withLock { delivery.ownKeysSent } }
 
     func release() {
         lock.withLock { delivery.release() }

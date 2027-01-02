@@ -21,6 +21,9 @@ public final class TextReplacer {
     /// `KeyTap.hold()`. False when that is not possible (any more); then nothing was sent.
     var send: (_ keys: [OwnKey], _ pace: TimeInterval) -> Bool = { _, _ in false }
 
+    /// Lets the keys of the person wait on, for what takes more than one round of keys. False when they do not wait any more.
+    var holdOn: () -> Bool = { false }
+
     private let copyQueue = DispatchQueue(label: "com.yaniverel.writeright.replacer", qos: .userInteractive)
     private let source = CGEventSource(stateID: .privateState)
 
@@ -32,7 +35,9 @@ public final class TextReplacer {
     var terminal = TerminalProgram()
 
     /// How fast the program that is typed in takes keys.
-    func keyPace(inTerminal: Bool) -> KeyPace { inTerminal ? terminal.pace() : .app }
+    func keyPace(inTerminal: Bool) -> KeyPace {
+        inTerminal ? terminal.pace() : AccessibilityContext.isMadeForIPad(NSWorkspace.shared.frontmostApplication) ? .appForIPad : .app
+    }
 
     /// The pause between two keys, WriteRight's own and those of the person that waited behind them.
     func pace(inTerminal: Bool) -> TimeInterval { keyPace(inTerminal: inTerminal).betweenKeys }
@@ -101,27 +106,56 @@ public final class TextReplacer {
     /// Applies a suggestion. To be called while the keys are held (`KeyTap.hold()`).
     /// - Parameter brokenOff: run later if another app came to the front before all its keys were
     ///   sent. Part of the old sentence is gone then; the suggestion is on the clipboard.
-    /// - Returns: false when it could not be applied; it is on the clipboard then, so nothing is lost.
+    /// - Returns: when it could not be applied, or only a part of it, it is on the clipboard, so nothing is lost.
+    @MainActor
     public func applyFullSuggestion(
         _ suggestion: GrammarSuggestion,
         currentBufferText: String,
         cursorMoved: Bool,
         context: FocusedContext,
         brokenOff: @escaping @MainActor () -> Void
-    ) -> Bool {
-        let applied = apply(suggestion, currentBufferText: currentBufferText, cursorMoved: cursorMoved, context: context) { [weak self] in
+    ) async -> TextChange.Outcome {
+        let outcome = await apply(suggestion, currentBufferText: currentBufferText, cursorMoved: cursorMoved, context: context) { [weak self] in
             self?.copyToClipboard(suggestion.corrected)
             brokenOff()
         }
-        if applied { return true }
-        copyToClipboard(suggestion.corrected)
-        return false
+        if outcome != .done { copyToClipboard(suggestion.corrected) }
+        return outcome
+    }
+
+    @MainActor
+    private func apply(
+        _ suggestion: GrammarSuggestion,
+        currentBufferText: String,
+        cursorMoved: Bool,
+        context: FocusedContext,
+        brokenOff: @escaping @MainActor () -> Void
+    ) async -> TextChange.Outcome {
+        // An app that was made for the iPad. Where this does not work, the suggestion stays on the clipboard: every other way replaces
+        // the whole sentence, with the mention or the picture in it.
+        if let app = NSWorkspace.shared.frontmostApplication, AccessibilityContext.isMadeForIPad(app),
+           let element = context.element, let typed = context.fullValue,
+           let sentence = suggestion.sentenceRangeInField ?? AccessibilityContext.place(of: suggestion.original, inSelectionOf: element, holding: typed),
+           NSMaxRange(sentence) <= typed.utf16.count, (typed as NSString).substring(with: sentence) == suggestion.original
+        {
+            guard let changes = TextChange.changes(from: suggestion.original, to: suggestion.corrected) else { return .untouched }
+            let box = SuggestionInIPadApps(element: element, app: app.processIdentifier, holdOn: holdOn) { [self] text in
+                let keys = text.isEmpty ? [.backspace] : CorrectionKeys.typing(text, layout: layoutKeys)
+                return ownKeys(keys, inTerminal: false).map { send($0, pace(inTerminal: false)) } ?? false
+            }
+            return await TextChange.type(
+                changes.map { $0.moved(by: sentence.location) }, into: box, holding: typed,
+                caret: AccessibilityContext.caretLocation(in: element) ?? NSMaxRange(sentence)
+            )
+        }
+        return applyAtOnce(suggestion, currentBufferText: currentBufferText, cursorMoved: cursorMoved, context: context, brokenOff: brokenOff)
+            ? .done : .untouched
     }
 
     /// Applies a full grammar suggestion using exact UTF-16 range selection/replacement
     /// (works in Gmail/Chrome contenteditable, Electron, native Cocoa apps) or minimal-suffix
     /// backspace + paste/type for Terminal / CLIs.
-    private func apply(
+    private func applyAtOnce(
         _ suggestion: GrammarSuggestion,
         currentBufferText: String,
         cursorMoved: Bool,
@@ -162,13 +196,16 @@ public final class TextReplacer {
                range.location + range.length <= nsFull.length,
                nsFull.substring(with: range) == suggestion.original
             {
+                // All that follows puts text in for the whole sentence, and a picture in it would be gone.
+                guard !suggestion.original.contains(TextChange.placeholder) else { return false }
+
                 let newVal = nsFull.replacingCharacters(in: range, with: suggestion.corrected)
 
                 // Step A: Direct AXValue write, only for plain single-line fields. Writing AXValue
                 // replaces the WHOLE value: in a multi-line or rich-text view that would flatten the
                 // document to plain text (formatting, links and attachments gone) and reset undo, so
                 // those go through the range-selection path below, which edits only the sentence.
-                if context.isValueSettable, AccessibilityContext.isPlainSingleLineTextRole(context.elementRole) {
+                if context.isValueSettable, AccessibilityContext.isOneLine(el, role: context.elementRole, holding: fullVal) {
                     let setRes = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, newVal as CFTypeRef)
                     if setRes == .success,
                        let verified = AccessibilityContext.readElementText(el),
@@ -220,9 +257,9 @@ public final class TextReplacer {
         //    wasn't recorded (never for multi-line / rich text: see Step A above)
         if !context.isTerminalApp,
            context.isValueSettable,
-           AccessibilityContext.isPlainSingleLineTextRole(context.elementRole),
            let el = context.element,
-           let fullVal = context.fullValue
+           let fullVal = context.fullValue,
+           AccessibilityContext.isOneLine(el, role: context.elementRole, holding: fullVal)
         {
             if fullVal == suggestion.original || fullVal.hasSuffix(suggestion.original) {
                 let prefixLen = fullVal.count - suggestion.original.count

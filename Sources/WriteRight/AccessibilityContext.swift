@@ -67,10 +67,29 @@ public enum AccessibilityContext {
         AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds)
     }
 
+    private static var madeForIPad: [URL: Bool] = [:]
+
+    /// True for an app that was made for the iPad and runs on the Mac (Messages, among others). Its text boxes are UIKit's, which differ
+    /// from those of a Mac app in more than one way. It says so in the description every app carries; looked at once for each app.
+    public static func isMadeForIPad(_ app: NSRunningApplication?) -> Bool {
+        guard let url = app?.bundleURL else { return false }
+        if let known = madeForIPad[url] { return known }
+        let isIt = Bundle(url: url)?.object(forInfoDictionaryKey: "UIDeviceFamily") != nil
+        madeForIPad[url] = isIt
+        return isIt
+    }
+
     /// Roles whose whole value is one plain string, so rewriting `AXValue` cannot destroy rich-text
     /// formatting, attachments or the undo history the way it does in a multi-line text view.
     public static func isPlainSingleLineTextRole(_ role: String?) -> Bool {
         role == (kAXTextFieldRole as String) || role == (kAXComboBoxRole as String)
+    }
+
+    /// True when the whole value of this element may be replaced at once. Never in an app that was made for the iPad: it is not told.
+    static func isOneLine(_ element: AXUIElement, role: String?, holding text: String) -> Bool {
+        guard isPlainSingleLineTextRole(role), !isMadeForIPad(NSWorkspace.shared.frontmostApplication) else { return false }
+        func letter(_ place: Int) -> CGRect? { queryBounds(for: NSRange(location: place, length: 1), on: element, clippedTo: nil) }
+        return !TextFieldShape.standsOnSeveralLines(text, first: letter(0), last: letter(text.utf16.count - 1))
     }
 
     /// The last `maxUTF16Length` UTF-16 units of the focused element's text, read with
@@ -155,7 +174,7 @@ public enum AccessibilityContext {
             return context(.secure)
         }
         guard isEditableTextElement(role: role, element: element) else { return context(.other) }
-        let multiLine = !isPlainSingleLineTextRole(role)
+        let multiLine = !isPlainSingleLineTextRole(role) || TextFieldShape.isMessageBox(identifier: copyStringAttribute(element, kAXIdentifierAttribute as CFString))
         if looksForAList {
             // A search field and a combo box always may. A text field can say of itself that it is expanded, which is meant for a list
             // that is open below it. One that does not say so is not recognised.
@@ -346,6 +365,68 @@ public enum AccessibilityContext {
         return nil
     }
 
+    /// The text without what the system only proposes. While somebody types, it may show the rest of the word or of the sentence in grey
+    /// behind the cursor ("on my way h|ome"). For other programs that stands in the text like all the rest, with a mark.
+    private static func withoutProposal(_ text: String, caret: Int?, in element: AXUIElement) -> String {
+        guard let caret else { return text }
+        let proposed = lettersProposed(behind: caret, in: element, holding: text.utf16.count)
+        return proposed == 0 ? text : (text as NSString).replacingCharacters(in: NSRange(location: caret, length: proposed), with: "")
+    }
+
+    /// How many of the letters right behind the caret the system only proposes.
+    /// - Parameter length: how long the text is, with them.
+    static func lettersProposed(behind caret: Int, in element: AXUIElement, holding length: Int) -> Int {
+        guard caret < length else { return 0 }
+        var behind = CFRange(location: caret, length: min(length - caret, 200))
+        var ref: CFTypeRef?
+        guard let range = AXValueCreate(.cfRange, &behind),
+              AXUIElementCopyParameterizedAttributeValue(element, kAXAttributedStringForRangeParameterizedAttribute as CFString, range, &ref) == .success,
+              let marked = ref as? NSAttributedString, marked.length > 0
+        else { return 0 }
+        var proposed = NSRange()
+        let proposal = NSAttributedString.Key(NSAccessibilityTextCompletionAttribute)
+        return marked.attribute(proposal, at: 0, longestEffectiveRange: &proposed, in: NSRange(location: 0, length: marked.length)) == nil ? 0 : proposed.length
+    }
+
+    /// What was typed into the element, without a proposal of the system.
+    static func typedText(in element: AXUIElement) -> String? {
+        readElementText(element).map { withoutProposal($0, caret: caretLocation(in: element), in: element) }
+    }
+
+    /// Where the caret is, in UTF-16 units from the start of the text. Nil while something is selected.
+    static func caretLocation(in element: AXUIElement) -> Int? {
+        var ref: CFTypeRef?
+        var selection = CFRange(location: -1, length: 0)
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &ref) == .success,
+              let value = axValue(ref), AXValueGetValue(value, .cfRange, &selection), selection.location >= 0, selection.length == 0
+        else { return nil }
+        return selection.location
+    }
+
+    /// Where this sentence is, when it is in what is selected.
+    static func place(of sentence: String, inSelectionOf element: AXUIElement, holding text: String) -> NSRange? {
+        var ref: CFTypeRef?
+        var selected = CFRange()
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &ref) == .success,
+              let value = axValue(ref), AXValueGetValue(value, .cfRange, &selected),
+              selected.location >= 0, selected.length > 0, selected.location + selected.length <= text.utf16.count
+        else { return nil }
+        let found = (text as NSString).range(of: sentence, range: NSRange(location: selected.location, length: selected.length))
+        return found.location == NSNotFound ? nil : found
+    }
+
+    /// Selects this part of the text, or places the caret for a part without a length. False when the element does not do it.
+    static func select(_ part: NSRange, in element: AXUIElement) -> Bool {
+        var wanted = CFRange(location: part.location, length: part.length), selected = CFRange()
+        var ref: CFTypeRef?
+        guard let value = AXValueCreate(.cfRange, &wanted),
+              AXUIElementSetAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, value) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &ref) == .success,
+              let now = axValue(ref), AXValueGetValue(now, .cfRange, &selected)
+        else { return false }
+        return selected.location == part.location && selected.length == part.length
+    }
+
     public static func readSelectedText(_ element: AXUIElement) -> String? {
         copyStringAttribute(element, kAXSelectedTextAttribute as CFString)
     }
@@ -441,7 +522,7 @@ public enum AccessibilityContext {
                 }
 
                 if readsText, !isTerminal {
-                    fullValue = readElementText(element)
+                    fullValue = readElementText(element).map { withoutProposal($0, caret: caretLoc, in: element) }
                 }
 
                 var valSettable: DarwinBoolean = false

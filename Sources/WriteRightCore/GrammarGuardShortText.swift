@@ -37,6 +37,14 @@ extension GrammarGuard {
         return reach == .nearest ? usual : max(usual, thresholds.alone)
     }
 
+    /// How sure the model had to be of a change in this text (`DebugCheck`). Nil where that does not count.
+    static func limit(for change: Change, in text: String, personalDictionary: Set<String>, _ thresholds: Thresholds) -> Double? {
+        guard let changeClass = change.changeClass else { return nil }
+        let tokens = tokenize(text), limits = thresholds.forAText(ofWords: tokens.count)
+        return isOneUnknownWord(tokens, protectedWords: Set(personalDictionary.map { $0.lowercased() }))
+            ? limitForOneWord(changeClass, change.reach, limits) : limits[changeClass, change.reach]
+    }
+
     /// "yeahh", "heyyy", "soo": drawn out as it is said, on purpose. ("beautifull" is not: nobody says it longer for that.)
     static func isDrawnOut(_ typed: String) -> Bool {
         guard let last = typed.last else { return false }

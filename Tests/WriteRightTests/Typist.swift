@@ -43,7 +43,9 @@ final class Typist {
     var screen: (_ typed: String) -> String = { $0 }
     /// How fast the program in such a terminal takes keys.
     var pace = KeyPace.oneByOne(inPieces: false)
-    private var keyPace: KeyPace { buffer.isTerminalApp ? pace : .app }
+    private var keyPace: KeyPace { buffer.isTerminalApp ? pace : isMadeForIPad ? .appForIPad : .app }
+    /// The app was made for the iPad: Return waits there until the keys of a fix are in the text.
+    var isMadeForIPad = false
     /// The field offers a list to choose from (`AccessibilityContext.CaretContext.offersAList`).
     var offersAList = false
     /// False for a field of one line, where no capital is wanted at the start.

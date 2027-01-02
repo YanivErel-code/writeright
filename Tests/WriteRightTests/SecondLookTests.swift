@@ -228,6 +228,23 @@ final class SecondLookTests: XCTestCase {
         XCTAssertEqual(reader.asked, [])
     }
 
+    /// Where Return waits until the keys are in the text, no fix takes more of them than can be waited for.
+    ///
+    /// Fails without: the pace of `.appForIPad` in `CorrectionKeys.typingTime`.
+    func testNoFixInFrontOfReturnTakesTooManyKeys() throws {
+        for (behind, keys, isMade) in [("there tomorrow", 39, true), ("there yesterday", 41, false)] {
+            for isMadeForIPad in [true, false] {
+                let fix = LiveFix(word: "compnies", meant: "companies", behind: " " + behind)
+                XCTAssertEqual(fix.keys, keys)
+                let (typist, _) = try typist(["We met the compnies \(behind)": " companies \(behind)"])
+                typist.isMadeForIPad = isMadeForIPad
+                typist.type("We met the compnies \(behind)")
+                typist.pressReturn(sendsTheMessage: true)
+                XCTAssertEqual(typist.lastLine, "We met the \(isMade || !isMadeForIPad ? "companies" : "compnies") \(behind)")
+            }
+        }
+    }
+
     /// The app's own part, which a test cannot load (see `OverlayCallsTests`).
     ///
     /// Fails without: each of these lines in the app's code.

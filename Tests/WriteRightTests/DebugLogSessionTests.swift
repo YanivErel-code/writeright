@@ -232,7 +232,7 @@ final class DebugLogSessionTests: XCTestCase {
         await desk.wait(1)
         typist.type(" teh ")
         typist.delete()
-        desk.box.log.applied("she go home", "she goes home", true)
+        desk.box.log.applied("she go home", "she goes home", .done)
         desk.box.log.byItself("she go home", "she goes home")
         desk.box.log.onScreen(false, card: false, message: "WriteRight does not know “Zyxwv”")
         desk.box.log.switchOff()
@@ -378,7 +378,7 @@ final class DebugLogSessionTests: XCTestCase {
         await desk.type("teh Zyxwv teh ")
         let log = desk.box.log
         log.putBack("the", "teh")
-        log.applied("teh cat", "the cat", true)
+        log.applied("teh cat", "the cat", .done)
         log.byItself("teh cat", "the cat")
         log.onScreen(true, card: false, message: "WriteRight does not know “teh”")
         _ = try await log.askedFor("teh cat") { nil }
@@ -526,6 +526,15 @@ final class DebugLogSessionTests: XCTestCase {
         check.isOver(wasGivenUp: false)
         XCTAssertEqual(try box.told("check", fields: ["done", "offered"]), ["answered and not shown: a suggestion for this sentence was dismissed, She goes home"])
 
+        // The app was told to show it, and did not (`EventTapController.show`)
+        let other = try XCTUnwrap(box.log.check(typed: ""))
+        other.read(.sentence("She go home", ()))
+        _ = try await other.asks("She go home") { GrammarCheckResult(original: "She go home", corrected: "She goes home", latencyMs: 5) }
+        other.shows()
+        DebugCheck.$current.withValue(other) { DebugCheck.doesNotShow(because: .picture) }
+        other.isOver(wasGivenUp: false)
+        XCTAssertEqual(try box.told("check", fields: ["done"]).last, "answered and not shown: it would take a picture or a mention out of the text")
+
         // Somebody asked, and the model could not be reached
         struct Broken: LocalizedError { var errorDescription: String? { "the server did not answer." } }
         _ = try? await box.log.askedFor("They was here") { throw Broken() }
@@ -557,12 +566,14 @@ final class DebugLogSessionTests: XCTestCase {
     func testWhoPutASuggestionIn() throws {
         let box = try DebugLogBox(self), log = box.log
         log.suggestionIsTaken(by: .optionTab)
-        log.applied("She go home", "She goes home", true)
-        log.applied("She go home", "She goes home", true)
-        log.applied("She go home", "She goes home", false, by: .askedFor)
+        log.applied("She go home", "She goes home", .done)
+        log.applied("She go home", "She goes home", .done)
+        log.applied("She go home", "She goes home", .untouched, by: .askedFor)
+        log.applied("She go home", "She goes home", .partly)
         XCTAssertEqual(try box.told("fix", fields: ["by", "takenBack", "typed", "done"]), [
             "Option-Tab or Option-Shift-Space, _home, es_home, -", "a click on the suggestion, _home, es_home, -",
             "Option-Shift-Space or the menu, _home, es_home, not put in: copied to the clipboard",
+            "a click on the suggestion, _home, es_home, only a part of it went in: all of it is on the clipboard",
         ].map { $0.replacingOccurrences(of: "_", with: " ") })
     }
 

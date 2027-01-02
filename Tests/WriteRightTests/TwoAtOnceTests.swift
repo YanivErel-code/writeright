@@ -232,6 +232,27 @@ final class TwoAtOnceTests: XCTestCase {
         }
     }
 
+    /// In an app that was made for the iPad Return waits until the keys are in the text. So what goes in with it takes at most 40 of them, and
+    /// where the sentence takes more, the last word is still put right.
+    ///
+    /// Fails without: `.appForIPad` in `CorrectionKeys.typingTime`.
+    func testReturnWaitsForNoLongFixInAnAppForTheIPad() throws {
+        for (line, short, long) in [
+            ("So the key it over therre", "So the key is over there", "So the key is over there"),
+            ("So the key it not on the hook over therre", "So the key it not on the hook over there", "So the key is not on the hook over there"),
+        ] {
+            for isMadeForIPad in [true, false] {
+                let (typist, _) = try typist(sure: ["therre": "there"])
+                typist.isMadeForIPad = isMadeForIPad
+                typist.sentences = sentences(["it": "is"])
+                typist.limits = SureFixes(limits: [.meaningTurner: .init(2, 2, 2, beforeReturn: 0.9)])
+                typist.type(line)
+                typist.pressReturn(sendsTheMessage: true)
+                XCTAssertEqual(typist.lastLine, isMadeForIPad ? short : long)
+            }
+        }
+    }
+
     // MARK: What the debug log says of it
 
     private func box(_ typist: Typist, app: String = "com.example.chat") throws -> DebugLogBox {
