@@ -20,7 +20,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
         /// How often it had let go of its model and has loaded it again (`LlamaServerManager.stayAwake`).
         public let timesWoken: Int
 
-        public init(port: Int, apiKey: String, asking: WordAsking = .plain, timesWoken: Int = 0) {
+        public init(port: Int, apiKey: String, asking: WordAsking = MeasuredModel.newest.wordAsking, timesWoken: Int = 0) {
             self.port = port
             self.apiKey = apiKey
             self.asking = asking
@@ -32,7 +32,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
     /// and none of the text. Its next answer comes sooner then.
     static func warmUp(_ server: Endpoint) -> URLRequest? {
         request("/completion", body: [
-            "prompt": server.asking.opening.isEmpty ? " " : server.asking.opening,
+            "prompt": server.asking.opening,
             "n_predict": 1,
             "cache_prompt": true,
             "temperature": 0.0,
@@ -45,7 +45,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
     let session: URLSession
 
     /// Token ids of words already looked up, for the server they were looked up on. A new server
-    /// start has a new key, and may have another model, so the list starts again.
+    /// start has a new key, and may have a newer version of the model, so the list starts again.
     private var tokensByWord: [String: [Int]] = [:]
     private var tokensBelongTo: Endpoint?
     private static let maximumRememberedWords = 4000
@@ -82,7 +82,7 @@ public final class LlamaNextWordScorer: NextWordScoring {
     }
 
     public var asking: WordAsking {
-        endpoint()?.asking ?? .plain
+        endpoint()?.asking ?? MeasuredModel.newest.wordAsking
     }
 
     public var serverStart: String {

@@ -2,20 +2,25 @@ import XCTest
 @testable import WriteRightCore
 
 /// Whether guessing ahead (`LlamaServerManager.guessingAhead`) and the reply that comes word by word leave
-/// everything as it is, with a real model server. For every measured model, and for a new one before it is
-/// entered in `MeasuredModel`. Opt-in like every live test:
+/// everything as it is, with a real model server. Also for a new training before it is entered in
+/// `MeasuredModel`. Opt-in like every live test:
 ///
-///     WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_PORT=18520 WRITERIGHT_LIVE_MODEL=/path/to/model.gguf WRITERIGHT_LIVE_AS=reader \
+///     WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_PORT=18520 WRITERIGHT_LIVE_MODEL=/path/to/model.gguf WRITERIGHT_LIVE_AS=compactReader \
 ///       swift test --disable-keychain --filter GuessingAheadLiveTests
 ///
 /// It takes that port and the next one. `WRITERIGHT_LIVE_LINES` names a file with more texts, one in each line.
 @MainActor
 final class GuessingAheadLiveTests: XCTestCase {
-    /// The texts of the grammar benchmark, and some with signs that are easily lost on the way.
+    private struct Lines: Decodable {
+        struct Line: Decodable { let input: String }
+        let cases: [Line]
+    }
+
+    /// 240 made-up texts, and some with signs that are easily lost on the way.
     private static func texts() throws -> [String] {
         let fixture = Data(try RepositoryFiles.text(of: "Tests/WriteRightTests/Fixtures/grammar-dev-cases.json").utf8)
         let more = try ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_LINES"].map { try String(contentsOfFile: $0, encoding: .utf8) }
-        return try JSONDecoder().decode(GrammarCaseSet.self, from: fixture).cases.map(\.input) + [
+        return try JSONDecoder().decode(Lines.self, from: fixture).cases.map(\.input) + [
             "the cake are ready 🎂 come and get it", "thanks alot for the ride 👩‍👩‍👧 see you soon", "it cost 5 € and I has only 3",
             "run ```make``` on teh laptop", "```sh\nmake test\n```\nteh test is brokn", "is teh <b>bold</b> word brokn or not",
             "we has a <think> tag and a </think> tag on teh page", "he said {\"name\": \"x\"} is brokn", "please lift it .", "I like it it",
@@ -31,30 +36,22 @@ final class GuessingAheadLiveTests: XCTestCase {
             var milliseconds = 0.0
         }
 
-        let engine: GrammarProofreader.Engine
+        let measured: MeasuredModel
         let server: LlamaNextWordScorer.Endpoint
         let model = GivableReply()
-        let corrector = FastTypoCorrector()
 
-        init(_ engine: GrammarProofreader.Engine, _ server: LlamaNextWordScorer.Endpoint) {
-            self.engine = engine
+        init(_ server: LlamaNextWordScorer.Endpoint) throws {
+            measured = try XCTUnwrap(LiveModelServer.measuredModel())
             self.server = server
-            if let judge = LiveModelServer.wordJudge(at: server) {
-                corrector.wordJudge = ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: { judge }))
-            }
         }
 
         func ask(_ text: String) async throws -> Result {
             var result = Result()
-            let dictionary = AppSettings.defaultPersonalDictionary
             result.offered = try await GrammarProofreader.suggestion(
-                for: text, engine: engine, personalDictionary: dictionary,
-                typoFixer: { GrammarProofreader.typoFixed($0, by: corrector, personalDictionary: dictionary) },
-                ask: { sent, withExamples in
+                for: text, model: measured, personalDictionary: AppSettings.defaultPersonalDictionary,
+                ask: { sent in
                     let start = DispatchTime.now().uptimeNanoseconds
-                    result.answer = try await model.reply(
-                        to: sent, port: server.port, apiKey: server.apiKey, includeFewShot: withExamples, plainly: engine.asksPlainly
-                    )
+                    result.answer = try await model.reply(to: sent, port: server.port, apiKey: server.apiKey)
                     result.milliseconds = CheckTimingLiveTests.milliseconds(since: start)
                     return result.answer
                 }
@@ -63,8 +60,14 @@ final class GuessingAheadLiveTests: XCTestCase {
         }
     }
 
-    private func engine() throws -> GrammarProofreader.Engine {
-        .measuredModel(try XCTUnwrap(LiveModelServer.measuredModel(), "which model is this? WRITERIGHT_LIVE_AS says so"))
+    /// A program that starts llama-server with other arguments than it was given.
+    private func otherwise(_ change: String) throws -> String {
+        let server = LiveTestRuntime.binaryPath() ?? "/opt/homebrew/bin/llama-server"
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("otherwise-\(UUID().uuidString)")
+        try "#!/bin/bash\n\(change)\nexec '\(server)' \"$@\"\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        addTeardownBlock { try? FileManager.default.removeItem(at: script) }
+        return script.path
     }
 
     /// Whether only the last digits lie between two replies: the pieces are the same and about as likely, up to
@@ -84,9 +87,13 @@ final class GuessingAheadLiveTests: XCTestCase {
     /// come or not. (The first happens without guessing ahead too: what is left of the question before is not
     /// read again, and that is enough.) Both are rare, and anywhere else the same is offered.
     func testGuessingAheadChangesNoSuggestion() async throws {
-        let known = try await LiveModelServer.start(for: self, asksAboutWords: false)
-        let unknown = try await LiveModelServer.start(for: self, port: LiveModelServer.port + 1, asksAboutWords: false, isKnown: false)
-        let ahead = Asker(try engine(), known.endpoint), plain = Asker(try engine(), unknown.endpoint)
+        let withIt = try await LiveModelServer.start(for: self)
+        let without = try await LiveModelServer.start(for: self, port: LiveModelServer.port + 1, binaryPath: try otherwise("""
+        kept=()
+        while (($#)); do case "$1" in --spec-*) shift 2 ;; *) kept+=("$1"); shift ;; esac; done
+        set -- "${kept[@]}"
+        """))
+        let ahead = try Asker(withIt.endpoint), plain = try Asker(without.endpoint)
         var asked = 0, sameReply = 0, offered = 0, onTheEdge = 0, furthest = 0.0
         var times: [(words: Int, plain: Double, ahead: Double)] = []
         for (number, text) in try Self.texts().enumerated() {
@@ -117,7 +124,7 @@ final class GuessingAheadLiveTests: XCTestCase {
             return String(format: "  %d to %d words (%d): %.0f -> %.0f ms", words.lowerBound, words.upperBound, some.count,
                           some.map(\.plain).sorted()[some.count / 2], some.map(\.ahead).sorted()[some.count / 2])
         }
-        print("[ahead] \(try engine()), \(asked) texts asked, \(sameReply) replies the same, \(offered) suggestions, \(onTheEdge) of them different; "
+        print("[ahead] \(asked) texts asked, \(sameReply) replies the same, \(offered) suggestions, \(onTheEdge) of them different; "
             + String(format: "largest difference of a probability %.3f", furthest))
         print("[ahead] the model's time without and with guessing ahead:" + middle(1...12) + middle(13...25) + middle(26...400))
         XCTAssertGreaterThanOrEqual(asked, 150)
@@ -126,43 +133,37 @@ final class GuessingAheadLiveTests: XCTestCase {
 
     /// Fails without: every piece of the reply, the empty one at the end among them.
     func testTheReplyWordByWordIsTheReplyInOnePiece() async throws {
-        let server = try await LiveModelServer.start(for: self, asksAboutWords: false).endpoint
-        let engine = try engine(), inPieces = GivableReply(), whole = LocalGrammarLLM(timeoutSeconds: 12)
+        let server = try await LiveModelServer.start(for: self).endpoint
+        let inPieces = GivableReply(), whole = LocalGrammarLLM(timeoutSeconds: 12)
         var texts = 0, furthest = 0.0
         for text in try Self.texts() {
             // What is left of the question before is not read again, and that shows in the last digits. So both
             // come after the same one.
             func another() async throws {
-                _ = try await inPieces.reply(
-                    to: "We was late.", port: server.port, apiKey: server.apiKey, includeFewShot: engine.asksWithExamples, plainly: engine.asksPlainly
-                )
+                _ = try await inPieces.reply(to: "We was late.", port: server.port, apiKey: server.apiKey)
             }
             try await another()
-            let one = try await whole.reply(
-                to: text, port: server.port, apiKey: server.apiKey, includeFewShot: engine.asksWithExamples, plainly: engine.asksPlainly
-            )
+            let one = try await whole.reply(to: text, port: server.port, apiKey: server.apiKey)
             try await another()
-            let other = try await inPieces.reply(
-                to: text, port: server.port, apiKey: server.apiKey, includeFewShot: engine.asksWithExamples, plainly: engine.asksPlainly
-            )
+            let other = try await inPieces.reply(to: text, port: server.port, apiKey: server.apiKey)
             XCTAssertEqual(one.content, other.content, text)
             XCTAssertEqual(one.finishReason, other.finishReason, text)
             XCTAssertEqual(one.pieces?.map(\.text), other.pieces?.map(\.text), text)
-            XCTAssertEqual(one.pieces != nil, engine.asksPlainly)
-            if engine.asksPlainly, one.finishReason == "stop" { XCTAssertEqual(other.pieces?.last?.text, "", "how sure it was of the end: \(text)") }
+            XCTAssertNotNil(one.pieces)
+            if one.finishReason == "stop" { XCTAssertEqual(other.pieces?.last?.text, "", "how sure it was of the end: \(text)") }
             for (piece, same) in zip(one.pieces ?? [], other.pieces ?? []) { furthest = max(furthest, abs(exp(piece.logprob) - exp(same.logprob))) }
             texts += 1
         }
-        print("[ahead] \(engine), \(texts) replies in one piece and word by word: " + String(format: "largest difference of a probability %.3f", furthest))
+        print("[ahead] \(texts) replies in one piece and word by word: " + String(format: "largest difference of a probability %.3f", furthest))
     }
 
     /// Fails without: a request that ends when nobody waits for it any more.
     func testAQuestionThatWasGivenUpLeavesTheModelFree() async throws {
-        let server = try await LiveModelServer.start(for: self, asksAboutWords: false).endpoint
-        let engine = try engine(), model = GivableReply()
+        let server = try await LiveModelServer.start(for: self).endpoint
+        let model = GivableReply()
         let long = CheckTimingLiveTests.sentences.dropFirst(3).joined(separator: " ")
         @Sendable func ask(_ text: String) async throws {
-            _ = try await model.reply(to: text, port: server.port, apiKey: server.apiKey, includeFewShot: false, plainly: engine.asksPlainly)
+            _ = try await model.reply(to: text, port: server.port, apiKey: server.apiKey)
         }
         func time(_ text: String) async throws -> Double {
             let start = DispatchTime.now().uptimeNanoseconds
@@ -188,14 +189,10 @@ final class GuessingAheadLiveTests: XCTestCase {
 
     /// Fails without: flags that llama-server takes on the main processor too.
     func testItStartsWithoutTheGraphicsProcessor() async throws {
-        let server = LiveTestRuntime.binaryPath() ?? "/opt/homebrew/bin/llama-server"
-        let script = FileManager.default.temporaryDirectory.appendingPathComponent("only-main-processor-\(UUID().uuidString)")
-        try "#!/bin/bash\n[[ \" $* \" == *\" --device none \"* ]] || exit 1\nexec '\(server)' \"$@\"\n".write(to: script, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-        defer { try? FileManager.default.removeItem(at: script) }
-        let started = try await LiveModelServer.start(for: self, asksAboutWords: false, binaryPath: script.path)
+        let onlyMain = try otherwise("[[ \" $* \" == *\" --device none \"* ]] || exit 1")
+        let started = try await LiveModelServer.start(for: self, binaryPath: onlyMain)
         XCTAssertEqual(started.device, .mainProcessor)
-        let asker = Asker(try engine(), started.endpoint)
+        let asker = try Asker(started.endpoint)
         var times: [Double] = []
         for text in CheckTimingLiveTests.sentences {
             let result = try await asker.ask(text)

@@ -212,24 +212,19 @@ final class LearningWithTheModelTests: XCTestCase {
 
     // MARK: - Suggestions
 
-    private let everyEngine: [GrammarProofreader.Engine] = [.bundledModel, .appleIntelligence, .otherModel(.strict)]
-
     /// What the app would offer for `text` when the model answers `reply`.
     private func suggestion(
         for text: String,
         reply: String,
-        engine: GrammarProofreader.Engine,
         typist: Typist,
         leavingAlone: Set<String> = []
     ) async throws -> String? {
-        let corrector = typist.corrector
         let dictionary = typist.settings.personalDictionary.union(leavingAlone)
         return try await GrammarProofreader.suggestion(
             for: text,
-            engine: engine,
+            model: .newest,
             personalDictionary: dictionary,
-            typoFixer: { GrammarProofreader.typoFixed($0, by: corrector, personalDictionary: dictionary) },
-            ask: { _, _ in GrammarProofreader.Answer(content: reply, finishReason: "stop", latencyMs: 5) }
+            ask: { _ in GrammarProofreader.Answer(content: reply, finishReason: "stop", latencyMs: 5, pieces: SureModel.pieces(of: reply, [:])) }
         )?.corrected
     }
 
@@ -246,13 +241,13 @@ final class LearningWithTheModelTests: XCTestCase {
         XCTAssertEqual(typist.field, "She close at nine with the last peece ")
 
         let putBack = typist.learner.wordsJustPutBack(in: typist.buffer)
-        for engine in everyEngine {
+        do {
             let reply = "She closes at nine with the last piece."
-            let offered = try await suggestion(for: typist.field, reply: reply, engine: engine, typist: typist, leavingAlone: putBack)
-            XCTAssertEqual(offered, "She closes at nine with the last peece", "\(engine)")
+            let offered = try await suggestion(for: typist.field, reply: reply, typist: typist, leavingAlone: putBack)
+            XCTAssertEqual(offered, "She closes at nine with the last peece")
             // Any other check would have changed the word a second time.
-            let otherwise = try await suggestion(for: typist.field, reply: reply, engine: engine, typist: typist)
-            XCTAssertEqual(otherwise, "She closes at nine with the last piece.", "\(engine)")
+            let otherwise = try await suggestion(for: typist.field, reply: reply, typist: typist)
+            XCTAssertEqual(otherwise, "She closes at nine with the last piece.")
         }
         XCTAssertEqual(typist.learned, [], "it was left alone, not learned")
     }
@@ -270,7 +265,7 @@ final class LearningWithTheModelTests: XCTestCase {
         // Before it is learned, a suggestion repairs it.
         let before = try await suggestion(
             for: "He wants the last peece of the cake.", reply: "He wants the last piece of the cake.",
-            engine: .otherModel(.strict), typist: typist
+            typist: typist
         )
         XCTAssertEqual(before, "He wants the last piece of the cake.")
 
@@ -279,7 +274,7 @@ final class LearningWithTheModelTests: XCTestCase {
         XCTAssertEqual(typist.notices, learned)
         let askedSoFar = model.all.count
 
-        for engine in everyEngine {
+        do {
             // Nothing else to repair: nothing is offered.
             for (typed, reply) in [
                 ("He wants the last peece of the cake.", "He wants the last piece of the cake."),
@@ -287,16 +282,16 @@ final class LearningWithTheModelTests: XCTestCase {
                 ("The peece\u{2019}s edge is sharp.", "The piece\u{2019}s edge is sharp."),
                 ("He said PEECE is a word.", "He said PIECE is a word."),
             ] {
-                let offered = try await suggestion(for: typed, reply: reply, engine: engine, typist: typist)
-                XCTAssertNil(offered, "\(engine): \(typed)")
+                let offered = try await suggestion(for: typed, reply: reply, typist: typist)
+                XCTAssertNil(offered, typed)
             }
             // Another word is repaired, and the learned one stays.
             for (typed, reply, expected) in [
                 ("He recieved the last peece of it.", "He received the last piece of it.", "He received the last peece of it."),
                 ("He recieved the peece's edge.", "He received the piece's edge.", "He received the peece's edge."),
             ] {
-                let offered = try await suggestion(for: typed, reply: reply, engine: engine, typist: typist)
-                XCTAssertEqual(offered, expected, "\(engine): \(typed)")
+                let offered = try await suggestion(for: typed, reply: reply, typist: typist)
+                XCTAssertEqual(offered, expected, typed)
             }
         }
         // "recieved" is close to two words, so the cleaning asks about it. About "peece" it does not.

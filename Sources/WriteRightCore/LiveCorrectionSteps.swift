@@ -57,8 +57,7 @@ extension LiveCorrectionSteps.Outcome: Equatable where Span: Equatable, Reason: 
 /// Says, for every question of the instant typo fixer, whether there is a model to ask right now.
 ///
 /// The fixer puts its question to the server that proofreads sentences. It may do so only
-/// - while grammar suggestions are switched on, or for a sentence that is on its way to that
-///   server anyway (one the user asked to have proofread). With suggestions off, typing sends
+/// - while grammar suggestions are switched on. With suggestions off, typing sends
 ///   nothing to the model, as before the fixer learned to ask;
 /// - while the server is not busy proofreading: it handles one request at a time, and the key
 ///   press would only wait for nothing. A check that runs while the person types is no reason to
@@ -72,8 +71,6 @@ public final class WordJudgeAccess {
     /// Each with whether the next key gives it up.
     private var inFlight: [Int: Bool] = [:]
     private var lastNumber = 0
-    /// Above zero while a sentence is cleaned up to be sent to the grammar model.
-    public private(set) var cleaningForProofread = 0
 
     public init() {}
 
@@ -99,31 +96,22 @@ public final class WordJudgeAccess {
     }
 
     /// Returns when the model has done what somebody asked for, a Fix Now for instance. A check that
-    /// nobody asked for has to wait for that in any case. It does so before the typo fixer goes over
-    /// its sentence: that one cannot ask a busy model about a word, and would leave the word as it is.
+    /// nobody asked for has to wait for that in any case, and while it waits here the next key still gives it up.
     public func untilFreeForATypingCheck() async throws {
         while inFlight.values.contains(false) {
             try await Task.sleep(for: .milliseconds(10))
         }
     }
 
-    /// Runs the cleaning of a sentence that is about to be proofread by the model.
-    public func whileCleaningForProofread<Value>(_ clean: () throws -> Value) rethrows -> Value {
-        cleaningForProofread += 1
-        defer { cleaningForProofread -= 1 }
-        return try clean()
-    }
-
     /// The server to ask now, or nil.
     /// - Parameters:
     ///   - suggestionsOn: the user's switch for grammar suggestions.
-    ///   - server: the app's own running server with the measured model
-    ///     (`LlamaServerManager.wordJudgeEndpoint`).
+    ///   - server: the app's own running server (`LlamaServerManager.wordJudgeEndpoint`).
     public func endpoint(
         suggestionsOn: Bool,
         server: LlamaNextWordScorer.Endpoint?
     ) -> LlamaNextWordScorer.Endpoint? {
-        guard suggestionsOn || cleaningForProofread > 0, proofreadsInFlight == 0 else { return nil }
+        guard suggestionsOn, proofreadsInFlight == 0 else { return nil }
         return server
     }
 

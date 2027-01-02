@@ -15,36 +15,29 @@ import Darwin
 @MainActor
 public final class LlamaServerManager: ObservableObject {
     @Published public private(set) var state: LlamaServerState = .stopped
-    @Published public private(set) var isUsingAppleIntelligence: Bool = false
+    /// What a click loads although a model is running: the version after it. Only in a Lite copy, which goes on with the one it has until then.
+    @Published public private(set) var newerModel: DownloadableModelSpec?
 
     /// Port the app's own server listens on. This is the preferred port unless something else holds it.
     @Published public private(set) var port: Int
-    public private(set) var modelPath: String
+    /// The file of the model that was started last. Empty before the first start.
+    public private(set) var modelPath = ""
     public let binaryPath: String
     public let runtimeDirectoryPath: String?
 
     /// Secret for the current server process; empty while no server is running.
     public private(set) var apiKey: String = ""
 
-    /// Asked every time a start finds no installed model and would have to download one: at launch,
-    /// from Retry and Start, and when the engine is switched back to the local model. Returns true
-    /// when the user agrees. The default refuses, so a caller that forgets to set it can never start
-    /// a download nobody agreed to.
-    public var confirmModelDownload: @MainActor () async -> Bool = { false }
-
-    nonisolated public static let noModelMessage = "No language model installed. Download one in Settings, or switch to Apple Intelligence."
+    /// The file inside the full app is not the one it was made with.
+    nonisolated public static let damagedMessage = "The language model inside WriteRight is damaged. Install WriteRight again from \(AppSettings.downloadPage)."
 
     /// Both starts failed, on the graphics processor and on the main processor. What the model's
     /// process printed is in `failureDetails`.
     nonisolated public static let couldNotStartMessage = "The language model could not be started. Try again in WriteRight's window, or restart this Mac."
 
     /// Shown with a ready model that had to be started without the graphics processor.
-    public var mainProcessorNote: String { Self.mainProcessorNote(modelPath: modelPath) }
-
-    nonisolated static func mainProcessorNote(modelPath: String) -> String {
+    nonisolated public static let mainProcessorNote =
         "It could not be started on the graphics processor, so it runs on the main processor. A check takes several times as long there."
-            + (MeasuredModel.largeReader.isNamed(in: modelPath) ? " The smaller model in Settings is faster." : "")
-    }
 
     /// What the server computes on. Every start tries the graphics processor first.
     @Published public private(set) var device: ComputeDevice = .graphicsProcessor
@@ -58,65 +51,40 @@ public final class LlamaServerManager: ObservableObject {
         "The language model stopped unexpectedly (exit \(exitStatus))."
     }
 
-    /// The model fetched when none is installed, and where installed models are looked for.
-    private let liteModel: DownloadableModelSpec
-    private let otherInstalledModels: @MainActor () -> [String]
+    /// Where the model is, and what is downloaded where it is not.
+    private let place: ModelPlace
+    public var download: DownloadableModelSpec? { place.download }
 
     /// True while the app's own server process is alive and ready. Text is only sent when this holds.
     public var isServing: Bool {
-        Self.isServing(
-            ready: state.isReady,
-            usingAppleIntelligence: isUsingAppleIntelligence,
-            ownProcessRunning: process?.isRunning ?? false
-        )
+        Self.isServing(ready: state.isReady, ownProcessRunning: process?.isRunning ?? false)
     }
 
     /// The rule behind `isServing`, on its own.
-    nonisolated static func isServing(ready: Bool, usingAppleIntelligence: Bool, ownProcessRunning: Bool) -> Bool {
-        ready && !usingAppleIntelligence && ownProcessRunning
+    nonisolated static func isServing(ready: Bool, ownProcessRunning: Bool) -> Bool {
+        ready && ownProcessRunning
     }
 
     /// Where the instant typo fixer may ask which of several equally close words a sentence calls
-    /// for: this app's own server while it is running, and only with a model the confidence rule was
-    /// measured on, in the way it was measured. Nil in every other case (starting, stopped, Apple
-    /// Intelligence, another model), and the fixer then decides without the model.
+    /// for: this app's own server while it is running. Nil in every other case (starting, stopped), and the fixer then decides
+    /// without the model.
     public var wordJudgeEndpoint: LlamaNextWordScorer.Endpoint? {
-        Self.wordJudgeEndpoint(
-            isServing: isServing, port: port, apiKey: apiKey, modelPath: modelPath, measured: measuredModel, timesWoken: timesWoken
-        )
+        Self.wordJudgeEndpoint(isServing: isServing, port: port, apiKey: apiKey, model: measuredModel, timesWoken: timesWoken)
     }
 
-    /// The rule behind `wordJudgeEndpoint`, on its own. `isServing` is false with Apple
-    /// Intelligence as the engine, whatever else is running.
+    /// The rule behind `wordJudgeEndpoint`, on its own.
     nonisolated static func wordJudgeEndpoint(
-        isServing: Bool,
-        port: Int,
-        apiKey: String,
-        modelPath: String,
-        measured: MeasuredModel? = nil,
-        timesWoken: Int = 0
+        isServing: Bool, port: Int, apiKey: String, model: MeasuredModel?, timesWoken: Int = 0
     ) -> LlamaNextWordScorer.Endpoint? {
-        guard isServing, !apiKey.isEmpty, let asking = wordAsking(path: modelPath, measured: measured) else { return nil }
-        return LlamaNextWordScorer.Endpoint(port: port, apiKey: apiKey, asking: asking, timesWoken: timesWoken)
+        guard isServing, !apiKey.isEmpty, let model else { return nil }
+        return LlamaNextWordScorer.Endpoint(port: port, apiKey: apiKey, asking: model.wordAsking, timesWoken: timesWoken)
     }
 
-    /// How a model is asked about single words, or nil for one that is not. Those trained for WriteRight are
-    /// (`MeasuredModel.wordAsking`), whatever their files are called; and a version of them that was not recognised,
-    /// by its name.
-    nonisolated static func wordAsking(path: String, measured: MeasuredModel?) -> WordAsking? {
-        (measured ?? .named(in: path))?.wordAsking
-    }
-
-    nonisolated public static func isMeasuredJudgeModel(path: String, measured: MeasuredModel? = nil) -> Bool {
-        wordAsking(path: path, measured: measured) != nil
-    }
-
-    /// Which measured model the server was started with. Asked once per start and not of the file at
+    /// Which version of the model the server was started with. Found out once per start and not asked of the file at
     /// `modelPath`: that one may be replaced while the server goes on with what it has loaded.
     public private(set) var measuredModel: MeasuredModel?
-    var recognise: @Sendable (_ path: String) -> MeasuredModel? = { MeasuredModel.recognise(atPath: $0) }
 
-    private var preferredPort: Int
+    private let preferredPort: Int
     private let stateDirectory: String
     private var process: Process?
     private var runningModelPath: String?
@@ -169,22 +137,18 @@ public final class LlamaServerManager: ObservableObject {
 
     public init(
         port: Int = AppSettings.defaultServerPort,
-        modelPath: String = AppSettings.defaultModelPath,
+        place: ModelPlace = .ofThisApp,
         binaryPath: String? = nil,
         stateDirectory: String = AppSettings.appSupportRunDirectory,
-        liteModel: DownloadableModelSpec = LargerModelPlan.current.liteModel,
         startTimeLimit: TimeInterval = 150,
-        slowStartAfter: TimeInterval = 3,
-        otherInstalledModels: @escaping @MainActor () -> [String] = LlamaServerManager.bundledAndDownloadedModels
+        slowStartAfter: TimeInterval = 3
     ) {
         self.port = port
         self.preferredPort = port
         self.stateDirectory = stateDirectory
-        self.liteModel = liteModel
         self.startTimeLimit = startTimeLimit
         self.slowStartAfter = slowStartAfter
-        self.otherInstalledModels = otherInstalledModels
-        self.modelPath = modelPath
+        self.place = place
         if let binaryPath {
             self.binaryPath = binaryPath
             self.runtimeDirectoryPath = nil
@@ -196,104 +160,84 @@ public final class LlamaServerManager: ObservableObject {
     }
 
     /// For the launch of the app: its window opens before `ensureReady` gets its turn, and would
-    /// say for a moment that the model is not running. Does nothing when there is no model to start.
-    public func announceStart(engineMode: GrammarEngineMode) {
+    /// say for a moment that the model is not running.
+    public func announceStart() {
         guard state == .stopped else { return }
-        if engineMode == .appleIntelligence || installedLocalModelPath() != nil {
-            state = .starting
+        state = .starting
+    }
+
+    /// For the launch of the app, before anything can be downloaded: what a download of an earlier version left half done goes.
+    public func tidyUpAtLaunch() { place.deleteRests() }
+
+    /// Starts the model, unless it runs already or is on its way. A copy without one (Lite) says so, and waits for a click on
+    /// Download (`downloadModel`): an app that promises to work locally opens no network connection on its own.
+    public func ensureReady() async {
+        failureDetails = nil
+        let place = place
+        guard let model = await Task.detached(priority: .userInitiated, operation: { place.model() }).value else {
+            stop()
+            newerModel = nil
+            state = place.isFullApp ? .failed(Self.damagedMessage) : .noModel(problem: nil)
+            return
+        }
+        newerModel = model.isNewest || place.isFullApp ? nil : place.download
+        await run(model)
+        if isServing { clearOutWhenItAnswers() }
+    }
+
+    /// The click on Download, and the only way a download begins. Where an earlier version is running it goes on until the new one is there.
+    public func downloadModel(with downloader: ModelDownloader) async {
+        guard !downloader.isDownloading, let spec = place.download else { return }
+        if !isServing {
+            stop()
+            state = .downloading(progress: 0, detail: ModelDownloader.startingLine(modelName: spec.displayName))
+        }
+        guard await downloader.download(spec) != nil else {
+            if case .downloading = state { state = .noModel(problem: downloader.errorMessage) }
+            return
+        }
+        await ensureReady()
+    }
+
+    /// What the button beside the state does (`LlamaServerState.button`).
+    public func press(_ button: ModelButton, downloader: ModelDownloader) async {
+        switch button {
+        case .start, .startAgain:
+            announceStart()
+            await ensureReady()
+        case .download: await downloadModel(with: downloader)
+        case .cancel: downloader.cancel()
         }
     }
 
-    /// Unified startup:
-    /// - `localGGUF` (default): uses the bundled/installed local GGUF (Metal GPU, 100% offline);
-    ///   when no local GGUF is installed yet (Lite DMG), downloads one (`LargerModelPlan`) via `ModelDownloader`.
-    /// - `appleIntelligence` (optional): uses Apple's built-in 0 MB FoundationModels engine.
-    public func ensureReady(
-        engineMode: GrammarEngineMode,
-        settings: AppSettings? = nil,
-        downloader: ModelDownloader? = nil
-    ) async {
-        failureDetails = nil
-        // 1. Explicit Apple Intelligence mode
-        if engineMode == .appleIntelligence {
-            let appleReady = await AppleFoundationGrammarEngine.probeAvailability(forceRefresh: true)
-            if appleReady {
-                stop()
-                isUsingAppleIntelligence = true
-                state = .ready(modelName: "Apple Intelligence (built into macOS)")
-                return
-            } else {
-                stop()
-                isUsingAppleIntelligence = false
-                state = .failed(AppleFoundationGrammarEngine.availabilityDescription)
+    /// Models that were downloaded once and that nobody uses any more go (`ModelPlace.clearOut`), but only when this one has answered a
+    /// question: one that holds no text.
+    private func clearOutWhenItAnswers() {
+        let place = place, path = modelPath
+        guard place.mayHaveSomethingToClearOut(inUse: path), let server = wordJudgeEndpoint, var question = LlamaNextWordScorer.warmUp(server) else { return }
+        question.timeoutInterval = 30
+        clearingOut = Task { [session] in
+            guard let (_, answer) = try? await session.data(for: question), (answer as? HTTPURLResponse)?.statusCode == 200,
+                  isServing, apiKey == server.apiKey
+            else { return }
+            await Task.detached(priority: .utility) { _ = place.clearOut(inUse: path) }.value
+        }
+    }
+
+    /// For the tests, which wait for it.
+    private(set) var clearingOut: Task<Void, Never>?
+
+    private func run(_ model: ModelPlace.Model) async {
+        let modelName = model.version.name
+        modelPath = model.path
+
+        // Our own server is already up with this file, or on its way. (A newer version can have the same name)
+        if let running = process, running.isRunning, runningModelPath == model.path, loadedFile == LoadedFile(atPath: model.path) {
+            if state == .starting || state == .preparing { return }
+            if await isHealthy() {
+                state = .ready(modelName: modelName)
                 return
             }
-        }
-
-        // 2. Check for an existing bundled or installed local GGUF model (the fastest)
-        if let resolvedLocalModel = installedLocalModelPath() {
-            isUsingAppleIntelligence = false
-            modelPath = resolvedLocalModel
-            settings?.modelPath = resolvedLocalModel
-            await ensureRunning()
-            return
-        }
-
-        isUsingAppleIntelligence = false
-
-        // 3. No local GGUF is installed yet (Lite DMG). Every caller ends up here (launch, Retry,
-        //    Start, the engine picker), so this is where the user is asked: an app that promises to
-        //    work locally must not open a network connection on its own.
-        guard let downloader, await confirmModelDownload() else {
-            state = .failed(Self.noModelMessage)
-            return
-        }
-        state = .downloading(progress: 0, detail: ModelDownloader.startingLine(modelName: liteModel.displayName))
-        let downloadedPath = await downloader.download(liteModel)
-
-        // The download takes minutes. If the user switched to Apple Intelligence meanwhile, that
-        // engine is in charge now: keep the file for later, but leave its status alone and do not
-        // start a server nobody is using.
-        if let settings, settings.engineMode != .localGGUF {
-            return
-        }
-        guard let downloadedPath else {
-            state = .failed(downloader.errorMessage ?? "Model download canceled")
-            return
-        }
-        modelPath = downloadedPath
-        settings?.modelPath = downloadedPath
-
-        await ensureRunning()
-    }
-
-    /// The local model that would be used right now, or nil when none is installed (Lite build before
-    /// its first download).
-    public func installedLocalModelPath() -> String? {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: modelPath) {
-            return modelPath
-        }
-        return otherInstalledModels().first(where: { fm.fileExists(atPath: $0) })
-    }
-
-    /// The model shipped inside the app (full build), then the ones in the models folder.
-    public static func bundledAndDownloadedModels() -> [String] {
-        bundledAndDownloadedModels(resources: Bundle.main.resourceURL?.path, models: AppSettings.appSupportModelsDirectory)
-    }
-
-    static func bundledAndDownloadedModels(resources: String?, models: String) -> [String] {
-        [AppSettings.bundledModelPath(in: resources)].compactMap { $0 }
-            + AppSettings.availableModels(inFolders: AppSettings.modelFolders(resources: resources, models: models))
-    }
-
-    public func ensureRunning() async {
-        let modelName = AppSettings.displayName(forModelPath: modelPath)
-
-        // Our own server is already up with this model
-        if let running = process, running.isRunning, runningModelPath == modelPath, await isHealthy() {
-            state = .ready(modelName: modelName)
-            return
         }
 
         startGeneration &+= 1
@@ -307,18 +251,7 @@ public final class LlamaServerManager: ObservableObject {
             state = .failed("llama-server not found at \(binaryPath)")
             return
         }
-        guard fm.fileExists(atPath: modelPath) else {
-            state = .failed("Model not found at \(modelPath)")
-            return
-        }
-
-        // Reads 4 MB of the file, which takes some milliseconds: not on the main thread
-        state = .starting
-        let path = modelPath, recognise = recognise
-        let recognised = await Task.detached(priority: .userInitiated) { recognise(path) }.value
-        // A newer start, or somebody pressed Stop
-        guard generation == startGeneration, state == .starting else { return }
-        measuredModel = recognised
+        measuredModel = model.version
 
         var nextDevice: ComputeDevice? = .graphicsProcessor
         var problems: [String] = []
@@ -344,26 +277,20 @@ public final class LlamaServerManager: ObservableObject {
         }
     }
 
-    /// `measured`: what the model was recognised as; it has no value of its own, so that no start forgets it.
-    nonisolated static func serverArguments(modelPath: String, port: Int, device: ComputeDevice, measured: MeasuredModel?) -> [String] {
+    nonisolated static func serverArguments(modelPath: String, port: Int, device: ComputeDevice) -> [String] {
         var arguments = [
             "-m", modelPath,
             "--host", "127.0.0.1",
             "--port", String(port),
-            "-c", String(measured?.isReader == true ? contextOfAReader : 2048),
+            "-c", String(contextSize),
             "-np", "1",
             "--no-webui",
             "--no-slots",
             "--reasoning-budget", "0",
-            // Every question begins with the same 200 tokens of instructions. The Gemma models can only
-            // pick up behind them when all of it is kept, and not only the last 512 tokens; without
-            // this they were read anew each time. The answers are the same, and a check takes a fifth
-            // to a third less (small model: 38 instead of 44 ms, larger one: 81 instead of 115).
+            // (Makes no difference for this model. It was measured with it, and stays)
             "--swa-full"
         ]
-        if measured != nil { arguments += guessingAhead }
-        if measured?.isReader == true { arguments += keepingNoEarlierText }
-        if sleeps(measured) { arguments += ["--sleep-idle-seconds", String(Int(restBeforeSleep))] }
+        arguments += guessingAhead + keepingNoEarlierText + ["--sleep-idle-seconds", String(Int(restBeforeSleep))]
         switch device {
         case .graphicsProcessor: arguments += ["-ngl", "99"]
         // Not "-ngl 0", which leaves the graphics processor in use for parts of the work.
@@ -376,8 +303,7 @@ public final class LlamaServerManager: ObservableObject {
     /// where its last two pieces stood before, up to eight more follow as they did there. The model
     /// reads them in one go, and what it would have written differently is thrown away.
     ///
-    /// Only for the models this was measured with (`GuessingAheadLiveTests`): a reply takes a third less
-    /// time, and the suggestions are the same.
+    /// A reply takes a third less time, and the suggestions are the same (`GuessingAheadLiveTests`).
     nonisolated static let guessingAhead = [
         "--spec-type", "ngram-simple",
         "--spec-ngram-simple-size-n", "2",
@@ -386,23 +312,21 @@ public final class LlamaServerManager: ObservableObject {
     ]
 
     /// The server puts what it has read aside, up to 8 GB of it, when the next question begins in another
-    /// way. A reader's questions are nothing but the texts, and no two begin alike: 200 sentences took
-    /// 950 MB, and never helped. (With the other models every question begins with the same
-    /// instructions, and it helps when a question about a word came in between.)
+    /// way. The questions are nothing but the texts, and no two begin alike: 200 sentences took
+    /// 950 MB, and never helped.
     nonisolated static let keepingNoEarlierText = ["--cache-ram", "0"]
 
-    /// How many tokens of text and reply together the server of a reader keeps room for. It takes all of the memory at the
+    /// How many tokens of text and reply together the server keeps room for. It takes all of the memory at the
     /// start, whether it is ever used or not: 112 KB a token with 28 layers, so 112 MB less than with 2048.
     ///
     /// Nothing is lost by it. A reply has at most 512 tokens (`LocalGrammarLLM.tokenLimit`), one that is cut off there is
     /// never offered, and the text in front of it is about as long. The longest text of the shortcut (1,500 characters)
     /// takes some 370 tokens in English and its reply as many: 70 such texts got the same answers to the last letter. A
     /// text in another script can have more than there is room for. It is not sent (`TextPart`), and where the server
-    /// does refuse one, it stays as it was typed (`LocalGrammarLLM.isTooLong`). (Every other model gets instructions
-    /// and examples in front of the text, and keeps 2048.)
-    nonisolated static let contextOfAReader = 1024
+    /// does refuse one, it stays as it was typed (`LocalGrammarLLM.isTooLong`).
+    nonisolated static let contextSize = 1024
 
-    /// When nobody has asked anything for this long, the server of the small reader lets go of the model and of all it keeps for it: of
+    /// When nobody has asked anything for this long, the server lets go of the model and of all it keeps for it: of
     /// 510 MB some 130 are left. The next question loads the model again. That took 0.1 to 0.2 s on an M4 Max, in each of more
     /// than 200 times: after two seconds and after minutes, with the graphics processor busy, on the main processor, and with
     /// a file that macOS had to read from the disk again. It begins with the first key (`stayAwake`), and no question about the first
@@ -411,10 +335,6 @@ public final class LlamaServerManager: ObservableObject {
     ///
     /// People read and think for minutes between two sentences. That is no rest: the model is there then.
     nonisolated static let restBeforeSleep: TimeInterval = 600
-
-    /// Not the 1.7B: it takes 0.23 s to load on the same Mac, and when the first word was finished 150 ms after the first key, nine of
-    /// ten questions about it came too late. Whoever chose that one chose it for what it finds.
-    nonisolated static func sleeps(_ measured: MeasuredModel?) -> Bool { measured == .compactReader }
 
     /// A minimal environment built from scratch: llama-server reads LLAMA_ARG_* and LLAMA_API_KEY
     /// from its environment, so values the user set for their own llama.cpp (or DYLD_* variables)
@@ -465,7 +385,7 @@ public final class LlamaServerManager: ObservableObject {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binaryPath)
         proc.arguments = Self.serverArguments(
-            modelPath: modelPath, port: chosenPort, device: device, measured: measuredModel
+            modelPath: modelPath, port: chosenPort, device: device
         )
         if let runtimeDirectoryPath {
             proc.currentDirectoryURL = URL(fileURLWithPath: runtimeDirectoryPath, isDirectory: true)
@@ -557,26 +477,6 @@ public final class LlamaServerManager: ObservableObject {
         return "On the \(place), llama-server \(whatHappened).\n\(lastLines)"
     }
 
-    /// Another model, or another port: ends the server and starts one with the new one. Nothing happens when the server that
-    /// runs, or is on its way, was started with both already. One change in Settings can arrive here twice (a download
-    /// that is done also changes the chosen model, and so does a start that found another file), and a model of more than
-    /// a gigabyte is not loaded a second time for that. A server that does not answer is for `ensureReady`.
-    public func restart(
-        modelPath newModelPath: String,
-        port newPort: Int? = nil,
-        engineMode: GrammarEngineMode = .localGGUF,
-        settings: AppSettings? = nil,
-        downloader: ModelDownloader? = nil
-    ) async {
-        if engineMode == .localGGUF, process?.isRunning == true, runningModelPath == newModelPath, newPort ?? preferredPort == preferredPort { return }
-        stop()
-        self.modelPath = newModelPath
-        if let newPort {
-            self.preferredPort = newPort
-        }
-        await ensureReady(engineMode: engineMode, settings: settings, downloader: downloader)
-    }
-
     public func stop() {
         guard process != nil else {
             if state == .starting || state == .preparing {
@@ -627,9 +527,8 @@ public final class LlamaServerManager: ObservableObject {
     ///
     /// So the first key after a rest sends a question of its own: one that holds no text, whose answer nobody waits for, and never a
     /// second one before the first is answered. On a quiet M3 Ultra the answer about the first word then came after 27 ms and not 45 when ten
-    /// seconds had passed without a key (the small reader; 29 and not 45 with the large one), and after 27 and not 34 when it was two
-    /// (32 and not 41). With less than that it made no difference, and little while other programs kept the graphics processor busy,
-    /// which keeps it awake: 24 and not 26, and 36 and not 42 with the large one.
+    /// seconds had passed without a key, and after 27 and not 34 when it was two. With less than that it made no difference, and little
+    /// while other programs kept the graphics processor busy, which keeps it awake: 24 and not 26.
     /// It wakes the server as well, and while keys come without a rest there is one every few minutes, so that it knows that somebody
     /// is there. Somebody who only clicks is reading: a question about a text that stands there wakes it by itself.
     ///
@@ -637,20 +536,19 @@ public final class LlamaServerManager: ObservableObject {
     /// when it is gone: the app was replaced by another version in the meantime, or the file was deleted. Then it is started
     /// anew, with the model that is there now.
     /// - Parameter isWriting: false for a click, a paste, or another app that came to the front.
-    public func stayAwake(isWriting: Bool, settings: AppSettings?, now: ContinuousClock.Instant = .now) {
+    public func stayAwake(isWriting: Bool, now: ContinuousClock.Instant = .now) {
         guard isServing else { return }
-        let sleeps = Self.sleeps(measuredModel), rest = now - toldToStayAwakeAt
-        let mayBeAsleep = sleeps && rest >= .seconds(Self.restBeforeSleep)
+        let rest = now - toldToStayAwakeAt, mayBeAsleep = rest >= .seconds(Self.restBeforeSleep)
         if mayBeAsleep, LoadedFile(atPath: modelPath) != loadedFile {
             stop()
-            announceStart(engineMode: .localGGUF)
-            Task { await ensureReady(engineMode: .localGGUF, settings: settings) }
+            announceStart()
+            Task { await ensureReady() }
             return
         }
         guard isWriting else { return }
         let hasRested = now - lastKeyAt >= .seconds(Self.restBeforeWarmUp)
         lastKeyAt = now
-        guard hasRested || sleeps && rest >= .seconds(Self.restBeforeSleep / 4), !isWarmingUp,
+        guard hasRested || rest >= .seconds(Self.restBeforeSleep / 4), !isWarmingUp,
               let server = wordJudgeEndpoint, let question = LlamaNextWordScorer.warmUp(server)
         else { return }
         toldToStayAwakeAt = now

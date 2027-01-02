@@ -55,10 +55,10 @@ public final class SecondLook {
     static let wordsBehind = 2
     /// At most this many characters are taken back.
     static let furthestBack = 25
-    /// From which probability on a first word with a capital is changed where the letters leave much open: it may be a name. The larger model
-    /// was up to 0.93 sure of another word for one that was right ("Chag sameach" -> "Change"), and at least 0.97 of 14 of 15 right ones.
+    /// From which probability on a first word with a capital is changed where the letters leave much open: it may be a name. A larger
+    /// model was up to 0.93 sure of another word for one that was right ("Chag sameach" -> "Change"), and at least 0.97 of 14 of 15 right ones.
     static let sureOfAFirstWord = 0.98
-    /// And from which on it is taken for two. The small model was up to 0.92 sure that a surname is two words ("Applewhite", "Younghusband"), and
+    /// And from which on it is taken for two. The model was up to 0.92 sure that a surname is two words ("Applewhite", "Younghusband"), and
     /// more than 0.95 in 41 of 45 lines that began with two words written as one ("Thankyou", "Everytime").
     static let sureThatAFirstWordIsTwo = 0.95
     /// A word with more slips than this in it is not recognised by its letters any more (`Slip.cost`).

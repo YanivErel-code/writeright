@@ -62,50 +62,32 @@ public struct NextWordScore: Equatable, Sendable {
 }
 
 /// How a model is asked which word comes next, and how far ahead of the others a word has to be before
-/// it is believed. Both were chosen by measuring (`TypoContextBenchmarkTests`), for each model by itself:
-/// one that is asked in another's way is not wrong more often, but hardly ever sure.
+/// it is believed. Both were chosen by measuring (`TypoContextBenchmarkTests`), and belong to the model file.
 public struct WordAsking: Hashable, Sendable {
     /// Stands in front of the sentence.
     public let opening: String
     /// Natural-log units: 7 is about 1,100 times as probable as every other word, 4 about 55 times.
     public let sureMargin: Double
     public let likelyMargin: Double
-    /// From when on it is believed about a word it looks at a second time. Nil for a model that is not asked.
-    public let secondLook: SecondLook.Limits?
+    /// From when on it is believed about a word it looks at a second time.
+    public let secondLook: SecondLook.Limits
 
-    public init(opening: String, sureMargin: Double, likelyMargin: Double, secondLook: SecondLook.Limits? = nil) {
+    public init(opening: String, sureMargin: Double, likelyMargin: Double, secondLook: SecondLook.Limits) {
         self.secondLook = secondLook
         self.opening = opening
         self.sureMargin = sureMargin
         self.likelyMargin = likelyMargin
     }
 
-    /// The small model: it goes on with the sentence as it stands, without any format around it.
-    public static let plain = WordAsking(opening: "", sureMargin: 7, likelyMargin: 4)
-
-    /// The reader (`MeasuredModel.reader`): the sentence is the beginning of its reply to an empty message,
+    /// For `MeasuredModel.compactReader`: the sentence is the beginning of its reply to an empty message,
     /// in the format of the chat template in its file. In a reply it writes right text, and so the word
-    /// that is right here comes first. The bare sentence leaves it in doubt: of the 430 words of
-    /// TypoContextBenchmarkTests it then settled 203, and 286 so, both with one wrong. Shown the typed word
+    /// that is right here comes first. The bare sentence leaves it in doubt. Shown the typed word
     /// as well it goes by the letters and not by the sentence, and makes "flight" of "they got into a flght".
-    /// The margins were set so that it makes no more wrong changes than the small model does.
-    public static let inReply = WordAsking(opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3)
-
-    /// The larger reader (`MeasuredModel.largeReader`) is asked in the same way, and the margins above do for it: of the 430
-    /// choices between close words it settles 331 right and none wrong.
-    public static let inReplyOfTheLargeReader = WordAsking(
-        opening: beginningOfAReply, sureMargin: 5, likelyMargin: 3, secondLook: SecondLook.Limits(none: 0.6, some: 0.6, much: 0.9, split: 0.95)
-    )
-
-    /// The same for the small reader since 1.3.8 (`MeasuredModel.compactReader`). The spell checker's own first guess needs a little less
-    /// of a lead from it: of the 460 words of TypoContextBenchmarkTests with several close ones it then settles 317 right and not 300,
-    /// with the same 5 wrong.
+    /// Of the 460 words of TypoContextBenchmarkTests with several close ones it settles 317 right and 5 wrong.
     // WITH ANOTHER FILE: its margins (WRITERIGHT_TYPO_BENCH_MARGINS tries others), and its answers recorded (testRecordJudgeAnswers).
     public static let inReplyOfTheCompactReader = WordAsking(
-        opening: beginningOfAReply, sureMargin: 5, likelyMargin: 2.5, secondLook: SecondLook.Limits(none: 0.6, some: 0.8, much: 0.98, split: 0.7)
+        opening: "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n", sureMargin: 5, likelyMargin: 2.5, secondLook: SecondLook.Limits(none: 0.6, some: 0.8, much: 0.98, split: 0.7)
     )
-
-    private static let beginningOfAReply = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n"
 }
 
 /// The questions `ModelWordJudge` asks a language model. They return nil when there is no
@@ -115,10 +97,10 @@ public protocol NextWordScoring: AnyObject {
     /// Then nothing is sent and nobody waits.
     var isReady: Bool { get }
 
-    /// The way of the model that is asked now.
+    /// The way the model is asked.
     var asking: WordAsking { get }
 
-    /// Another one after every start of the server, which may have been with another model, and each time it has loaded its model
+    /// Another one after every start of the server, and each time it has loaded its model
     /// again after a long rest.
     var serverStart: String { get }
 
@@ -143,15 +125,14 @@ public protocol NextWordScoring: AnyObject {
 }
 
 extension NextWordScoring {
-    public var asking: WordAsking { .plain }
+    public var asking: WordAsking { MeasuredModel.newest.wordAsking }
     public var serverStart: String { "" }
 }
 
 /// Decides between equally close words with a local language model used as a plain next-word
 /// model: which candidate is most probable after the sentence so far, and by how much.
 ///
-/// The rule was chosen from measurements on the models the app ships (see `Tests/.../Fixtures` and
-/// the changelog of 1.3.1); a wrong silent change counts far more than a missed one:
+/// The rule was chosen from measurements (see `Tests/.../Fixtures`); a wrong silent change counts far more than a missed one:
 /// - at least one word of the same sentence stands in front of the word;
 /// - the most probable candidate is a word the model writes as a single token (a common word);
 /// - it is at least the model's `WordAsking.sureMargin` more probable than every other candidate:
@@ -238,8 +219,7 @@ public final class ModelWordJudge: WordChoiceJudge {
     }
 
     /// How much more probable than the typed word another one has to be, in natural-log units: 2 is about 7 times, 5 about 150 times.
-    /// Of 337 right repairs and 182 wrong ones of the spell checker in lines people typed, the large reader lets 310 and 28
-    /// through, the reader 315 and 38, and the small model about as many. (The margins are the same for all three.)
+    /// Of 337 right repairs and 182 wrong ones of the spell checker in lines people typed, it lets about 315 and 38 through.
     static func lead(of doubt: Slip.Doubt) -> Double {
         switch doubt {
         case .none: return 2
@@ -280,7 +260,7 @@ public final class ModelWordJudge: WordChoiceJudge {
     /// it too close to the leader. Returns `.unavailable` when such an answer is needed and missing.
     public static func verdict(
         scores: [NextWordScore],
-        asking: WordAsking = .plain,
+        asking: WordAsking = MeasuredModel.newest.wordAsking,
         restOfWord: (String) -> Double?
     ) -> WordChoiceVerdict {
         let sureMargin = asking.sureMargin, likelyMargin = asking.likelyMargin

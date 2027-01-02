@@ -2,8 +2,7 @@ import Foundation
 import Combine
 import CryptoKit
 
-public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
-    public let id: String
+public struct DownloadableModelSpec: Equatable, Sendable {
     public let displayName: String
     public let filename: String
     public let url: URL
@@ -16,7 +15,6 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
     public let terms: String
 
     public init(
-        id: String,
         displayName: String,
         filename: String,
         url: URL,
@@ -25,7 +23,6 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
         sha256: String,
         terms: String = ""
     ) {
-        self.id = id
         self.displayName = displayName
         self.filename = filename
         self.url = url
@@ -43,58 +40,23 @@ public struct DownloadableModelSpec: Equatable, Identifiable, Sendable {
 
 @MainActor
 public final class ModelDownloader: NSObject, ObservableObject {
-    /// The larger of the two earlier models (`MeasuredModel.larger`): what a Lite copy started with up to 1.3.6, and what
-    /// the full app offered in Settings. Downloaded only while the numbers of its successor are missing (`LargerModelPlan`).
-    nonisolated public static let largerModel = DownloadableModelSpec(
-        id: "writeright-gemma3-1b-gec-1",
-        displayName: "WriteRight Gemma 3 1B (769 MB)",
-        filename: "writeright-gemma3-1b-gec-Q4_K_M.gguf",
-        // A release of its own, which holds this one file: not "latest", which moves with every version
-        url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/model-1b-1/writeright-gemma3-1b-gec-Q4_K_M.gguf")!,
-        approxSizeMB: 769,
-        sizeBytes: 806_064_992,
-        sha256: "80fc2f5aed900fa28cf31223b2054f245d59a90dace99f30e67978bd7a5b6849",
-        terms: "It is a version of Google's Gemma trained for WriteRight, provided under the Gemma Terms of Use (gemma.ai/resources/terms)."
-    )
-
-    /// One of the models that say how sure they were (`MeasuredModel.isReader`), as a download: the one inside the full
-    /// app for a Lite copy, and the other one for whoever wants it. Nil until its numbers are entered
-    /// (`scripts/enter_model.sh`), and for one that is not offered any more.
-    nonisolated public static func readerModel(_ reader: MeasuredModel) -> DownloadableModelSpec? {
-        readerModel(reader, entered: MeasuredModel.marks[reader] ?? [], sha256: MeasuredModel.wholeFile[reader])
-    }
+    /// The language model as a download, for a Lite copy. Nil until its numbers are entered (`scripts/enter_model.sh`).
+    nonisolated public static let model = model(.newest, entered: MeasuredModel.marks[.newest] ?? [], sha256: MeasuredModel.wholeFile[.newest])
 
     /// Of the files that were entered the newest: the release holds that one, and `wholeFile` its checksum. The ones before it
     /// are only recognised.
-    nonisolated static func readerModel(_ reader: MeasuredModel, entered: [MeasuredModel.Mark], sha256: String?) -> DownloadableModelSpec? {
-        guard reader.isReader, let release = reader.release, let mark = entered.last, let sha256 else { return nil }
-        let megabytes = megabytes(mark.bytes), filename = readerFilename(reader)
+    nonisolated static func model(_ model: MeasuredModel, entered: [MeasuredModel.Mark], sha256: String?) -> DownloadableModelSpec? {
+        guard let mark = entered.last, let sha256 else { return nil }
         return DownloadableModelSpec(
-            id: reader.fileName + "-1",
-            displayName: "\(readerName(reader)) (\(megabytes) MB)",
-            filename: filename,
-            url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/\(release)/\(filename)")!,
-            approxSizeMB: megabytes,
+            displayName: model.name,
+            filename: model.filename,
+            url: URL(string: "https://github.com/YanivErel-code/writeright/releases/download/\(model.release)/\(model.filename)")!,
+            approxSizeMB: Int((Double(mark.bytes) / 1_048_576).rounded()),
             sizeBytes: mark.bytes,
             sha256: sha256,
             terms: "It is a version of Qwen3 by Alibaba Cloud trained for WriteRight, provided under the Apache License 2.0 (apache.org/licenses/LICENSE-2.0)."
         )
     }
-
-    nonisolated static func readerName(_ reader: MeasuredModel) -> String { "WriteRight Qwen3 " + (reader == .largeReader ? "1.7B" : "0.6B") }
-    /// (The names of the first two say how the numbers in them are kept. The next file of one model may keep them in another way.)
-    nonisolated static func readerFilename(_ reader: MeasuredModel) -> String {
-        reader.fileName + (reader == .compactReader ? "" : "-Q4_K_M") + ".gguf"
-    }
-
-    /// What the list in Settings calls it: two models have the same name there, and the older one of them says so.
-    nonisolated static func readerNameInTheList(_ reader: MeasuredModel) -> String {
-        if let spec = readerModel(reader) { return spec.displayName }
-        guard reader.release == nil, let mark = MeasuredModel.marks[reader]?.last else { return readerName(reader) }
-        return "\(readerName(reader)), version 1.3.7 (\(megabytes(mark.bytes)) MB)"
-    }
-
-    nonisolated private static func megabytes(_ bytes: Int64) -> Int { Int((Double(bytes) / 1_048_576).rounded()) }
 
     @Published public private(set) var isDownloading: Bool = false
     @Published public private(set) var progress: Double = 0
@@ -136,43 +98,26 @@ public final class ModelDownloader: NSObject, ObservableObject {
         )
     }
 
-    /// "WriteRight Gemma 3 1B (769 MB)" as "WriteRight Gemma 3 1B": a status line gives the size itself, or leaves it out.
-    nonisolated public static func nameWithoutSize(_ modelName: String) -> String {
-        if modelName.hasSuffix(")"), let open = modelName.range(of: " (", options: .backwards) {
-            return String(modelName[..<open.lowerBound])
-        }
-        return modelName
-    }
-
     /// The line before the first figures arrive, and where no figures are shown (the menu).
     nonisolated public static func startingLine(modelName: String) -> String {
-        "Downloading \(nameWithoutSize(modelName))…"
+        "Downloading \(modelName)…"
     }
 
-    /// The model's name is shown without its size in brackets, because the line gives the size.
     nonisolated public static func statusLine(
         modelName: String,
         downloadedMB: Double,
         totalMB: Double,
         isWaitingForNetwork: Bool
     ) -> String {
-        let name = nameWithoutSize(modelName)
         if isWaitingForNetwork {
-            return "Waiting for a network connection to download \(name)…"
+            return "Waiting for a network connection to download \(modelName)…"
         }
-        return "Downloading \(name): \(Int(downloadedMB)) of \(Int(totalMB)) MB"
+        return "Downloading \(modelName): \(Int(downloadedMB)) of \(Int(totalMB)) MB"
     }
 
     public func download(_ spec: DownloadableModelSpec) async -> String? {
-        let dir = modelsDirectory
-        let fm = FileManager.default
-        try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
-
-        let dest = (dir as NSString).appendingPathComponent(spec.filename)
-        if fm.fileExists(atPath: dest) && Self.isValidGGUF(atPath: dest) && Self.fileSize(atPath: dest) == spec.sizeBytes {
-            return dest
-        }
-
+        try? FileManager.default.createDirectory(atPath: modelsDirectory, withIntermediateDirectories: true)
+        let dest = (modelsDirectory as NSString).appendingPathComponent(spec.filename)
         if isDownloading {
             // The same file is already on its way: wait for that download.
             guard activeSpec == spec else { return nil }
@@ -183,11 +128,11 @@ public final class ModelDownloader: NSObject, ObservableObject {
 
         isDownloading = true
         isWaitingForNetwork = false
+        errorMessage = nil
         progress = 0
         downloadedMB = 0
         totalMB = Double(spec.approxSizeMB)
         activeModelName = spec.displayName
-        errorMessage = nil
         targetPath = dest
         activeSpec = spec
 

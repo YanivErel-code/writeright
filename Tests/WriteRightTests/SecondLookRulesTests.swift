@@ -240,7 +240,7 @@ final class SecondLookRulesTests: XCTestCase {
     /// Fails without: `forgetUnknownWords`, in each of the places that call it.
     func testTheUnknownWordsAreForgotten() throws {
         for forget in [
-            { $0.corrector.forgetLastSentence() }, { $0.secureInputStarts() }, { $0.learner.forgetRecent() },
+            { $0.corrector.forgetUnknownWords() }, { $0.secureInputStarts() }, { $0.learner.forgetRecent() },
             { $0.settings.liveTypoAutoCorrect = false; $0.wait(1) },
         ] as [(Typist) -> Void] {
             let (typist, _) = try typist(makes: [:])

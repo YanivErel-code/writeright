@@ -223,10 +223,10 @@ final class LaunchHardeningTests: XCTestCase {
 
     // MARK: - The model file the app accepts
 
-    func testDownloadIsPinnedToOneReleaseAndChecksum() {
-        let spec = ModelDownloader.largerModel
+    func testDownloadIsPinnedToOneReleaseAndChecksum() throws {
+        let spec = try XCTUnwrap(ModelDownloader.model)
         XCTAssertFalse(spec.url.absoluteString.contains("/latest/"), "That address moves with every version")
-        XCTAssertTrue(spec.url.absoluteString.hasSuffix("/releases/download/model-1b-1/" + spec.filename))
+        XCTAssertTrue(spec.url.absoluteString.hasSuffix("/releases/download/model-reader-2/" + spec.filename))
         XCTAssertEqual(spec.url.scheme, "https")
         XCTAssertEqual(spec.sha256.count, 64)
         XCTAssertGreaterThan(spec.sizeBytes, 100_000_000)
@@ -234,12 +234,8 @@ final class LaunchHardeningTests: XCTestCase {
 
     /// The file that is downloaded and the one that is packed into WriteRight.dmg are the ones the
     /// check knows: with any other file the app would work, but less well, and nobody would notice.
-    func testTheShippedModelsAreTheMeasuredOnes() throws {
-        let spec = ModelDownloader.largerModel
-        XCTAssertEqual(spec.sha256, MeasuredModel.wholeFile[.larger])
-        XCTAssertTrue(MeasuredModel.marks[.larger, default: []].contains { $0.bytes == spec.sizeBytes })
-
-        // The script has no name and no checksum of its own (LargerModelPlanTests runs it), and stops before it builds
+    func testTheShippedModelIsTheMeasuredOne() throws {
+        // (The download: MeasuredModelTests.) The script has no name and no checksum of its own (ModelScriptsTests runs it), and stops before it builds
         // anything when none is entered
         let script = try RepositoryFiles.text(of: "scripts/package_dmg.sh")
         XCTAssertNil(script.range(of: "writeright-qwen3"))
@@ -248,12 +244,6 @@ final class LaunchHardeningTests: XCTestCase {
             XCTAssertLessThan(check.lowerBound, try XCTUnwrap(script.range(of: later), later).lowerBound, later)
         }
         XCTAssertNil(script.range(of: "[0-9a-f]{64}", options: .regularExpression))
-    }
-
-    /// A folder with both: the larger one trained for WriteRight goes before Google's own.
-    func testTheModelsHaveTheirOwnNames() {
-        XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/" + ModelDownloader.largerModel.filename), "WriteRight Gemma 3 1B (769 MB)")
-        XCTAssertEqual(AppSettings.displayName(forModelPath: "/m/gemma-3-1b-it-Q4_K_M.gguf"), "Gemma 3 1B (769 MB)")
     }
 
     func testDownloadedFileMustMatchSizeAndChecksum() throws {
@@ -270,7 +260,7 @@ final class LaunchHardeningTests: XCTestCase {
 
         func spec(size: Int64, sha: String) -> DownloadableModelSpec {
             DownloadableModelSpec(
-                id: "t", displayName: "t", filename: "model.gguf",
+                displayName: "t", filename: "model.gguf",
                 url: URL(string: "https://example.invalid/model.gguf")!,
                 approxSizeMB: 1, sizeBytes: size, sha256: sha
             )
@@ -337,13 +327,13 @@ final class LaunchHardeningTests: XCTestCase {
     func testNothingIsServedBeforeAServerOfOurOwnIsRunning() async {
         let manager = LlamaServerManager(
             port: AppSettings.defaultServerPort + 2,
-            modelPath: "/nonexistent/model.gguf",
+            place: ModelPlace(resources: nil, models: "/nonexistent", tidiesUp: false),
             binaryPath: "/nonexistent/llama-server",
             stateDirectory: NSTemporaryDirectory() + "writeright-tests-\(UUID().uuidString)"
         )
         XCTAssertFalse(manager.isServing)
         XCTAssertEqual(manager.apiKey, "")
-        await manager.ensureRunning()
+        await manager.ensureReady()
         XCTAssertFalse(manager.isServing)
         XCTAssertFalse(manager.state.isReady, "A missing runtime is a failure, never a reason to use another server")
     }
@@ -406,42 +396,15 @@ final class LaunchHardeningTests: XCTestCase {
         XCTAssertTrue(relaunched.isAppIgnored("com.1password.1password"))
     }
 
-    func testProtectedWordIsNotDoubledWhenTheModelKeptIt() {
-        // The model inserted "the" and capitalised the product name: nothing to restore
+    func testAWordOfTheDictionaryComesBackAsTyped() {
+        // The capital on the user's own word is dropped, and nothing is left to offer...
         XCTAssertEqual(
-            LocalGrammarLLM.puttingBackProtectedWords(
-                original: "open claude code",
-                corrected: "Open the Claude code.",
-                protectedWords: ["claude"]
-            ),
-            "Open the Claude code."
-        )
-        // The model replaced the protected word with another one: the original comes back
-        XCTAssertEqual(
-            LocalGrammarLLM.puttingBackProtectedWords(
-                original: "i use ollama daily",
-                corrected: "I use llama daily.",
-                protectedWords: ["ollama"]
-            ),
-            "I use ollama daily."
-        )
-        // What the app offers after its check of every change (GrammarGuard): the invented "the"
-        // and the capital on the user's own word are dropped, and nothing is left to offer...
-        XCTAssertEqual(
-            LocalGrammarLLM.restoreProtectedWords(
-                original: "open claude code",
-                corrected: "Open the Claude code.",
-                protectedWords: ["claude"]
-            ),
+            SureModel.review("open claude code", "Open Claude code.", words: ["claude"]).text,
             "open claude code"
         )
         // ...while a repair ("i" -> "I") is offered, with the user's word as typed
         XCTAssertEqual(
-            LocalGrammarLLM.restoreProtectedWords(
-                original: "i use ollama daily",
-                corrected: "I use llama daily.",
-                protectedWords: ["ollama"]
-            ),
+            SureModel.review("i use ollama daily", "I use llama daily.", words: ["ollama"]).text,
             "I use ollama daily."
         )
     }

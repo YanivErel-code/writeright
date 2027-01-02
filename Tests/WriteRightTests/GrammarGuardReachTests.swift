@@ -8,7 +8,7 @@ final class GrammarGuardReachTests: XCTestCase {
     typealias Class = GrammarGuard.ChangeClass
     typealias Reach = GrammarGuard.Reach
 
-    private let standard = GrammarGuard.Thresholds.standard
+    private let standard = GrammarGuard.Thresholds.compactReader
 
     /// The misspelt and the rare words of these tests, with the lists macOS had for them on one evening. Its lists change, and what is
     /// made of one must not (`Lexicon.handedIn`). One test asks the Mac it runs on.

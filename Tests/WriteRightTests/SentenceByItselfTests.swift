@@ -7,8 +7,7 @@ final class SentenceByItselfTests: XCTestCase {
     static func answer(_ typed: String, _ meant: String, sure: Double = 0.999) -> GrammarCheckResult? {
         guard typed != meant, let reply = ReplyConfidence(pieces: [.init(text: meant, logprob: log(sure))], text: meant) else { return nil }
         let review = GrammarGuard.review(
-            original: typed, proposed: meant, personalDictionary: [], latitude: .byConfidence, dictionaryQuestions: nil,
-            confidence: reply, thresholds: .compactReader
+            original: typed, proposed: meant, personalDictionary: [], confidence: reply, thresholds: .compactReader
         )
         return review.text == typed ? nil : GrammarCheckResult(original: typed, corrected: review.text, latencyMs: 1, changes: review.changes)
     }
@@ -48,7 +47,7 @@ final class SentenceByItselfTests: XCTestCase {
     /// Fails without: the style of a suggestion left out of the pieces, and the test that they add up to it.
     func testStyleIsNoPiece() throws {
         XCTAssertEqual(try pieces("the key it not in the box", "The key is not in the box."), ["it>is"])
-        let change = GrammarGuard.Change(from: "it", to: "is", kept: true, reason: .confusable, changeClass: .meaningTurner, confidence: 1, place: 2)
+        let change = GrammarGuard.Change(from: "it", to: "is", kept: true, reason: .sure, changeClass: .meaningTurner, confidence: 1, place: 2)
         func count(_ corrected: String) -> Int {
             SentencePiece.pieces(of: GrammarCheckResult(original: "the key it not there", corrected: corrected, latencyMs: 1, changes: [change])).count
         }
@@ -111,7 +110,7 @@ final class SentenceByItselfTests: XCTestCase {
     /// Fails without: each half of `SureFixes.turnsTheMeaning`, and the question to it.
     func testTheMeaningIsNeverTurned() throws {
         func turns(_ from: String, _ to: String) -> Bool {
-            SureFixes.turnsTheMeaning(GrammarGuard.Change(from: from, to: to, kept: true, reason: .nearWord, changeClass: .meaningTurner, confidence: 1))
+            SureFixes.turnsTheMeaning(GrammarGuard.Change(from: from, to: to, kept: true, reason: .sure, changeClass: .meaningTurner, confidence: 1))
         }
         for (from, to) in [("now", "not"), ("not", "now"), ("to", "two"), ("won", "one"), ("he", "she"), ("your", "our"), ("wont", "want"), ("not", "")] { XCTAssertTrue(turns(from, to), "\(from) > \(to)") }
         for (from, to) in [("it", "is"), ("to", "too"), ("sot", "not"), ("nto", "not"), ("dont", "don't"), ("your", "you're"), ("", "the")] { XCTAssertFalse(turns(from, to), "\(from) > \(to)") }
@@ -122,7 +121,7 @@ final class SentenceByItselfTests: XCTestCase {
     }
 
     private func change(_ from: String, _ to: String, _ kind: GrammarGuard.ChangeClass = .meaningTurner) -> GrammarGuard.Change {
-        GrammarGuard.Change(from: from, to: to, kept: true, reason: .nearWord, changeClass: kind, confidence: 1)
+        GrammarGuard.Change(from: from, to: to, kept: true, reason: .sure, changeClass: kind, confidence: 1)
     }
 
     /// The model was 0.9999 sure of most of the first ones.
@@ -141,20 +140,19 @@ final class SentenceByItselfTests: XCTestCase {
         ] {
             XCTAssertFalse(SureFixes.mayTakeAName(change(from, to)), "\(from) > \(to)")
         }
-        for table in [SureFixes.compactReader, .largeReader] {
-            for (name, word) in [("lou", "you"), ("herb", "her"), ("trey", "them"), ("per", "her")] {
-                let typist = try typist(sure: 0.9999, [name: word])
-                typist.limits = table
-                let line = "So they told \(name) it is not on the list we have "
-                typist.type(line)
-                typist.pressReturn()
-                XCTAssertEqual(typist.lastLine, line)
-            }
-            let typist = try typist(sure: 0.9999, ["al": "all", "yuo": "you"])
+        let table = SureFixes.compactReader
+        for (name, word) in [("lou", "you"), ("herb", "her"), ("trey", "them"), ("per", "her")] {
+            let typist = try typist(sure: 0.9999, [name: word])
             typist.limits = table
-            typist.type("Can you ask al what yuo want there ")
-            XCTAssertEqual(typist.field, "Can you ask al what you want there ")
+            let line = "So they told \(name) it is not on the list we have "
+            typist.type(line)
+            typist.pressReturn()
+            XCTAssertEqual(typist.lastLine, line)
         }
+        let typist = try typist(sure: 0.9999, ["al": "all", "yuo": "you"])
+        typist.limits = table
+        typist.type("Can you ask al what yuo want there ")
+        XCTAssertEqual(typist.field, "Can you ask al what you want there ")
     }
 
     /// Nor by the two fixers of a single word, whatever the model makes of it.
@@ -188,18 +186,17 @@ final class SentenceByItselfTests: XCTestCase {
         }
     }
 
-    /// So sure is the smaller model of two words with a slipped space and a wrong letter beside it, at the end of a line.
+    /// So sure is the model of two words with a slipped space and a wrong letter beside it, at the end of a line.
     ///
     /// Fails with: 0.9 and 0.93 for it, as before.
-    func testTheSmallerModelNeedsToBeLessSureOfASlippedSpace() {
+    func testItNeedsToBeLessSureOfASlippedSpace() {
         for (sure, isFixed) in [(0.895, true), (0.84, false)] {
             let changes = [("wa", "was", GrammarGuard.ChangeClass.otherWord, sure), ("sot", "not", .meaningTurner, 0.9927)].map {
-                GrammarGuard.Change(from: $0.0, to: $0.1, kept: true, reason: .nearWord, changeClass: $0.2, confidence: $0.3)
+                GrammarGuard.Change(from: $0.0, to: $0.1, kept: true, reason: .sure, changeClass: $0.2, confidence: $0.3)
             }
             let piece = SentencePiece(place: 0..<6, typed: "wa sot", meant: "was not", changes: changes, wordsBehind: 1, wordInFront: "lamp")
             XCTAssertEqual(SureFixes.compactReader.allow(piece, at: .beforeReturn), isFixed, "\(sure)")
             XCTAssertEqual(SureFixes.compactReader.allow(piece, at: .betweenWords), isFixed, "\(sure)")
-            XCTAssertFalse(SureFixes.largeReader.allow(piece, at: .betweenWords))
         }
     }
 
@@ -226,29 +223,26 @@ final class SentenceByItselfTests: XCTestCase {
         XCTAssertEqual(typist.fixes, [], "its own limit counts, and not that of its changes")
     }
 
-    /// Fails without: a table for each model of ours and none for another, a higher bar with less behind a word and at Return, and nothing
+    /// Fails without: the table of the model, a higher bar with less behind a word and at Return, and nothing
     /// with no word behind it yet.
-    func testTheTables() throws {
+    func testTheTable() throws {
         XCTAssertEqual(MeasuredModel.compactReader.sureFixes, .compactReader)
-        XCTAssertEqual(MeasuredModel.largeReader.sureFixes, .largeReader)
-        XCTAssertNil(MeasuredModel.reader.sureFixes)
-        for table in [SureFixes.compactReader, .largeReader] {
-            let slipped = try XCTUnwrap(table.slippedSpace)
-            for limits in table.limits.values + [slipped] {
-                XCTAssertGreaterThan(limits.atOnce, 1)
-                XCTAssertGreaterThanOrEqual(limits.oneBehind, limits.later)
-                XCTAssertGreaterThan(limits.beforeReturn, limits.later)
-                XCTAssertGreaterThanOrEqual(limits.later, limits == slipped ? 0.85 : 0.9)
-            }
-            for kind in [GrammarGuard.ChangeClass.wordForm, .wordAdded, .wordRemoved] { XCTAssertNil(table.limits[kind], "\(kind) did not meet the bar") }
-            for (sure, isFixed) in [(0.97, true), (0.8, false)] {
-                let typist = try typist(app: terminal, sure: sure, ["wa sot": "was not"])
-                typist.limits = table
-                typist.type("The old lamp wa sot ")
-                XCTAssertEqual(typist.fixes, [])
-                typist.type("there ")
-                XCTAssertEqual(typist.fixes, isFixed ? ["wa sot>was not"] : [])
-            }
+        let table = SureFixes.compactReader
+        let slipped = try XCTUnwrap(table.slippedSpace)
+        for limits in table.limits.values + [slipped] {
+            XCTAssertGreaterThan(limits.atOnce, 1)
+            XCTAssertGreaterThanOrEqual(limits.oneBehind, limits.later)
+            XCTAssertGreaterThan(limits.beforeReturn, limits.later)
+            XCTAssertGreaterThanOrEqual(limits.later, limits == slipped ? 0.85 : 0.9)
+        }
+        for kind in [GrammarGuard.ChangeClass.wordForm, .wordAdded, .wordRemoved] { XCTAssertNil(table.limits[kind], "\(kind) did not meet the bar") }
+        for (sure, isFixed) in [(0.97, true), (0.8, false)] {
+            let typist = try typist(app: terminal, sure: sure, ["wa sot": "was not"])
+            typist.limits = table
+            typist.type("The old lamp wa sot ")
+            XCTAssertEqual(typist.fixes, [])
+            typist.type("there ")
+            XCTAssertEqual(typist.fixes, isFixed ? ["wa sot>was not"] : [])
         }
     }
 
@@ -572,9 +566,8 @@ final class SentenceByItselfTests: XCTestCase {
         let typed = "so the key it not here", limits = SureFixes(limits: [.meaningTurner: .init(2, 2, 2, beforeReturn: 0.9)])
         var buffer = KeystrokeBuffer(appBundleId: chat)
         buffer.append(typed)
-        let engine = GrammarProofreader.Engine.measuredModel(.compactReader)
         @Sendable func suggestion(_ text: String, after seconds: TimeInterval) async throws -> GrammarCheckResult? {
-            try await GrammarProofreader.suggestion(for: text, engine: engine, personalDictionary: [], typoFixer: { $0 }, ask: { sent, _ in
+            try await GrammarProofreader.suggestion(for: text, model: .newest, personalDictionary: [], ask: { sent in
                 try await Task.sleep(for: .seconds(seconds))
                 let reply = sent.replacingOccurrences(of: " it ", with: " is ")
                 return GrammarProofreader.Answer(content: reply, finishReason: "stop", latencyMs: 1, pieces: [.init(text: reply, logprob: -0.0001)])

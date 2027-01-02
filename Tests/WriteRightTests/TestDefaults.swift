@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import WriteRightCore
 
 /// A settings store of its own for one test, kept in memory.
 ///
@@ -41,5 +42,20 @@ final class MemoryDefaults: UserDefaults {
 enum TestDefaults {
     static func make(_ testCase: XCTestCase) throws -> UserDefaults {
         MemoryDefaults()
+    }
+}
+
+extension FastTypoCorrector {
+    /// What becomes of a text that is typed from its beginning to its end.
+    func typed(_ text: String, personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary) -> String {
+        resetCapsLockStreak()
+        return text.reduce(into: "") { field, character in
+            if character.isWhitespace || ".,?!;:".contains(character),
+               let fix = correctTrailingSpan(in: field, allowFieldStartCapitalization: true, personalDictionary: personalDictionary) {
+                field.removeLast(min(fix.oldLength, field.count))
+                field += fix.replacement
+            }
+            field.append(character)
+        }
     }
 }

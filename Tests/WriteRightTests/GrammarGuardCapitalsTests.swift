@@ -25,20 +25,6 @@ final class GrammarGuardCapitalsTests: XCTestCase {
         }
     }
 
-    /// Apple Intelligence and the models nobody has measured say "me" for "I" as well.
-    ///
-    /// Fails without: `capitalsToKeep` in `judgeChange` and in `judge` (two words that are one).
-    func testNorWithAnotherModel() {
-        for (typed, right) in [
-            ("between you and I it was fine", "between you and me it was fine"), ("they told I about the plan", "they told me about the plan"),
-            ("the cat is I n the garden", "the cat is in the garden"),
-        ] {
-            for latitude in [GrammarGuard.Latitude.strict, .wide, .measuredLarger, .measuredSmall] {
-                XCTAssertEqual(GrammarGuard.offer(original: typed, proposed: right, personalDictionary: [], latitude: latitude), right)
-            }
-        }
-    }
-
     /// Fails without: the start of a sentence, the quotation and the model's own capital in `capitalsToKeep`.
     func testWhereASentenceBeginsTheWordKeepsOne() {
         for (typed, reply, right) in [

@@ -4,13 +4,13 @@ import Foundation
 // Types lines as somebody would and writes down, for every moment at which the app asks, what the check of the sentence would change and how sure the model was.
 // Nothing of it goes in. Compiled together with Sources/WriteRightCore by fit.sh.
 //
-//   log <port> <file with the server's key> <compact|large> <lines.jsonl> <log.jsonl>
+//   log <port> <file with the server's key> <lines.jsonl> <log.jsonl>
 //
 // A line of the input: {"id": ..., "input": the line as it was typed, "output": the line put right}. A run that was stopped goes on where it was.
 let arguments = CommandLine.arguments
 let port = Int(arguments[1])!, key = try! String(contentsOfFile: arguments[2], encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-let model: MeasuredModel = arguments[3] == "large" ? .largeReader : .compactReader, engine = GrammarProofreader.Engine.measuredModel(model)
-let scorer = LlamaNextWordScorer(endpoint: { LlamaNextWordScorer.Endpoint(port: port, apiKey: key, asking: model.wordAsking!) })
+let model = MeasuredModel.newest
+let scorer = LlamaNextWordScorer(endpoint: { LlamaNextWordScorer.Endpoint(port: port, apiKey: key, asking: model.wordAsking) })
 let fixer = FastTypoCorrector(), second = SecondLook(reader: scorer, pauseAfterFailure: 0), reader = GivableReply(timeoutSeconds: 60)
 fixer.wordJudge = ModelWordJudge(scorer: scorer, timeLimit: 5, pauseAfterFailure: 0)
 let personal = AppSettings.defaultPersonalDictionary
@@ -18,8 +18,8 @@ let personal = AppSettings.defaultPersonalDictionary
 func object(_ line: Data) -> [String: Any]? { (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] }
 
 func pieces(of text: String) async -> [[String: Any]] {
-    let result = try? await GrammarProofreader.suggestion(for: text, engine: engine, personalDictionary: personal, typoFixer: { $0 }, ask: { sent, examples in
-        try await reader.reply(to: sent, port: port, apiKey: key, includeFewShot: examples, plainly: true)
+    let result = try? await GrammarProofreader.suggestion(for: text, model: model, personalDictionary: personal, ask: { sent in
+        try await reader.reply(to: sent, port: port, apiKey: key)
     })
     guard let result = result ?? nil else { return [] }
     return SentencePiece.pieces(of: result).map { piece in
@@ -34,16 +34,16 @@ func pieces(of text: String) async -> [[String: Any]] {
 }
 
 var done: Set<String> = [], kept = Data()
-for line in (FileManager.default.contents(atPath: arguments[5]) ?? Data()).split(separator: 10) {
+for line in (FileManager.default.contents(atPath: arguments[4]) ?? Data()).split(separator: 10) {
     guard let row = object(Data(line)) else { continue }
     done.insert("\(row["id"]!)")
     kept += line + [10]
 }
-FileManager.default.createFile(atPath: arguments[5], contents: kept)
-let out = FileHandle(forWritingAtPath: arguments[5])!
+FileManager.default.createFile(atPath: arguments[4], contents: kept)
+let out = FileHandle(forWritingAtPath: arguments[4])!
 out.seekToEndOfFile()
 
-for line in FileManager.default.contents(atPath: arguments[4])!.split(separator: 10) {
+for line in FileManager.default.contents(atPath: arguments[3])!.split(separator: 10) {
     guard var row = object(Data(line)), !done.contains("\(row["id"]!)") else { continue }
     let text = (row["input"] as! String).split(separator: "\n").joined(separator: " ")
     var typed = "", last = "", moments: [[String: Any]] = []

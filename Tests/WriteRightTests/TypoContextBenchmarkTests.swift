@@ -24,9 +24,8 @@ import XCTest
 /// one meant. "Unchanged" is the safe failure.
 ///
 /// `testInstantFixerOnContextCases` runs without a server. The local model's answers were
-/// recorded once (`Fixtures/typo_context_judge_recording.json` for the 270M, `..._compactReader.json` for the
-/// model that comes with the app now; made by `testRecordJudgeAnswers`) and are replayed through the real
-/// confidence rule, so the test covers everything but the network. For each model it asserts:
+/// recorded once (`Fixtures/typo_context_judge_recording_compactReader.json`, made by `testRecordJudgeAnswers`)
+/// and are replayed through the real confidence rule, so the test covers everything but the network. It asserts:
 /// - no "clear" case becomes a wrong word and at most `maxClearLeftAsTyped` stay as typed, every "leave alone" case is
 ///   untouched and no "name" becomes another word, with the recorded model and without any model (cases marked
 ///   `"asserted": false` are counted only);
@@ -55,7 +54,6 @@ import XCTest
 ///   `testRecordJudgeAnswers`, the file to write.
 /// - `WRITERIGHT_TYPO_BENCH_MARGINS`: other margins than those of the model, "5,3" for sure and likely: how they
 ///   were chosen. The bounds then do not apply either.
-/// - `WRITERIGHT_LIVE_AS`: which model `WRITERIGHT_TYPO_BENCH_RECORDING` is of (`small`, `reader`, `largeReader`, `compactReader`).
 /// - `WRITERIGHT_TYPO_BENCH_REPORT`: where the report goes (default
 ///   `.build/typo-context-benchmark.txt`; the live test adds `-live` to the name).
 /// - `WRITERIGHT_LIVE_MODEL`: the model file for the live tests (default: the installed model).
@@ -65,26 +63,24 @@ import XCTest
 /// The spell checker's answers come from the macOS this runs on. The cases and the recording were
 /// made on macOS 27.3; on another version some questions differ and a few cases may too.
 final class TypoContextBenchmarkTests: XCTestCase {
-    // Measured on the 430 built-in cases that are decided between close words: with the 270M 332 right and none wrong,
-    // with the reader's trial file 283 and 1, with that of the large reader 338 and none, with the compact reader 296 and 1, and without
-    // a model 133 and 8 (before the fixer read the sentence: 166 right, 262 wrong). The bounds leave room for a spell checker that answers
+    // Measured on the 430 built-in cases that are decided between close words: with the model 296 right and 1 wrong, and without
+    // it 133 and 8 (before the fixer read the sentence: 166 right, 262 wrong). The bounds leave room for a spell checker that answers
     // a little differently, not for a rule that stopped working.
     static let maxWrongWithJudge = 3
     static let minRightWithJudge = 260
     static let maxWrongWithoutJudge = 12
     static let minRightWithoutJudge = 115
     /// So many of the 196 clear slips may be left as typed because the model is in doubt ("a small peice"
-    /// could be a price) or the letters are; none may become a wrong word. The 270M leaves 3, the reader's trial file 4, that of
-    /// the large reader 5, and without a model it is 1 ("tabl").
+    /// could be a price) or the letters are; none may become a wrong word. Without a model it is 1 ("tabl").
     static let maxClearLeftAsTyped = 6
     /// The 80 clear slips of the hand-made table ("teh", "nto"): that the model knows such a slip must not keep it. None is left as
-    /// typed with any of the three.
+    /// typed.
     static let maxTableSlipsLeftAsTyped = 1
-    /// Of the 30 words of the table that stand for another word as well ("the first agenda tiem") the 270M and the reader get 21 right
-    /// and 4 wrong, the large reader 24 and 4. Without a model the table is right in 15 and wrong in 15.
+    /// Of the 30 words of the table that stand for another word as well ("the first agenda tiem") the model gets 21 right
+    /// and 4 wrong. Without a model the table is right in 15 and wrong in 15.
     static let maxWrongOfTheTableWithJudge = 5
     static let minRightOfTheTableWithJudge = 19
-    /// Of the 40 rare words none is changed, with any model or without. (It was 1 and 9.)
+    /// Of the 40 rare words none is changed, with the model or without.
     static let maxRareChanged = 1
 
     // Live test: at most this share of the ambiguous cases may be changed into the wrong word, and
@@ -202,31 +198,19 @@ final class TypoContextBenchmarkTests: XCTestCase {
 
     // MARK: - With the recorded model (no server)
 
-    func testInstantFixerOnContextCases() throws { try replay(.small) }
-
-    func testInstantFixerOnContextCasesWithTheReader() throws { try replay(.reader) }
-
-    func testInstantFixerOnContextCasesWithTheLargeReader() throws {
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: Self.recordingURL(.largeReader).path), "Its answers are not recorded yet")
-        try replay(.largeReader)
-    }
-
-    func testInstantFixerOnContextCasesWithTheCompactReader() throws { try replay(.compactReader) }
-
-    private func replay(_ model: MeasuredModel) throws {
+    func testInstantFixerOnContextCases() throws {
         let environment = ProcessInfo.processInfo.environment
-        if let only = environment["WRITERIGHT_LIVE_AS"], !only.isEmpty { try XCTSkipUnless(only == model.rawValue) }
-        var asking = try XCTUnwrap(LlamaServerManager.wordAsking(path: "", measured: model))
+        var asking = MeasuredModel.newest.wordAsking
         let margins = (environment["WRITERIGHT_TYPO_BENCH_MARGINS"] ?? "").split(separator: ",").compactMap { Double($0) }
         if margins.count >= 2 {
-            asking = WordAsking(opening: asking.opening, sureMargin: margins[0], likelyMargin: margins[1])
+            asking = WordAsking(opening: asking.opening, sureMargin: margins[0], likelyMargin: margins[1], secondLook: asking.secondLook)
         }
         let casesURL = Self.casesURL()
         let builtInCases = casesURL == Self.builtInCasesURL && margins.isEmpty
         let cases = try Self.loadCases(from: casesURL)
         try Self.checkCases(cases, fileName: casesURL.lastPathComponent)
 
-        let recordingURL = Self.recordingURL(model)
+        let recordingURL = Self.recordingURL()
         let recorded = RecordedScorer(
             (try? JudgeRecording.load(from: recordingURL)) ?? JudgeRecording(model: "", questions: []), asking: asking
         )
@@ -243,7 +227,7 @@ final class TypoContextBenchmarkTests: XCTestCase {
             ]
         )
         print(report.summary)
-        let reportURL = Self.reportURL(suffix: model == .small ? "" : "-\(model.rawValue)")
+        let reportURL = Self.reportURL(suffix: "")
         try Self.write(report, to: reportURL)
         print("Written to \(reportURL.path)")
 
@@ -493,13 +477,13 @@ final class TypoContextBenchmarkTests: XCTestCase {
         return builtInCasesURL
     }
 
-    static func recordingURL(_ model: MeasuredModel = .small) -> URL {
+    static func recordingURL() -> URL {
         if let path = ProcessInfo.processInfo.environment["WRITERIGHT_TYPO_BENCH_RECORDING"], !path.isEmpty {
             return URL(fileURLWithPath: path)
         }
         return URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/typo_context_judge_recording\(model == .small ? "" : "_\(model.rawValue)").json")
+            .appendingPathComponent("Fixtures/typo_context_judge_recording_\(MeasuredModel.newest.rawValue).json")
     }
 
     private static func reportURL(suffix: String) -> URL {

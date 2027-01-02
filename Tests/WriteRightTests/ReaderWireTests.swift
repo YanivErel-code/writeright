@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import XCTest
 @testable import WriteRightCore
@@ -8,16 +7,12 @@ import XCTest
 
 final class ReaderWireTests: XCTestCase {
     /// The text that was typed is asked about the way the app does it.
-    private func ask(
-        _ engine: GrammarProofreader.Engine, _ server: StubServer
-    ) async throws -> (result: GrammarCheckResult?, pieces: [ReplyConfidence.Piece]?) {
+    private func ask(_ server: StubServer) async throws -> (result: GrammarCheckResult?, pieces: [ReplyConfidence.Piece]?) {
         var pieces: [ReplyConfidence.Piece]?
         let result = try await GrammarProofreader.suggestion(
-            for: "teh lake is cold", engine: engine, personalDictionary: [], typoFixer: { $0 },
-            ask: { sent, withExamples in
-                let answer = try await GivableReply().reply(
-                    to: sent, port: server.port, apiKey: "key-1", includeFewShot: withExamples, plainly: engine.asksPlainly
-                )
+            for: "teh lake is cold", model: .newest, personalDictionary: [],
+            ask: { sent in
+                let answer = try await GivableReply().reply(to: sent, port: server.port, apiKey: "key-1")
                 pieces = answer.pieces
                 return answer
             }
@@ -37,9 +32,9 @@ final class ReaderWireTests: XCTestCase {
 
     /// Fails without: the prompt being made of the model's own template, every piece of every line, and the empty one at the
     /// end, which a chat that is sent word by word leaves out.
-    func testTheReaderIsSentTheTextAloneAndAskedHowSureItIs() async throws {
+    func testTheModelIsSentTheTextAloneAndAskedHowSureItIs() async throws {
         let server = try StubServer(StubServer.json(#"{"prompt":"<user>teh lake is cold</user>"}"#), inPieces)
-        let (result, pieces) = try await ask(.measuredModel(.reader), server)
+        let (result, pieces) = try await ask(server)
         let asked = try server.asked()
         XCTAssertEqual(asked.map(\.head[0]), ["POST /apply-template HTTP/1.1", "POST /v1/completions HTTP/1.1"])
         XCTAssertTrue(asked.allSatisfy { $0.head.contains("Authorization: Bearer key-1") })
@@ -58,12 +53,12 @@ final class ReaderWireTests: XCTestCase {
     }
 
     /// Fails without: an answer without a prompt, no answer at all, or a prompt that came with an error, being an error.
-    func testWithoutAPromptTheReaderIsNotAsked() async throws {
+    func testWithoutAPromptTheModelIsNotAsked() async throws {
         let withAnError = StubServer.json(#"{"prompt":"<user>teh lake is cold</user>"}"#).replacingOccurrences(of: "200 OK", with: "500 no")
         for answer in [StubServer.json(#"{"error":"no template"}"#), StubServer.refusal, withAnError] {
             let server = try StubServer(answer)
             do {
-                let answer = try await ask(.measuredModel(.reader), server)
+                let answer = try await ask(server)
                 XCTFail("taken for an answer: \(answer)")
             } catch is LocalGrammarLLMError {}
             XCTAssertEqual(try server.asked().count, 1)
@@ -82,16 +77,16 @@ final class ReaderWireTests: XCTestCase {
                 .replacingOccurrences(of: "200 OK", with: "400 Bad Request")
         }
         func inOnePiece(_ server: StubServer) async throws -> GrammarProofreader.Answer {
-            try await LocalGrammarLLM().reply(to: "teh lake is cold", port: server.port, apiKey: "key-1", includeFewShot: false, plainly: true)
+            try await LocalGrammarLLM().reply(to: "teh lake is cold", port: server.port, apiKey: "key-1")
         }
-        let (result, pieces) = try await ask(.measuredModel(.reader), StubServer(prompt, refusal("exceed_context_size_error")))
+        let (result, pieces) = try await ask(StubServer(prompt, refusal("exceed_context_size_error")))
         XCTAssertNil(result)
         XCTAssertNil(pieces)
         let answer = try await inOnePiece(StubServer(refusal("exceed_context_size_error")))
         XCTAssertEqual(answer.finishReason, "length")
         XCTAssertNil(GrammarProofreader.usableText(of: answer, sent: "teh lake is cold"))
         do {
-            _ = try await ask(.measuredModel(.reader), StubServer(prompt, refusal("invalid_request_error")))
+            _ = try await ask(StubServer(prompt, refusal("invalid_request_error")))
             XCTFail("taken for an answer")
         } catch LocalGrammarLLMError.badHTTPStatus(400) {}
         do {
@@ -100,26 +95,26 @@ final class ReaderWireTests: XCTestCase {
         } catch LocalGrammarLLMError.badHTTPStatus(400) {}
     }
 
-    /// Fails without: an answer of the reader being kept like any other, and not for another model.
+    /// Fails without: an answer being kept for as long as the same server runs, and not for another one.
     @MainActor
-    func testWhatTheReaderAnsweredIsNotAskedAgain() async throws {
+    func testWhatTheModelAnsweredIsNotAskedAgain() async throws {
         let server = try StubServer(StubServer.json(#"{"prompt":"<user>teh lake is cold</user>"}"#), inPieces) // for one question
         let answers = SentenceAnswers()
-        func look(with engine: GrammarProofreader.Engine) async throws -> String? {
+        func look(at serverKey: String) async throws -> String? {
             try await answers.answer(
                 to: "teh lake is cold",
-                under: .init(engine: engine, serverKey: "key-1", personalDictionary: [], ignoredWords: []),
+                under: .init(serverKey: serverKey, personalDictionary: [], ignoredWords: []),
                 mayKeep: { true },
-                find: { (try await self.ask(engine, server).result, false) }
+                find: { try await self.ask(server).result }
             )?.corrected
         }
         for _ in 0..<3 {
-            let offered = try await look(with: .measuredModel(.reader))
+            let offered = try await look(at: "key-1")
             XCTAssertEqual(offered, "the lake is cold")
         }
         XCTAssertEqual(try server.asked().count, 2, "the prompt and the reply, once")
         do {
-            _ = try await look(with: .measuredModel(.small))
+            _ = try await look(at: "key-2")
             XCTFail("the answer of another model")
         } catch {}
     }
@@ -131,7 +126,7 @@ final class ReaderWireTests: XCTestCase {
         {"token":"the","bytes":[116,104,101],"logprob":-0.03125},{"token":" lake is cold","bytes":[32,108,97,107,101,32,105,115,32,99,111,108,100],"logprob":0.0},
         {"token":"","bytes":[],"logprob":-0.25}]}}]}
         """))
-        let answer = try await LocalGrammarLLM().reply(to: "teh lake is cold", port: server.port, apiKey: "key-1", includeFewShot: false, plainly: true)
+        let answer = try await LocalGrammarLLM().reply(to: "teh lake is cold", port: server.port, apiKey: "key-1")
         let asked = try server.asked()[0]
         XCTAssertEqual(asked.head[0], "POST /v1/chat/completions HTTP/1.1")
         XCTAssertEqual(asked.question, [
@@ -139,33 +134,5 @@ final class ReaderWireTests: XCTestCase {
             "messages": [["role": "user", "content": "teh lake is cold"]],
         ])
         XCTAssertEqual(answer.pieces, [.init(text: "the", logprob: -0.03125), .init(text: " lake is cold", logprob: 0), .init(text: "", logprob: -0.25)])
-    }
-
-    /// The question of the other models, to the letter: every measurement of them was made with it. (Whoever changes it on
-    /// purpose measures again, and puts the new checksum here.)
-    func testTheOtherModelsAreSentWhatTheyWereAlwaysSent() async throws {
-        let cases: [(GrammarProofreader.Engine, Int, String)] = [
-            (.measuredModel(.larger), 2, "9742e2b06a097a92"), (.measuredModel(.small), 2, "9742e2b06a097a92"),
-            (.bundledModel, 2, "9742e2b06a097a92"), (.otherModel(.strict), 8, "99a86d1e70ef6a9b"),
-        ]
-        for (engine, count, checksum) in cases {
-            let server = try StubServer(StubServer.pieces([
-                #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"the lake is cold"}}]}"#,
-                #"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}"#, "data: [DONE]",
-            ]))
-            let (result, pieces) = try await ask(engine, server)
-            let asked = try server.asked()[0], question = asked.question
-            XCTAssertEqual(asked.head[0], "POST /v1/chat/completions HTTP/1.1")
-            XCTAssertEqual(Set(question.allKeys.compactMap { $0 as? String }), ["model", "temperature", "max_tokens", "stream", "messages"])
-            XCTAssertEqual(question["stream"] as? Bool, true)
-            let messages = try XCTUnwrap(question["messages"] as? [[String: String]])
-            XCTAssertEqual(messages.count, count)
-            XCTAssertEqual(messages.last, ["role": "user", "content": "<text_to_proofread>teh lake is cold</text_to_proofread>"])
-            let written = try JSONSerialization.data(withJSONObject: messages, options: [.sortedKeys, .withoutEscapingSlashes])
-            let digest = SHA256.hash(data: written).map { String(format: "%02x", $0) }.joined()
-            XCTAssertTrue(digest.hasPrefix(checksum), digest)
-            XCTAssertNil(pieces)
-            XCTAssertEqual(result?.corrected, "the lake is cold")
-        }
     }
 }

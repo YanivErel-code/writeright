@@ -1,11 +1,11 @@
 import Foundation
 
-/// How sure a model was of each word of its reply.
+/// How sure the model was of each word of its reply.
 ///
-/// A model writes in pieces: a word, a part of one, a mark. The server says of each how likely the
+/// It writes in pieces: a word, a part of one, a mark. The server says of each how likely the
 /// model held it at that place. A word is as likely as all the pieces it is made of together. A word
 /// that was left out has no piece: there the pieces that follow count, up to the first letter or mark
-/// the model wrote where the word could have stood. `GrammarGuard` asks here about each change (`Latitude.byConfidence`).
+/// the model wrote where the word could have stood. `GrammarGuard` asks here about each change.
 ///
 /// The pieces and the text are lined up letter by letter. The text that is judged has been trimmed
 /// (`LocalGrammarLLM.sanitizeModelOutput`): white space and quotation marks around it may be missing,

@@ -51,21 +51,9 @@ final class WordLearningTests: XCTestCase {
         XCTAssertEqual(typist.field, "We move to nexxt today. Then nexxt again, and nexxt. ")
         XCTAssertEqual(typist.notices.count, 1)
 
-        // So do the other two paths: the cleaning before a sentence is proofread ...
+        // So does the check of what the model answered: the other repair is still offered.
         XCTAssertEqual(
-            typist.corrector.applyLiveCorrectionsToSentence(
-                "we move to nexxt today ",
-                personalDictionary: restarted.personalDictionary
-            ),
-            "We move to nexxt today "
-        )
-        // ... and the check of what the model answered: the other repair is still offered.
-        XCTAssertEqual(
-            LocalGrammarLLM.restoreProtectedWords(
-                original: "we move to nexxt tommorow",
-                corrected: "We move to next tomorrow.",
-                protectedWords: restarted.personalDictionary
-            ),
+            SureModel.review("we move to nexxt tommorow", "We move to next tomorrow.", words: restarted.personalDictionary).text,
             "We move to nexxt tomorrow."
         )
     }
@@ -846,7 +834,7 @@ final class WordLearningTests: XCTestCase {
         XCTAssertTrue(asked.contains("let justPutBack = learner.wordsJustPutBack(in: buffer)"))
         XCTAssertTrue(code.contains("try await self?.proofreadText(sentence, leavingAlone: justPutBack, isTypingCheck: true)"))
         XCTAssertTrue(code.contains("personalDictionary: settings.personalDictionary.union(leavingAlone),"))
-        XCTAssertTrue(code.contains("let personalDictionary = conditions.personalDictionary"))
+        XCTAssertTrue(code.contains("personalDictionary: conditions.personalDictionary) {"))
 
         // The message that says a word was learned comes up while the person types. The check
         // that follows a pause, and Return, leave it on screen.

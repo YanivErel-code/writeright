@@ -23,11 +23,10 @@ enum SureModel {
 
     static func review(
         _ typed: String, _ reply: String, _ doubts: [String: Double] = [:], of everything: Double = 1, words: Set<String> = [],
-        thresholds: GrammarGuard.Thresholds = .standard
+        thresholds: GrammarGuard.Thresholds = .compactReader
     ) -> GrammarGuard.Review {
         GrammarGuard.review(
-            original: typed, proposed: reply, personalDictionary: words, latitude: .byConfidence, dictionaryQuestions: nil,
-            confidence: confidence(in: reply, doubts, of: everything), thresholds: thresholds
+            original: typed, proposed: reply, personalDictionary: words, confidence: confidence(in: reply, doubts, of: everything), thresholds: thresholds
         )
     }
 }

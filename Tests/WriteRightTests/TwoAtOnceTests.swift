@@ -630,7 +630,7 @@ final class TwoAtOnceTests: XCTestCase {
     @MainActor func testTheLogHasTheAnswersThatWereAskedForAhead() async throws {
         let box = try DebugLogBox(self), text = "So the key it not here"
         @Sendable func reply(_ text: String, after seconds: Double = 0) async throws -> GrammarCheckResult? {
-            try await GrammarProofreader.suggestion(for: text, engine: .measuredModel(.compactReader), personalDictionary: [], typoFixer: { $0 }, ask: { sent, _ in
+            try await GrammarProofreader.suggestion(for: text, model: .compactReader, personalDictionary: [], ask: { sent in
                 try await Task.sleep(for: .seconds(seconds))
                 let reply = sent.replacingOccurrences(of: " it ", with: " is ")
                 return .init(content: reply, finishReason: "stop", latencyMs: 1, pieces: [.init(text: reply, logprob: -0.0001)])

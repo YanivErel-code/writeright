@@ -1,22 +1,6 @@
 import Foundation
 import Combine
 
-public enum GrammarEngineMode: String, CaseIterable, Identifiable, Sendable {
-    case localGGUF = "localGGUF"
-    case appleIntelligence = "appleIntelligence"
-
-    public var id: String { rawValue }
-
-    public var displayName: String {
-        switch self {
-        case .localGGUF:
-            return "WriteRight model"
-        case .appleIntelligence:
-            return "Apple Intelligence (built in, 0 MB)"
-        }
-    }
-}
-
 public struct DiffSegment: Equatable, Identifiable, Sendable {
     public enum Kind: Equatable, Sendable {
         case unchanged
@@ -130,6 +114,8 @@ public enum ComputeDevice: Equatable, Sendable {
 
 public enum LlamaServerState: Equatable, Sendable {
     case stopped
+    /// The model is not on this Mac (Lite). `problem`: why the last download did not finish, where there was one and nobody stopped it.
+    case noModel(problem: String?)
     case downloading(progress: Double, detail: String)
     case starting
     /// Starting, and it takes longer than usual: normally the first start on a Mac, where macOS
@@ -142,6 +128,8 @@ public enum LlamaServerState: Equatable, Sendable {
         switch self {
         case .stopped:
             return "Language model stopped"
+        case .noModel:
+            return "The language model is not on this Mac yet"
         case .downloading(_, let detail):
             return detail
         case .starting:
@@ -163,7 +151,7 @@ public enum LlamaServerState: Equatable, Sendable {
         return false
     }
 
-    /// What to tell someone who asks for a check while the engine cannot answer. "Still starting" is
+    /// What to tell someone who asks for a check while the model cannot answer. "Still starting" is
     /// only true while it is starting: with no model installed it would never finish.
     public var notReadyHint: String {
         switch self {
@@ -177,32 +165,70 @@ public enum LlamaServerState: Equatable, Sendable {
             return "The language model is still downloading…"
         case .stopped:
             return "The language model is stopped. Start it in WriteRight's window."
+        case .noModel:
+            return "The language model is not on this Mac yet. Download it in WriteRight's window."
         case .failed(let reason):
             return reason
         }
     }
 }
 
-/// Where the chosen model runs, for the row in Settings. A model that is not running runs nowhere,
-/// and the row says so.
-public enum ModelLocation {
-    public static let appleIntelligence = "On this Mac, by Apple Intelligence"
-    public static let notRunning = "Not running"
+/// The one button that helps where the language model does not work.
+public enum ModelButton: Equatable, Sendable {
+    case start, startAgain, download, cancel
 
-    public static func text(state: LlamaServerState, usesAppleIntelligence: Bool, port: Int) -> String {
-        switch state {
-        case .ready:
-            return usesAppleIntelligence ? appleIntelligence : local(port: port)
-        case .starting, .preparing:
-            // The address it is being started on.
-            return usesAppleIntelligence ? notRunning : local(port: port)
-        case .stopped, .downloading, .failed:
-            return notRunning
+    public var title: String {
+        switch self {
+        case .start: return "Start"
+        case .startAgain: return "Start Again"
+        case .download: return "Download"
+        case .cancel: return "Cancel"
         }
     }
 
-    private static func local(port: Int) -> String {
-        "127.0.0.1:\(port) (this app only)"
+    /// In the menu, where nothing beside it says what it is about. Nil: not there.
+    public func menuTitle(download: DownloadableModelSpec?) -> String? {
+        switch self {
+        case .start, .startAgain: return "Start the Language Model"
+        case .download: return download.map { "Download the Language Model (\($0.approxSizeMB) MB)" }
+        case .cancel: return nil
+        }
+    }
+}
+
+extension LlamaServerState {
+    public var button: ModelButton? {
+        switch self {
+        case .stopped: return .start
+        case .failed: return .startAgain
+        case .noModel: return .download
+        case .downloading: return .cancel
+        case .starting, .preparing, .ready: return nil
+        }
+    }
+
+    /// Beside the name of the model in Settings: whether it is ready.
+    public var inAWord: String {
+        switch self {
+        case .ready: return "Ready"
+        case .starting, .preparing: return "Starting…"
+        case .downloading: return "Downloading…"
+        case .stopped, .failed: return "Not running"
+        case .noModel: return "Not on this Mac yet"
+        }
+    }
+
+    /// What is the matter, for the places with room for a sentence. Nil when nothing is.
+    /// - Parameter download: what the button would load.
+    public func explanation(download: DownloadableModelSpec?) -> String? {
+        switch self {
+        case .ready, .starting, .stopped, .downloading: return nil
+        case .preparing: return Self.preparingLine
+        case .failed(let reason): return reason
+        case .noModel(let problem):
+            let source = download?.source ?? "It cannot be downloaded at the moment."
+            return problem.map { "The download did not finish. \($0) " + source } ?? source
+        }
     }
 }
 
@@ -284,6 +310,13 @@ public struct AppStatusHeadline: Equatable, Sendable {
         switch model {
         case .stopped, .failed:
             return AppStatusHeadline(tone: .modelMissing, title: "Language Model Not Running", detail: withoutModel)
+        case .noModel:
+            return AppStatusHeadline(
+                tone: .modelMissing, title: "No Language Model Yet",
+                detail: fixesTypos
+                    ? "Obvious typos are still fixed. Sentences are not checked until it is downloaded."
+                    : "Nothing is corrected until it is downloaded."
+            )
         case .downloading, .preparing:
             return AppStatusHeadline(tone: .modelOnItsWay, title: "Language Model Not Ready Yet", detail: withoutModel)
         case .ready, .starting:
@@ -381,72 +414,6 @@ public final class AppSettings: ObservableObject {
 
     public static let defaultServerPort = 18495
 
-    /// Looks for a bundled fine-tuned WriteRight GGUF inside `WriteRight.app/Contents/Resources/`.
-    public static func bundledModelPath() -> String? { bundledModelPath(in: Bundle.main.resourceURL?.path) }
-
-    static func bundledModelPath(in resources: String?) -> String? {
-        guard let resources, let entries = try? FileManager.default.contentsOfDirectory(atPath: resources) else { return nil }
-        let preferred = entries
-            .filter { $0.hasSuffix(".gguf") && !($0.hasPrefix("mmproj-") || $0.hasPrefix("mtp-") || $0.contains("-lora")) }
-            .sorted { lhs, rhs in
-                let lPref = lhs.localizedCaseInsensitiveContains("writeright") ? 0 : 1
-                let rPref = rhs.localizedCaseInsensitiveContains("writeright") ? 0 : 1
-                return lPref < rPref
-            }
-        guard let first = preferred.first else { return nil }
-        return (resources as NSString).appendingPathComponent(first)
-    }
-
-    /// The best model on this Mac: the one inside the app, else the first of the models folder in the
-    /// order of `availableModels`. Without any, the place where a download would put one.
-    public static var defaultModelPath: String {
-        defaultModelPath(resources: Bundle.main.resourceURL?.path, models: appSupportModelsDirectory)
-    }
-
-    static func defaultModelPath(resources: String?, models: String) -> String {
-        bundledModelPath(in: resources)
-            ?? availableModels(inFolders: modelFolders(resources: resources, models: models)).first { FileManager.default.fileExists(atPath: $0) }
-            ?? (models as NSString).appendingPathComponent(LargerModelPlan.current.liteModel.filename)
-    }
-
-    /// The model a start begins with: the one the settings name, as long as its file is in one of the
-    /// two places a model is taken from, and else the best one there. The second is the way of a full copy
-    /// that was updated to a version with another model inside: the old file went with the old app.
-    ///
-    /// `version`: how old these settings are (`modelPathVersion`). Once, with the first start of a newer version, a full copy goes
-    /// on with the model inside the app although the settings name one in the models folder (`isReplaced(stored:version:inside:models:)`).
-    static func modelPath(stored: String?, version: Int = modelPathVersion, resources: String?, models: String) -> String {
-        if let stored, stored.hasPrefix(models), let inside = bundledModelPath(in: resources),
-           isReplaced(stored: stored, version: version, inside: inside, models: models) {
-            return inside
-        }
-        if let stored, stored.hasPrefix(models) || (resources.map { stored.hasPrefix($0) } ?? false),
-           FileManager.default.fileExists(atPath: stored),
-           availableModels(inFolders: modelFolders(resources: resources, models: models)).contains(stored)
-        {
-            return stored
-        }
-        return defaultModelPath(resources: resources, models: models)
-    }
-
-    /// 1 since 1.3.7, 2 since 1.3.8. Written beside the path, so that whoever takes one of these models again from the list keeps it.
-    /// A copy without a model inside (Lite) writes the one before: it had nothing to replace, and the full copy that comes after it does.
-    static let modelPathVersion = 2
-
-    /// Whether the model inside the app has taken the place of `stored`, one in the models folder that older settings name:
-    /// - the 270M. Up to 1.3.6 a copy of it in the folder was passed over in a full copy, which had the same file inside.
-    /// - the 0.6B of 1.3.7. Whoever loaded it wanted the small model, and the one inside is the same one, made smaller.
-    /// - the 1.7B, unless a 0.6B is there as well. It was what a Lite copy of 1.3.7 loaded, and the only model it was offered: nobody
-    ///   chose its size. With both in the folder somebody has compared, and keeps it.
-    private static func isReplaced(stored: String, version: Int, inside: String, models: String) -> Bool {
-        if version < 1, MeasuredModel.small.isNamed(in: stored) { return true }
-        guard version < 2, MeasuredModel.compactReader.isNamed(in: inside) else { return false }
-        if MeasuredModel.reader.isNamed(in: stored) { return true }
-        return MeasuredModel.largeReader.isNamed(in: stored) && !availableModels(inFolders: [models]).contains {
-            MeasuredModel.reader.isNamed(in: $0) || MeasuredModel.compactReader.isNamed(in: $0)
-        }
-    }
-
     public static let defaultPersonalDictionary: Set<String> = [
         "writeright", "antigravity", "agy", "codex", "claude",
         "ollama", "gemma", "qwen", "mlx", "gguf", "llamacpp", "magsafe"
@@ -458,22 +425,18 @@ public final class AppSettings: ObservableObject {
         static let fixesGrammarAsYouType = "wr.fixesGrammarAsYouType"
         static let floatingGrammarPill = "wr.floatingGrammarPill"
         static let smartTerminalCommandGuard = "wr.smartTerminalCommandGuard"
-        static let engineMode = "wr.engineMode"
         static let localServerPort = "wr.localServerPort"
-        static let modelPath = "wr.modelPath"
-        /// See `AppSettings.modelPathVersion`.
-        static let modelPathVersion = "wr.modelPathVersion"
         static let ignoredApps = "wr.ignoredApps"
         static let ignoredAppsSeedVersion = "wr.ignoredAppsSeedVersion"
         static let autoCorrectInCodeEditors = "wr.autoCorrectInCodeEditors"
         static let personalDictionary = "wr.personalDictionary"
         static let learnedWords = "wr.learnedWords"
         static let pendingRejections = "wr.pendingRejections"
+        /// Which model, and whose: up to 1.3.9 that could be chosen.
+        static let noLongerChosen = ["wr.engineMode", "wr.modelPath", "wr.modelPathVersion"]
     }
 
     private let defaults: UserDefaults
-    /// False for a Lite copy.
-    private let hasAModelInside: Bool
 
     @Published public var isEnabled: Bool {
         didSet { defaults.set(isEnabled, forKey: Keys.isEnabled) }
@@ -496,20 +459,8 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(smartTerminalCommandGuard, forKey: Keys.smartTerminalCommandGuard) }
     }
 
-    @Published public var engineMode: GrammarEngineMode {
-        didSet { defaults.set(engineMode.rawValue, forKey: Keys.engineMode) }
-    }
-
     @Published public var localServerPort: Int {
         didSet { defaults.set(localServerPort, forKey: Keys.localServerPort) }
-    }
-
-    @Published public var modelPath: String {
-        didSet {
-            defaults.set(modelPath, forKey: Keys.modelPath)
-            let version = hasAModelInside ? Self.modelPathVersion : Self.modelPathVersion - 1
-            defaults.set(max(version, defaults.integer(forKey: Keys.modelPathVersion)), forKey: Keys.modelPathVersion)
-        }
     }
 
     @Published public var ignoredApps: Set<String> {
@@ -575,27 +526,17 @@ public final class AppSettings: ObservableObject {
         didSet { defaults.set(Self.storedForm(of: learnedWords), forKey: Keys.learnedWords) }
     }
 
-    public convenience init(defaults: UserDefaults = .standard) {
-        self.init(defaults: defaults, resources: Bundle.main.resourceURL?.path, models: Self.appSupportModelsDirectory)
-    }
-
-    /// `resources` and `models`: the two places a model is taken from.
-    init(defaults: UserDefaults, resources: String?, models: String) {
+    public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        hasAModelInside = Self.bundledModelPath(in: resources) != nil
         self.isEnabled = defaults.object(forKey: Keys.isEnabled) as? Bool ?? true
         self.liveTypoAutoCorrect = defaults.object(forKey: Keys.liveTypoAutoCorrect) as? Bool ?? true
         self.fixesGrammarAsYouType = defaults.object(forKey: Keys.fixesGrammarAsYouType) as? Bool ?? SentenceByItself.isOnAtFirst
         self.floatingGrammarPill = defaults.object(forKey: Keys.floatingGrammarPill) as? Bool ?? true
         self.smartTerminalCommandGuard = defaults.object(forKey: Keys.smartTerminalCommandGuard) as? Bool ?? true
-        let rawMode = defaults.string(forKey: Keys.engineMode) ?? GrammarEngineMode.localGGUF.rawValue
-        self.engineMode = GrammarEngineMode(rawValue: rawMode) ?? .localGGUF
         self.localServerPort = defaults.object(forKey: Keys.localServerPort) as? Int ?? Self.defaultServerPort
 
-        self.modelPath = Self.modelPath(
-            stored: defaults.string(forKey: Keys.modelPath), version: defaults.integer(forKey: Keys.modelPathVersion),
-            resources: resources, models: models
-        )
+        // There is one model now, whatever was chosen before
+        for key in Keys.noLongerChosen { defaults.removeObject(forKey: key) }
 
         var ignored = Set(defaults.stringArray(forKey: Keys.ignoredApps) ?? [])
         if defaults.integer(forKey: Keys.ignoredAppsSeedVersion) < 1 {
@@ -710,74 +651,5 @@ public final class AppSettings: ObservableObject {
             words[PersonalWords.dictionaryForm(of: word)] = LearnedWord(learnedAt: date, source: source)
         }
         return words
-    }
-
-    public static func availableModels(in directory: String? = nil) -> [String] {
-        availableModels(inFolders: directory.map { [$0] } ?? modelFolders(resources: Bundle.main.resourceURL?.path, models: appSupportModelsDirectory))
-    }
-
-    /// Where models are looked for. The app's own folder comes first: what is inside the app was checked with it.
-    static func modelFolders(resources: String?, models: String) -> [String] { [resources, models].compactMap { $0 } }
-
-    /// A file name that is in two folders counts for the first one.
-    static func availableModels(inFolders dirs: [String], plan: LargerModelPlan = .current) -> [String] {
-        let fm = FileManager.default
-        var seenFilenames: Set<String> = []
-        var found: [String] = []
-        for dir in dirs {
-            guard let entries = try? fm.contentsOfDirectory(atPath: dir) else { continue }
-            for name in entries.sorted() {
-                guard name.hasSuffix(".gguf"),
-                      !name.hasPrefix("mmproj-"),
-                      !name.hasPrefix("mtp-"),
-                      !name.contains("-lora"),
-                      !seenFilenames.contains(name)
-                else { continue }
-                seenFilenames.insert(name)
-                found.append((dir as NSString).appendingPathComponent(name))
-            }
-        }
-
-        // The models trained for WriteRight first, then Google's Gemma 3 1B (which Lite copies up to
-        // 1.3.5 downloaded), then others
-        let ours = plan.order
-        found.sort { a, b in
-            func rank(_ p: String) -> Int {
-                let low = p.lowercased()
-                if let place = ours.firstIndex(where: { $0.isNamed(in: p) }) { return place }
-                if low.contains("gemma-3-1b") { return ours.count }
-                if low.contains("gemma-4-e4b") { return ours.count + 1 }
-                return ours.count + 2
-            }
-            let ra = rank(a), rb = rank(b)
-            return ra != rb ? ra < rb : a < b
-        }
-
-        return found
-    }
-
-    public static func displayName(forModelPath path: String) -> String {
-        let file = (path as NSString).lastPathComponent
-        let low = file.lowercased()
-        if let model = MeasuredModel.named(in: path), model.isReader {
-            return ModelDownloader.readerNameInTheList(model)
-        }
-        if MeasuredModel.small.isNamed(in: path) {
-            let quant = low.contains("q8_0") ? "278 MB" : "241 MB"
-            return "WriteRight Gemma 3 270M GEC (\(quant))"
-        }
-        if MeasuredModel.larger.isNamed(in: path) {
-            return ModelDownloader.largerModel.displayName
-        }
-        if low.contains("gemma-3-1b") {
-            return "Gemma 3 1B (769 MB)"
-        }
-        if low.contains("gemma-4-e4b") {
-            return "Gemma 4 E4B (4.6 GB)"
-        }
-        if low.contains("gemma-4-26b") {
-            return "Gemma 4 26B (13 GB)"
-        }
-        return file.replacingOccurrences(of: ".gguf", with: "")
     }
 }

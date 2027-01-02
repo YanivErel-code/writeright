@@ -1,6 +1,6 @@
 import Foundation
 
-/// The names of companies (`CompanyNames`) in the check of the sentence, for every model: a name is not turned into another word,
+/// The names of companies (`CompanyNames`) in the check of the sentence: a name is not turned into another word,
 /// however sure the model was.
 ///
 /// "ramp" in "ramp card" is a company, and in "the ramp is steep" a word. What a name that is a word as well may become depends on

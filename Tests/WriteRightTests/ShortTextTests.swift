@@ -4,9 +4,9 @@ import XCTest
 /// The check by confidence for what people write in a chat: one word, or a line of a few (GrammarGuardShortText.swift).
 /// All lines and names are made up.
 final class ShortTextTests: XCTestCase {
-    private let tables = [GrammarGuard.Thresholds.standard, .compactReader, .largeReader]
+    private let tables = [GrammarGuard.Thresholds.compactReader]
 
-    private func offer(_ typed: String, _ reply: String, sure: Double = 1, _ thresholds: GrammarGuard.Thresholds = .standard) -> String {
+    private func offer(_ typed: String, _ reply: String, sure: Double = 1, _ thresholds: GrammarGuard.Thresholds = .compactReader) -> String {
         SureModel.review(typed, reply, of: sure, thresholds: thresholds).text
     }
 

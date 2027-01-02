@@ -4,8 +4,8 @@ import Foundation
 /// the cursor, turns the wheel, clicks back into the field, and the sentence is still the same.
 ///
 /// The answers hold what somebody wrote. So they are few, they are in memory only, and they are
-/// dropped with the conditions they were given under: another model, another start of it, another
-/// personal dictionary.
+/// dropped with the conditions they were given under: another start of the model, another personal
+/// dictionary.
 public struct AnswerMemory<Conditions: Equatable, Question: Hashable, Answer> {
     public let capacity: Int
     private var conditions: Conditions?
@@ -49,9 +49,8 @@ public struct AnswerMemory<Conditions: Equatable, Question: Hashable, Answer> {
 /// them are kept at all.
 @MainActor
 public final class SentenceAnswers {
-    /// An answer holds for one model, one start of it, and the same words to be left alone.
+    /// An answer holds for one start of the model, and the same words to be left alone.
     public struct Conditions: Equatable {
-        public let engine: GrammarProofreader.Engine
         /// Another one after every start of the server.
         public let serverKey: String
         public let personalDictionary: Set<String>
@@ -59,12 +58,10 @@ public final class SentenceAnswers {
         public let ignoredWords: Set<String>
 
         public init(
-            engine: GrammarProofreader.Engine,
             serverKey: String,
             personalDictionary: Set<String>,
             ignoredWords: Set<String>
         ) {
-            self.engine = engine
             self.serverKey = serverKey
             self.personalDictionary = personalDictionary
             self.ignoredWords = ignoredWords
@@ -82,24 +79,22 @@ public final class SentenceAnswers {
     /// - Parameters:
     ///   - mayKeep: asked when the answer has come: whether checking is still on, and these are still
     ///     the conditions. While the model worked, either may have changed.
-    ///   - find: looks for a new answer, and says whether the next one may be better because the model
-    ///     could not be asked about a word. Such an answer is used and not kept: kept, it would come
-    ///     back for this text after the model is free again, even when somebody asks for a check.
+    ///   - find: looks for a new answer.
     public func answer(
         to text: String,
         under conditions: Conditions,
         mayKeep: () -> Bool,
-        find: () async throws -> (answer: GrammarCheckResult?, mayGetBetter: Bool)
+        find: () async throws -> GrammarCheckResult?
     ) async throws -> GrammarCheckResult? {
         if let known = memory.answer(to: text, under: conditions) {
             DebugCheck.current?.knowsTheAnswer()
             return known
         }
         let found = try await find()
-        if !found.mayGetBetter, !Task.isCancelled, mayKeep() {
-            memory.remember(found.answer, to: text, under: conditions)
+        if !Task.isCancelled, mayKeep() {
+            memory.remember(found, to: text, under: conditions)
         }
-        return found.answer
+        return found
     }
 
     /// The answer that is known, which may be that there is nothing to suggest; nil when there is none.
@@ -129,7 +124,7 @@ public final class RememberingWordJudge: WordChoiceJudge {
     private var memory = AnswerMemory<LlamaNextWordScorer.Endpoint, Question, WordChoiceVerdict>(capacity: 40)
 
     /// - Parameter server: whom the judge would ask now. The key is another one after every start, so
-    ///   answers of another model are never used; and with nobody to ask nothing is answered.
+    ///   answers from before it are never used; and with nobody to ask nothing is answered.
     public init(_ judge: WordChoiceJudge, server: @escaping () -> LlamaNextWordScorer.Endpoint?) {
         self.judge = judge
         self.server = server

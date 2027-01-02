@@ -31,7 +31,6 @@ struct StatusHeader: View {
                 appRow
                 rowDivider
                 ModelStatusRow(
-                    settings: settings,
                     llamaManager: llamaManager,
                     controller: controller,
                     downloader: downloader
@@ -122,7 +121,6 @@ struct SessionCount: View {
 
 /// The language model: quiet while it is ready, and with the one button that helps while it is not.
 struct ModelStatusRow: View {
-    @ObservedObject var settings: AppSettings
     @ObservedObject var llamaManager: LlamaServerManager
     @ObservedObject var controller: EventTapController
     @ObservedObject var downloader: ModelDownloader
@@ -137,8 +135,8 @@ struct ModelStatusRow: View {
                         .font(.subheadline)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if llamaManager.device == .mainProcessor && !llamaManager.isUsingAppleIntelligence {
-                        Caption(llamaManager.mainProcessorNote)
+                    if llamaManager.device == .mainProcessor {
+                        Caption(LlamaServerManager.mainProcessorNote)
                     }
                 }
                 Spacer(minLength: 12)
@@ -158,14 +156,12 @@ struct ModelStatusRow: View {
                         .accessibilityLabel("Model download")
                 }
                 Spacer(minLength: 12)
-                Button("Cancel") { downloader.cancel() }
+                button
             case .starting:
                 ProgressView()
                     .controlSize(.small)
                     .frame(width: 26)
-                Text(settings.engineMode == .appleIntelligence
-                    ? "Starting the language model…"
-                    : "Starting the language model on 127.0.0.1:\(String(llamaManager.port))…")
+                Text("Starting the language model on 127.0.0.1:\(String(llamaManager.port))…")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -184,16 +180,27 @@ struct ModelStatusRow: View {
                 Text("The language model is stopped.")
                     .font(.subheadline)
                 Spacer(minLength: 12)
-                Button("Start") { startModel() }
+                button
+            case .noModel:
+                icon("arrow.down.circle", color: .secondary)
+                VStack(alignment: .leading, spacing: Design.lineSpacing) {
+                    Text("\(llamaManager.state.statusText).")
+                        .font(.subheadline)
+                    Caption(llamaManager.state.explanation(download: llamaManager.download) ?? "")
+                }
+                Spacer(minLength: 12)
+                button
             case .failed(let message):
                 icon("exclamationmark.triangle.fill", color: .orange)
                 // What the model's process said when it gave up is behind "Details".
                 LimitedText(message, details: llamaManager.failureDetails)
                 Spacer(minLength: 12)
-                Button("Retry") { startModel() }
+                button
             }
         }
     }
+
+    private var button: some View { ModelButtonView(llamaManager: llamaManager, downloader: downloader) }
 
     private var readyText: String {
         if let ms = controller.lastLatencyMs {
@@ -209,10 +216,16 @@ struct ModelStatusRow: View {
             .frame(width: 26)
             .accessibilityHidden(true)
     }
+}
 
-    private func startModel() {
-        Task {
-            await llamaManager.ensureReady(engineMode: settings.engineMode, settings: settings, downloader: downloader)
+/// The one button that helps where the language model does not work, in the header and in Settings.
+struct ModelButtonView: View {
+    @ObservedObject var llamaManager: LlamaServerManager
+    let downloader: ModelDownloader
+
+    var body: some View {
+        if let button = llamaManager.state.button, button != .download || llamaManager.download != nil {
+            Button(button.title) { Task { await llamaManager.press(button, downloader: downloader) } }
         }
     }
 }

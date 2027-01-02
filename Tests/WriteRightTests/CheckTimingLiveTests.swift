@@ -7,7 +7,7 @@ import XCTest
 ///     WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_PORT=18520 \
 ///       swift test --disable-keychain --filter CheckTimingLiveTests
 ///
-/// `WRITERIGHT_LIVE_MODEL` names the model file, and `WRITERIGHT_LIVE_AS=compactReader` (or `largeReader`) one that is
+/// `WRITERIGHT_LIVE_MODEL` names the model file, and `WRITERIGHT_LIVE_AS=compactReader` says so for one that is
 /// still in training.
 /// It prints the times and holds the model to almost nothing: how fast a check is depends on the Mac.
 /// Reading the field is not in it, because that asks another app.
@@ -27,9 +27,9 @@ final class CheckTimingLiveTests: XCTestCase {
     ]
 
     struct Times {
-        var fixer = 0.0, model = 0.0, total = 0.0
-        /// Everything that is neither the typo fixer nor the model: the check of the reply, mostly.
-        var check: Double { total - fixer - model }
+        var model = 0.0, total = 0.0
+        /// Everything but the model: the check of the reply, mostly.
+        var check: Double { total - model }
     }
 
     static func milliseconds(since start: UInt64) -> Double {
@@ -40,23 +40,15 @@ final class CheckTimingLiveTests: XCTestCase {
     /// the text of the field at hand.
     @MainActor
     func testWhereTheTimeOfACheckGoes() async throws {
-        let server = try await LiveModelServer.start(for: self, asksAboutWords: false)
-        let engine = GrammarProofreader.Engine.measuredModel(try XCTUnwrap(LiveModelServer.measuredModel(), "which model is this?"))
-        let model = GivableReply(), whole = LocalGrammarLLM(), corrector = FastTypoCorrector(), access = WordJudgeAccess()
-        let address = server.endpoint, wordJudge = LiveModelServer.wordJudge(at: server.endpoint)
-        let whomToAsk: () -> LlamaNextWordScorer.Endpoint? = {
-            guard wordJudge != nil else { return nil }
-            return WordJudgeAccess.onMainThread { access.endpoint(suggestionsOn: true, server: wordJudge) }
-        }
-        let judge = RememberingWordJudge(ModelWordJudge(scorer: LlamaNextWordScorer(endpoint: whomToAsk)), server: whomToAsk)
-        corrector.wordJudge = judge
+        let server = try await LiveModelServer.start(for: self)
+        let measured = try XCTUnwrap(LiveModelServer.measuredModel()), model = GivableReply(), whole = LocalGrammarLLM(), access = WordJudgeAccess()
+        let address = server.endpoint
         let dictionary = AppSettings.defaultPersonalDictionary
         let sentenceCheck = SentenceCheck()
 
         /// - Parameter asBefore: wait, then ask for the reply in one piece, with nothing kept.
         /// - Returns: the parts, and the time from the key to the offer.
         func check(_ text: String, _ pace: CheckPace, asBefore: Bool = false) async -> (Times, Double) {
-            if asBefore { judge.forget(); corrector.forgetLastSentence() }
             var times = Times(), shownAfter = 0.0
             let start = DispatchTime.now().uptimeNanoseconds
             await withCheckedContinuation { ended in
@@ -67,22 +59,15 @@ final class CheckTimingLiveTests: XCTestCase {
                         let asked = DispatchTime.now().uptimeNanoseconds
                         defer { times.total = Self.milliseconds(since: asked) }
                         return try await GrammarProofreader.suggestion(
-                            for: sentence, engine: engine, personalDictionary: dictionary,
-                            typoFixer: { typed in
-                                let start = DispatchTime.now().uptimeNanoseconds
-                                defer { times.fixer += Self.milliseconds(since: start) }
-                                return access.whileCleaningForProofread {
-                                    GrammarProofreader.typoFixed(typed, by: corrector, personalDictionary: dictionary)
-                                }
-                            },
-                            ask: { sent, examples in
+                            for: sentence, model: measured, personalDictionary: dictionary,
+                            ask: { sent in
                                 let start = DispatchTime.now().uptimeNanoseconds
                                 defer { times.model += Self.milliseconds(since: start) }
                                 return try await access.whileProofreading(isTypingCheck: true) {
                                     if asBefore {
-                                        return try await whole.reply(to: sent, port: address.port, apiKey: address.apiKey, includeFewShot: examples, plainly: engine.asksPlainly)
+                                        return try await whole.reply(to: sent, port: address.port, apiKey: address.apiKey)
                                     }
-                                    return try await model.reply(to: sent, port: address.port, apiKey: address.apiKey, includeFewShot: examples, plainly: engine.asksPlainly)
+                                    return try await model.reply(to: sent, port: address.port, apiKey: address.apiKey)
                                 }
                             }
                         )
@@ -97,24 +82,19 @@ final class CheckTimingLiveTests: XCTestCase {
         func line(_ name: String, _ checks: [(Times, Double)]) {
             func median(_ part: ((Times, Double)) -> Double) -> Double { checks.map(part).sorted()[checks.count / 2] }
             print("[timing] " + name.padding(toLength: 34, withPad: " ", startingAt: 0) + String(
-                format: "fixer %5.1f   model %5.1f   check %4.1f   together %5.1f   from the key to the offer %5.0f ms",
-                median { $0.0.fixer }, median { $0.0.model }, median { $0.0.check }, median { $0.0.total }, median { $0.1 }
+                format: "model %5.1f   check %4.1f   together %5.1f   from the key to the offer %5.0f ms",
+                median { $0.0.model }, median { $0.0.check }, median { $0.0.total }, median { $0.1 }
             ))
         }
-        /// Each time as if it were the first: nothing about the words is remembered.
         func checks(_ sentence: String, _ pace: CheckPace, times: Int = 7) async -> [(Times, Double)] {
             var all: [(Times, Double)] = []
             for _ in 0..<times {
-                judge.forget()
-                corrector.forgetLastSentence()
                 all.append(await check(sentence, pace))
             }
             return all
         }
         /// Somebody writes the sentence and rests after each word.
         func wordByWord(_ sentence: String, asBefore: Bool) async -> [(Times, Double)] {
-            judge.forget()
-            corrector.forgetLastSentence()
             var all: [(Times, Double)] = [], typed = ""
             for word in sentence.split(separator: " ") {
                 typed += word + " "
@@ -146,14 +126,13 @@ final class CheckTimingLiveTests: XCTestCase {
         line("after a rest of 20 s", [await check(Self.sentences[3], .afterWord)])
     }
 
-    /// A reader is asked about a word as if in the middle of its reply (`WordAsking.inReply`). What stands
+    /// The model is asked about a word as if in the middle of its reply (`WordAsking`). What stands
     /// in front of the sentence is written in the app and must be what the template in its file makes of it.
     ///
     /// Fails without: a model of another family, or a template that adds something (a start token, a system
     /// message, an empty piece of thinking).
     @MainActor
     func testTheOpeningOfAWordQuestionIsTheOneInTheModelFile() async throws {
-        try XCTSkipUnless(LiveModelServer.measuredModel()?.isReader == true, "Only a reader is asked in the format of a chat")
         let server = try await LiveModelServer.start(for: self).endpoint
         var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)/apply-template")))
         request.httpMethod = "POST"
@@ -201,15 +180,15 @@ final class CheckTimingLiveTests: XCTestCase {
         let free = question()
         let whole = LocalGrammarLLM(), inPieces = GivableReply()
         let port = address.port, key = address.apiKey
-        let before = try await waitAfterGivingUp { _ = try await whole.reply(to: long, port: port, apiKey: key, includeFewShot: false, plainly: false) }
-        let now = try await waitAfterGivingUp { _ = try await inPieces.reply(to: long, port: port, apiKey: key, includeFewShot: false, plainly: false) }
+        let before = try await waitAfterGivingUp { _ = try await whole.reply(to: long, port: port, apiKey: key) }
+        let now = try await waitAfterGivingUp { _ = try await inPieces.reply(to: long, port: port, apiKey: key) }
         print(String(format: "[timing] a question about a word: %.0f ms; right after a request was given up: %.0f ms in one piece, %.0f ms word by word", free, before, now))
         XCTAssertLessThan(now, 80)
 
         // And the reply is the same, in about the same time.
         for sentence in Self.sentences {
-            let one = try await whole.reply(to: sentence, port: port, apiKey: key, includeFewShot: false, plainly: false)
-            let other = try await inPieces.reply(to: sentence, port: port, apiKey: key, includeFewShot: false, plainly: false)
+            let one = try await whole.reply(to: sentence, port: port, apiKey: key)
+            let other = try await inPieces.reply(to: sentence, port: port, apiKey: key)
             XCTAssertEqual(one.content, other.content)
             XCTAssertEqual(one.finishReason, other.finishReason)
         }

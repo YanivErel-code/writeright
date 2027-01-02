@@ -488,14 +488,14 @@ final class DebugLogSessionTests: XCTestCase {
     /// Fails without: `knowsTheAnswer`.
     func testNothingToOfferIsThreeThings() async throws {
         let box = try DebugLogBox(self), answers = SentenceAnswers(), text = "All is well here"
-        let conditions = SentenceAnswers.Conditions(engine: .measuredModel(.compactReader), serverKey: "1", personalDictionary: [], ignoredWords: [])
+        let conditions = SentenceAnswers.Conditions(serverKey: "1", personalDictionary: [], ignoredWords: [])
         for answer in [text, text, nil] {
             if answer == nil { answers.forget() }
             _ = try await box.log.askedFor(text) {
                 try await answers.answer(to: text, under: conditions, mayKeep: { true }) {
-                    (answer: try await GrammarProofreader.suggestion(for: text, engine: conditions.engine, personalDictionary: [], typoFixer: { $0 }) { _, _ in
+                    try await GrammarProofreader.suggestion(for: text, model: .newest, personalDictionary: []) { _ in
                         answer.map { .init(content: $0, finishReason: "stop", latencyMs: 63, pieces: nil) }
-                    }, mayGetBetter: false)
+                    }
                 }
             }
         }

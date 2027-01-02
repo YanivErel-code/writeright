@@ -12,9 +12,6 @@ struct SettingsTab: View {
     @ObservedObject var updates: UpdateController
 
     @Binding var launchAtLogin: Bool
-    @Binding var availableModels: [String]
-    @Binding var appleIntelligenceReady: Bool
-    @Binding var appleIntelligenceStatus: String
 
     var body: some View {
         Form {
@@ -87,82 +84,22 @@ struct SettingsTab: View {
 
     private var modelSection: some View {
         Section {
-            Picker("Proofread with", selection: $settings.engineMode) {
-                ForEach(GrammarEngineMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-            .onChange(of: settings.engineMode) { _, newMode in
-                Task {
-                    if newMode == .appleIntelligence {
-                        let ready = await AppleFoundationGrammarEngine.probeAvailability(forceRefresh: true)
-                        appleIntelligenceReady = ready
-                        appleIntelligenceStatus = AppleFoundationGrammarEngine.availabilityDescription
-                    }
-                    await llamaManager.ensureReady(engineMode: newMode, settings: settings, downloader: downloader)
-                }
-            }
-
-            if settings.engineMode == .appleIntelligence {
-                HStack(alignment: .center, spacing: 10) {
-                    StatusSymbol(appleIntelligenceReady ? .working : .attention, size: 16)
-                    Text(appleIntelligenceStatus)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 12)
-                    if !appleIntelligenceReady {
-                        Button("Check Again") {
-                            Task {
-                                let ready = await AppleFoundationGrammarEngine.probeAvailability(forceRefresh: true)
-                                appleIntelligenceReady = ready
-                                appleIntelligenceStatus = AppleFoundationGrammarEngine.availabilityDescription
-                                if ready && settings.engineMode == .appleIntelligence {
-                                    await llamaManager.ensureReady(
-                                        engineMode: settings.engineMode,
-                                        settings: settings,
-                                        downloader: downloader
-                                    )
-                                }
-                            }
-                        }
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: Design.lineSpacing) {
+                    Text(llamaManager.state.isReady ? (llamaManager.measuredModel ?? .newest).name : MeasuredModel.newest.name)
+                    if let explanation {
+                        Caption(explanation)
                     }
                 }
-                .accessibilityElement(children: .contain)
-            }
-
-            if settings.engineMode == .localGGUF {
-                if !availableModels.isEmpty {
-                    Picker("Model", selection: $settings.modelPath) {
-                        ForEach(availableModels, id: \.self) { path in
-                            Text(AppSettings.displayName(forModelPath: path)).tag(path)
-                        }
-                    }
-                    .onChange(of: settings.modelPath) { _, newPath in
-                        Task {
-                            await llamaManager.restart(
-                                modelPath: newPath,
-                                port: settings.localServerPort,
-                                engineMode: settings.engineMode,
-                                settings: settings,
-                                downloader: downloader
-                            )
-                        }
-                    }
-                }
-
-                if !downloader.isDownloading,
-                   let row = LargerModelPlan.current.row(chosen: settings.modelPath, available: availableModels)
-                {
-                    LabeledContent {
-                        Button(row.buttonTitle) { row.take(settings: settings, download: download) }
-                    } label: {
-                        Text(row.title)
-                        Text(row.text)
-                    }
+                Spacer(minLength: 12)
+                Text(llamaManager.state.inAWord)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                if !downloader.isDownloading {
+                    ModelButtonView(llamaManager: llamaManager, downloader: downloader)
                 }
             }
 
-            // Shown for either engine: a download keeps running after a switch to Apple
-            // Intelligence, and must stay visible and cancellable.
             if downloader.isDownloading {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 6) {
@@ -176,46 +113,27 @@ struct SettingsTab: View {
                     Spacer(minLength: 12)
                     Button("Cancel") { downloader.cancel() }
                 }
-            } else if let problem = downloader.errorMessage {
-                Text("The download did not finish. \(problem)")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            LabeledContent("Where it runs") {
-                Text(verbatim: ModelLocation.text(
-                    state: llamaManager.state,
-                    usesAppleIntelligence: llamaManager.isUsingAppleIntelligence || settings.engineMode == .appleIntelligence,
-                    port: llamaManager.port
-                ))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                    .textSelection(.enabled)
+            } else if let newer = llamaManager.newerModel {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: Design.lineSpacing) {
+                        Text("A newer version of it is there")
+                        Caption((downloader.errorMessage.map { "The download did not finish. \($0) " } ?? "") + newer.source)
+                    }
+                    Spacer(minLength: 12)
+                    Button(ModelButton.download.title) { Task { await llamaManager.press(.download, downloader: downloader) } }
+                }
             }
         } header: {
             Text("Language Model")
         } footer: {
-            sectionFooter("Either model runs on this Mac. Nothing you type is sent anywhere.")
+            sectionFooter("It runs on this Mac. Nothing you type is sent anywhere.")
         }
     }
 
-    private func download(_ spec: DownloadableModelSpec) {
-        Task {
-            if let path = await downloader.download(spec) {
-                availableModels = AppSettings.availableModels()
-                // Still the local engine? Then use the new model now. After a switch
-                // to Apple Intelligence it is only kept for later.
-                guard settings.engineMode == .localGGUF else { return }
-                settings.modelPath = path
-                await llamaManager.restart(
-                    modelPath: path,
-                    port: settings.localServerPort,
-                    engineMode: settings.engineMode,
-                    settings: settings,
-                    downloader: downloader
-                )
-            }
-        }
+    /// What is the matter with the model, or that it is slow here. Nil when nothing is.
+    private var explanation: String? {
+        if llamaManager.state.isReady { return llamaManager.device == .mainProcessor ? LlamaServerManager.mainProcessorNote : nil }
+        return llamaManager.state.explanation(download: llamaManager.download)
     }
 
     // MARK: - Updates

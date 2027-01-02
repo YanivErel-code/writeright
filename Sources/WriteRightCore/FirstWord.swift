@@ -14,8 +14,7 @@ import Foundation
 /// - in front of Return and of every mark it stays. A name stands there as often ("Thanks for the help. Persson", "Persson, can you call me",
 ///   "Persson?"), letters alone made "Person" of it, and what Return sends nobody takes back.
 ///
-/// In 6,435 lines people typed, each given a capital at the start, the second look puts 38 first words right and none wrong (with the larger
-/// model 49 and none). Letters asked first would do harm: of the 46 first words no list knew in 4,035 of them, the second look alone would put
+/// In 6,435 lines people typed, each given a capital at the start, the second look puts 38 first words right and none wrong. Letters asked first would do harm: of the 46 first words no list knew in 4,035 of them, the second look alone would put
 /// 29 right and none wrong, and with the letters in front of it 34 and 3 ("pihole" became "pinhole").
 extension FastTypoCorrector {
     /// Whether the letters alone may settle a first word with a capital in front of this delimiter.

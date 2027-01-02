@@ -2,36 +2,35 @@ import XCTest
 @testable import WriteRightCore
 
 /// The reply that comes word by word: put together, checked for its end, and asked for with the same
-/// question as a reply in one piece. (What the model that is asked plainly gets: `ReaderWireTests`.)
+/// question as a reply in one piece. (What the model gets: `ReaderWireTests`.)
 final class GivableReplyTests: XCTestCase {
+    /// The first answer of every server: the prompt it made of the question.
+    private let prompt = StubServer.json(#"{"prompt":"<user>The boxes is here.</user>"}"#)
+
+    /// What the server makes its prompt of is the same question (the prompt itself: `ReaderWireTests`).
+    ///
     /// Fails without: any part of the question being the same for a reply in one piece and for one that
     /// comes word by word.
     func testAsksTheSameQuestionAsForAReplyInOnePiece() async throws {
-        for withExamples in [false, true] {
-            let text = "  The boxes is still in the hall.\n"
-            let whole = try StubServer(StubServer.refusal)
-            _ = try? await LocalGrammarLLM().reply(to: text, port: whole.port, apiKey: "k", includeFewShot: withExamples, plainly: false)
-            let inPieces = try StubServer(StubServer.refusal)
-            _ = try? await GivableReply().reply(to: text, port: inPieces.port, apiKey: "k", includeFewShot: withExamples, plainly: false)
-
-            let expected = try XCTUnwrap(whole.asked()[0].question.mutableCopy() as? NSMutableDictionary)
-            XCTAssertEqual(expected["stream"] as? Bool, false)
-            expected["stream"] = true // the only difference
-            XCTAssertEqual(try inPieces.asked()[0].question, expected, "examples: \(withExamples)")
-        }
+        let text = "  The boxes is still in the hall.\n"
+        let whole = try StubServer(StubServer.refusal)
+        _ = try? await LocalGrammarLLM().reply(to: text, port: whole.port, apiKey: "k")
+        let inPieces = try StubServer(StubServer.refusal)
+        _ = try? await GivableReply().reply(to: text, port: inPieces.port, apiKey: "k")
+        XCTAssertEqual(try inPieces.asked()[0].question, try whole.asked()[0].question)
     }
 
     /// Fails without: joining the pieces, and passing the reason to stop on.
     func testPutsTheReplyTogether() async throws {
-        let server = try StubServer(StubServer.pieces([
-            #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"role":"assistant","content":null}}]}"#,
-            #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"The boxes "}}]}"#,
+        let server = try StubServer(prompt, StubServer.pieces([
+            #"data: {"choices":[{"finish_reason":null,"index":0,"text":""}]}"#,
+            #"data: {"choices":[{"finish_reason":null,"index":0,"text":"The boxes "}]}"#,
             ": a line that says nothing",
-            #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"are — still “here”."}}]}"#,
-            #"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}"#,
+            #"data: {"choices":[{"finish_reason":null,"index":0,"text":"are — still “here”."}]}"#,
+            #"data: {"choices":[{"finish_reason":"stop","index":0,"text":""}]}"#,
             "data: [DONE]"
         ]))
-        let answer = try await GivableReply().reply(to: "The boxes is still here.", port: server.port, apiKey: "k", includeFewShot: false, plainly: false)
+        let answer = try await GivableReply().reply(to: "The boxes is still here.", port: server.port, apiKey: "k")
         XCTAssertEqual(answer.content, "The boxes are — still “here”.")
         XCTAssertEqual(answer.finishReason, "stop")
     }
@@ -43,11 +42,11 @@ final class GivableReplyTests: XCTestCase {
     func testACharacterThatBreaksLinesIsNoEndOfAPiece() async throws {
         for (feed, end) in [("\n\n", "\n\n"), ("\r\n\r\n", "")] {
             let answer = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n" + [
-                "data: {\"choices\":[{\"finish_reason\":null,\"index\":0,\"delta\":{\"content\":\"The boxes\u{2028}are\u{2029}still\u{85}here.\"}}]}",
-                #"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}"#,
+                "data: {\"choices\":[{\"finish_reason\":null,\"index\":0,\"text\":\"The boxes\u{2028}are\u{2029}still\u{85}here.\"}]}",
+                #"data: {"choices":[{"finish_reason":"stop","index":0,"text":""}]}"#,
             ].joined(separator: feed) + end
-            let server = try StubServer(answer)
-            let reply = try await GivableReply().reply(to: "The boxes is still here.", port: server.port, apiKey: "k", includeFewShot: false, plainly: false)
+            let server = try StubServer(prompt, answer)
+            let reply = try await GivableReply().reply(to: "The boxes is still here.", port: server.port, apiKey: "k")
             XCTAssertEqual(reply.content, "The boxes\u{2028}are\u{2029}still\u{85}here.")
             XCTAssertEqual(reply.finishReason, "stop")
         }
@@ -55,11 +54,11 @@ final class GivableReplyTests: XCTestCase {
 
     /// Fails without: keeping the reason to stop that came first.
     func testAPieceBehindTheEndDoesNotTakeTheReasonAway() async throws {
-        let server = try StubServer(StubServer.pieces([
-            #"data: {"choices":[{"finish_reason":"length","index":0,"delta":{"content":"The boxes"}}]}"#,
-            #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{}}]}"#, #"data: {"choices":[],"usage":{"total_tokens":9}}"#, "data: [DONE]",
+        let server = try StubServer(prompt, StubServer.pieces([
+            #"data: {"choices":[{"finish_reason":"length","index":0,"text":"The boxes"}]}"#,
+            #"data: {"choices":[{"finish_reason":null,"index":0,"text":""}]}"#, #"data: {"choices":[],"usage":{"total_tokens":9}}"#, "data: [DONE]",
         ]))
-        let answer = try await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "k", includeFewShot: false, plainly: false)
+        let answer = try await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "k")
         XCTAssertEqual(answer.finishReason, "length")
     }
 
@@ -80,7 +79,7 @@ final class GivableReplyTests: XCTestCase {
         )
 
         let server = try StubServer(StubServer.refusal)
-        _ = try? await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "Key-of-this-start", includeFewShot: false, plainly: false)
+        _ = try? await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "Key-of-this-start")
         XCTAssertTrue(try server.asked()[0].head.contains("Authorization: Bearer Key-of-this-start"))
     }
 
@@ -94,23 +93,23 @@ final class GivableReplyTests: XCTestCase {
         XCTAssertTrue(
             try RepositoryFiles.code(of: "Sources/WriteRightCore/GivableReply.swift").contains("defer { bytes.task.cancel() }\n"), "the system decides when it is closed"
         )
-        let beginning = #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"The boxes "}}]}"#
+        let beginning = #"data: {"choices":[{"finish_reason":null,"index":0,"text":"The boxes "}]}"#
         let endings = [
             StubServer.pieces([beginning, #"data: {"error":{"code":500,"message":"out of memory"}}"#]),
             StubServer.pieces(["{}"], status: "503 Service Unavailable"),
-            StubServer.pieces([beginning, #"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}"#, "data: [DONE]"])
+            StubServer.pieces([beginning, #"data: {"choices":[{"finish_reason":"stop","index":0,"text":""}]}"#, "data: [DONE]"])
         ]
         let asking = GivableReply()
         for answer in endings {
-            let server = try StubServer(answer, staysOpen: true)
-            _ = try? await asking.reply(to: "The boxes is here.", port: server.port, apiKey: "k", includeFewShot: false, plainly: false)
+            let server = try StubServer(prompt, answer, staysOpen: true)
+            _ = try? await asking.reply(to: "The boxes is here.", port: server.port, apiKey: "k")
             XCTAssertTrue(server.isHungUpOn(), answer)
         }
 
         // Given up in the middle of a reply.
-        let server = try StubServer(StubServer.pieces([beginning]), staysOpen: true)
+        let server = try StubServer(prompt, StubServer.pieces([beginning]), staysOpen: true)
         let port = server.port
-        let request = Task { try await asking.reply(to: "The boxes is here.", port: port, apiKey: "k", includeFewShot: false, plainly: false) }
+        let request = Task { try await asking.reply(to: "The boxes is here.", port: port, apiKey: "k") }
         _ = try server.asked()
         request.cancel()
         XCTAssertTrue(server.isHungUpOn())
@@ -122,8 +121,8 @@ final class GivableReplyTests: XCTestCase {
     ///
     /// Fails without: asking for the reason to stop, and reading an error as one.
     func testABrokenReplyIsAnErrorAndNotAnAnswer() async throws {
-        let beginning = #"data: {"choices":[{"finish_reason":null,"index":0,"delta":{"content":"The boxes "}}]}"#
-        let end = #"data: {"choices":[{"finish_reason":"stop","index":0,"delta":{}}]}"#
+        let beginning = #"data: {"choices":[{"finish_reason":null,"index":0,"text":"The boxes "}]}"#
+        let end = #"data: {"choices":[{"finish_reason":"stop","index":0,"text":""}]}"#
         let broken = [
             StubServer.pieces([beginning]),
             StubServer.pieces([beginning, "data: [DONE]"]),
@@ -135,9 +134,9 @@ final class GivableReplyTests: XCTestCase {
             StubServer.pieces([], status: "503 Service Unavailable")
         ]
         for answer in broken {
-            let server = try StubServer(answer)
+            let server = try StubServer(prompt, answer)
             do {
-                let answer = try await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "k", includeFewShot: false, plainly: false)
+                let answer = try await GivableReply().reply(to: "The boxes is here.", port: server.port, apiKey: "k")
                 XCTFail("taken for an answer: \(answer)")
             } catch {}
         }

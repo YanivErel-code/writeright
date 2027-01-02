@@ -62,7 +62,7 @@ extension EventTapController {
             let settings = self.settings, server = self.llamaManager
             return DebugLog.about(
                 version: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "development build",
-                model: server.isUsingAppleIntelligence ? "Apple Intelligence" : AppSettings.displayName(forModelPath: server.modelPath),
+                model: (server.measuredModel ?? .newest).name,
                 modelState: server.state.statusText, permission: self.isAccessibilityGranted, settings: settings
             )
         }

@@ -366,12 +366,4 @@ final class SecondLookTests: XCTestCase {
         XCTAssertEqual(SecondLook(reader: scorer).meant(by: word, before: .now() + 5, isKnown: { _ in true }), "companies")
         XCTAssertNil(scorer.reply(to: SecondLook.Word(typed: "compnies", front: "<|im_end|>", behind: " there"), deadline: .now() + 5))
     }
-
-    /// Fails without: the limits beside the models they were fitted for, and none for the others.
-    func testWhichModelsAreAsked() {
-        XCTAssertNotNil(MeasuredModel.compactReader.wordAsking?.secondLook)
-        XCTAssertNotNil(MeasuredModel.largeReader.wordAsking?.secondLook)
-        XCTAssertNil(MeasuredModel.reader.wordAsking?.secondLook)
-        XCTAssertNil(MeasuredModel.small.wordAsking?.secondLook)
-    }
 }

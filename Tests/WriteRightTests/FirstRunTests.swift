@@ -9,16 +9,16 @@ final class FirstRunTests: XCTestCase {
     func testDownloadLineNamesTheModelWithoutItsSize() {
         XCTAssertEqual(
             ModelDownloader.statusLine(
-                modelName: ModelDownloader.largerModel.displayName,
-                downloadedMB: 323.4,
-                totalMB: 769,
+                modelName: MeasuredModel.newest.name,
+                downloadedMB: 123.4,
+                totalMB: 265,
                 isWaitingForNetwork: false
             ),
-            "Downloading WriteRight Gemma 3 1B: 323 of 769 MB"
+            "Downloading WriteRight Qwen3 0.6B: 123 of 265 MB"
         )
         XCTAssertEqual(
-            ModelDownloader.statusLine(modelName: "Gemma 3 1B (769 MB)", downloadedMB: 0, totalMB: 769, isWaitingForNetwork: true),
-            "Waiting for a network connection to download Gemma 3 1B…"
+            ModelDownloader.statusLine(modelName: "WriteRight Qwen3 0.6B", downloadedMB: 0, totalMB: 265, isWaitingForNetwork: true),
+            "Waiting for a network connection to download WriteRight Qwen3 0.6B…"
         )
     }
 
@@ -66,7 +66,6 @@ final class FirstRunTests: XCTestCase {
 
     private func stalledModel(filename: String = "test-model.gguf") throws -> DownloadableModelSpec {
         DownloadableModelSpec(
-            id: filename,
             displayName: "Test Model",
             filename: filename,
             url: URL(string: "http://127.0.0.1:\(try stalledServerPort())/\(filename)")!,
@@ -76,16 +75,14 @@ final class FirstRunTests: XCTestCase {
         )
     }
 
-    /// A manager on a machine with no model at all, whatever is installed on the Mac running the tests.
+    /// A Lite copy on a machine with no model at all, whatever is installed on the Mac running the tests.
     @MainActor
-    private func managerWithoutAnyModel(liteModel: DownloadableModelSpec) -> LlamaServerManager {
+    private func managerWithoutAnyModel(download: DownloadableModelSpec) -> LlamaServerManager {
         LlamaServerManager(
             port: AppSettings.defaultServerPort + 3,
-            modelPath: "/nonexistent/model.gguf",
+            place: ModelPlace(resources: nil, models: tempDirectory(), download: download, tidiesUp: false),
             binaryPath: "/nonexistent/llama-server",
-            stateDirectory: tempDirectory(),
-            liteModel: liteModel,
-            otherInstalledModels: { [] }
+            stateDirectory: tempDirectory()
         )
     }
 
@@ -100,71 +97,37 @@ final class FirstRunTests: XCTestCase {
 
     // MARK: - The Lite build's model download
 
+    /// Fails without: the click being the only way to a download, each time.
     @MainActor
-    func testNoDownloadStartsUnlessTheUserAgreesEachTime() async throws {
-        let manager = managerWithoutAnyModel(liteModel: try stalledModel())
+    func testNoDownloadStartsWithoutAClick() async throws {
+        let manager = managerWithoutAnyModel(download: try stalledModel())
         let downloader = ModelDownloader(modelsDirectory: tempDirectory())
-        let noModel = LlamaServerState.failed(LlamaServerManager.noModelMessage)
 
-        // Nobody wired up the question: refuse, never download silently
-        await manager.ensureReady(engineMode: .localGGUF, downloader: downloader)
-        XCTAssertEqual(manager.state, noModel)
+        // The start of the app, and somebody who presses Start
+        await manager.ensureReady()
+        XCTAssertEqual(manager.state, .noModel(problem: nil))
+        await manager.press(.start, downloader: downloader)
+        XCTAssertEqual(manager.state, .noModel(problem: nil))
         XCTAssertFalse(downloader.isDownloading)
-
-        // "Not Now": no download, and the next attempt (Retry, Start, the engine picker) asks again
-        var asked = 0
-        manager.confirmModelDownload = { asked += 1; return false }
-        await manager.ensureReady(engineMode: .localGGUF, downloader: downloader)
-        XCTAssertEqual(asked, 1)
-        XCTAssertEqual(manager.state, noModel)
-        XCTAssertFalse(downloader.isDownloading)
-        await manager.restart(modelPath: "/nonexistent/model.gguf", downloader: downloader)
-        XCTAssertEqual(asked, 2, "A declined download must be asked about again, not started by Retry")
-        XCTAssertFalse(downloader.isDownloading)
-
-        // Without a downloader there is nothing to ask about
-        await manager.ensureReady(engineMode: .localGGUF, downloader: nil)
-        XCTAssertEqual(asked, 2)
 
         // "Download": now, and only now, it starts
-        manager.confirmModelDownload = { asked += 1; return true }
-        let start = Task { @MainActor in
-            await manager.ensureReady(engineMode: .localGGUF, downloader: downloader)
-        }
+        let start = Task { @MainActor in await manager.press(.download, downloader: downloader) }
         await waitUntil("the download is running") { downloader.isDownloading }
-        XCTAssertEqual(asked, 3)
         guard case .downloading = manager.state else {
             return XCTFail("Expected the downloading state, got \(manager.state)")
         }
-        downloader.cancel()
+        XCTAssertEqual(manager.state.button, .cancel)
+        // A second click starts no second one
+        let running = downloader.currentTask
+        await manager.press(.download, downloader: downloader)
+        XCTAssertTrue(downloader.currentTask === running)
+
+        // Stopped by the person: nothing went wrong, and it is there to be clicked again
+        await manager.press(.cancel, downloader: downloader)
         await start.value
-        XCTAssertEqual(manager.state, .failed("Model download canceled"))
-    }
-
-    @MainActor
-    func testADownloadThatOutlivesASwitchToAppleIntelligenceDoesNotTakeOver() async throws {
-        let defaults = try TestDefaults.make(self)
-        let settings = AppSettings(defaults: defaults)
-        settings.engineMode = .localGGUF
-
-        let manager = managerWithoutAnyModel(liteModel: try stalledModel())
-        manager.confirmModelDownload = { true }
-        let downloader = ModelDownloader(modelsDirectory: tempDirectory())
-
-        let start = Task { @MainActor in
-            await manager.ensureReady(engineMode: .localGGUF, settings: settings, downloader: downloader)
-        }
-        await waitUntil("the download is running") { downloader.isDownloading }
-        let stateDuringDownload = manager.state
-
-        // The user picks Apple Intelligence while it downloads, and the download then ends
-        settings.engineMode = .appleIntelligence
-        downloader.cancel()
-        await start.value
-
-        // The request that started the download must not report on, or start, the local engine now
-        XCTAssertEqual(manager.state, stateDuringDownload)
-        XCTAssertFalse(manager.isServing)
+        XCTAssertEqual(manager.state, .noModel(problem: nil))
+        XCTAssertEqual(manager.state.button, .download)
+        XCTAssertFalse(downloader.isDownloading)
     }
 
     @MainActor
@@ -247,8 +210,8 @@ final class FirstRunTests: XCTestCase {
         XCTAssertEqual(LlamaServerState.starting.notReadyHint, "The language model is still starting…")
         XCTAssertEqual(LlamaServerState.ready(modelName: "m").notReadyHint, "")
         // With no model, "still starting" would be a promise that never comes true
-        let noModel = LlamaServerState.failed(LlamaServerManager.noModelMessage)
-        XCTAssertEqual(noModel.notReadyHint, LlamaServerManager.noModelMessage)
+        let noModel = LlamaServerState.noModel(problem: nil)
+        XCTAssertEqual(noModel.notReadyHint, "The language model is not on this Mac yet. Download it in WriteRight's window.")
         for state in [noModel, .stopped, .downloading(progress: 0, detail: "x")] {
             XCTAssertFalse(state.notReadyHint.isEmpty)
             XCTAssertFalse(state.notReadyHint.localizedCaseInsensitiveContains("starting"), "\(state)")
@@ -275,34 +238,38 @@ final class FirstRunTests: XCTestCase {
     /// The menu shows the download without figures (it is not redrawn while open), and names the
     /// model as the window does: "language model", and the model without its size.
     func testModelTextsInTheMenuUseTheWordsOfTheWindow() {
-        let line = ModelDownloader.startingLine(modelName: ModelDownloader.largerModel.displayName)
-        XCTAssertEqual(line, "Downloading WriteRight Gemma 3 1B…")
-        XCTAssertEqual(LlamaServerState.downloading(progress: 0, detail: line).statusText, "Downloading WriteRight Gemma 3 1B…")
-        XCTAssertEqual(ModelDownloader.nameWithoutSize("Test Model"), "Test Model")
+        let line = ModelDownloader.startingLine(modelName: MeasuredModel.newest.name)
+        XCTAssertEqual(line, "Downloading WriteRight Qwen3 0.6B…")
+        XCTAssertEqual(LlamaServerState.downloading(progress: 0, detail: line).statusText, "Downloading WriteRight Qwen3 0.6B…")
 
         let stopped = LlamaServerManager.stoppedUnexpectedlyMessage(exitStatus: 9)
         XCTAssertEqual(stopped, "The language model stopped unexpectedly (exit 9).")
-        for text in [line, stopped, LlamaServerManager.noModelMessage, LlamaServerState.stopped.statusText,
+        for text in [line, stopped, LlamaServerState.noModel(problem: nil).statusText, LlamaServerState.stopped.statusText,
                      LlamaServerState.starting.statusText, LlamaServerState.failed(stopped).statusText] {
             XCTAssertFalse(text.contains("Local AI"), text)
             XCTAssertFalse(text.contains("..."), text)
         }
     }
 
-    /// The row "Where it runs" in Settings. A model that is not running runs nowhere, and Apple's
-    /// model is the system's, not something inside WriteRight.
-    func testWhereTheModelRunsIsOnlySaidWhileItRuns() {
-        let ready = LlamaServerState.ready(modelName: "m")
-        XCTAssertEqual(ModelLocation.text(state: ready, usesAppleIntelligence: false, port: 18495), "127.0.0.1:18495 (this app only)")
-        XCTAssertEqual(ModelLocation.text(state: .starting, usesAppleIntelligence: false, port: 18495), "127.0.0.1:18495 (this app only)")
-        XCTAssertEqual(ModelLocation.text(state: ready, usesAppleIntelligence: true, port: 18495), "On this Mac, by Apple Intelligence")
-        // Apple Intelligence chosen but switched off, no model installed, stopped, still downloading
-        let off = LlamaServerState.failed("Apple Intelligence is turned off in System Settings.")
-        XCTAssertEqual(ModelLocation.text(state: off, usesAppleIntelligence: true, port: 18495), "Not running")
-        for state in [LlamaServerState.failed(LlamaServerManager.noModelMessage), .stopped, .downloading(progress: 0.4, detail: "x")] {
-            XCTAssertEqual(ModelLocation.text(state: state, usesAppleIntelligence: false, port: 18495), "Not running", "\(state)")
+    /// One line in Settings, and one button where it does not work.
+    ///
+    /// Fails without: a word, a button or an explanation for each state.
+    func testOneLineSaysWhetherTheModelIsReady() {
+        let download = ModelDownloader.model
+        for (state, word, button) in [
+            (LlamaServerState.ready(modelName: "m"), "Ready", nil), (.starting, "Starting…", nil), (.preparing, "Starting…", nil),
+            (.downloading(progress: 0.4, detail: "x"), "Downloading…", .cancel), (.stopped, "Not running", .start), (.failed("x"), "Not running", .startAgain),
+            (.noModel(problem: nil), "Not on this Mac yet", .download),
+        ] as [(LlamaServerState, String, ModelButton?)] {
+            XCTAssertEqual(state.inAWord, word)
+            XCTAssertEqual(state.button, button, word)
         }
-        XCTAssertFalse(ModelLocation.appleIntelligence.contains("WriteRight"))
+        XCTAssertNil(LlamaServerState.ready(modelName: "m").explanation(download: download))
+        XCTAssertEqual(LlamaServerState.failed("Something is wrong.").explanation(download: download), "Something is wrong.")
+        XCTAssertEqual(LlamaServerState.noModel(problem: nil).explanation(download: download), download?.source)
+        XCTAssertEqual(LlamaServerState.noModel(problem: nil).explanation(download: nil), "It cannot be downloaded at the moment.")
+        XCTAssertEqual(ModelButton.start.menuTitle(download: download), "Start the Language Model")
+        XCTAssertNil(ModelButton.download.menuTitle(download: nil), "nothing to download, and so no button")
     }
 
     /// The window, the menu and VoiceOver count the same things in the same words, also for one.

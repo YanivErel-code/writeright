@@ -46,9 +46,6 @@ struct MainWindowView: View {
     @StateObject private var playground = PlaygroundSession()
 
     @State private var launchAtLogin: Bool = (SMAppService.mainApp.status == .enabled)
-    @State private var availableModels: [String] = AppSettings.availableModels()
-    @State private var appleIntelligenceReady: Bool = false
-    @State private var appleIntelligenceStatus: String = "Checking…"
 
     init(
         settings: AppSettings,
@@ -83,25 +80,7 @@ struct MainWindowView: View {
         .frame(minWidth: 700, minHeight: 540)
         .onAppear {
             controller.refreshAccessibilityAndTap()
-            availableModels = AppSettings.availableModels()
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
-            if settings.engineMode == .appleIntelligence {
-                Task {
-                    let ready = await AppleFoundationGrammarEngine.probeAvailability(forceRefresh: true)
-                    appleIntelligenceReady = ready
-                    appleIntelligenceStatus = AppleFoundationGrammarEngine.availabilityDescription
-                }
-            }
-        }
-        // A start can find another file than the one that was chosen: it has to be in the list
-        .onChange(of: settings.modelPath) { _, _ in availableModels = AppSettings.availableModels() }
-        .onChange(of: llamaManager.state) { _, _ in
-            // Or it downloads the first one. The settings named that file before it was there, so their path stays the same
-            availableModels = AppSettings.availableModels()
-            if settings.engineMode == .appleIntelligence {
-                appleIntelligenceReady = AppleFoundationGrammarEngine.isAvailable
-                appleIntelligenceStatus = AppleFoundationGrammarEngine.availabilityDescription
-            }
         }
     }
 
@@ -137,10 +116,7 @@ struct MainWindowView: View {
                 llamaManager: llamaManager,
                 downloader: downloader,
                 updates: updates,
-                launchAtLogin: $launchAtLogin,
-                availableModels: $availableModels,
-                appleIntelligenceReady: $appleIntelligenceReady,
-                appleIntelligenceStatus: $appleIntelligenceStatus
+                launchAtLogin: $launchAtLogin
             )
             .tabItem { Label(MainTab.settings.rawValue, systemImage: MainTab.settings.icon) }
             .tag(MainTab.settings)

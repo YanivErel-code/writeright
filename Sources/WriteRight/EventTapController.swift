@@ -30,7 +30,6 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     public let downloader: ModelDownloader
     public let corrector = FastTypoCorrector()
     private let localModel = GivableReply()
-    public let appleEngine = AppleFoundationGrammarEngine()
     public let replacer = TextReplacer()
     public let floatingPill = FloatingPillPanelController()
 
@@ -80,8 +79,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
         // When several real words are equally close to a mistyped one, the instant fixer asks the
         // local model which of them the sentence calls for. Only the app's own running server is
-        // ever asked (`wordJudgeEndpoint` is nil otherwise, and with Apple Intelligence or another
-        // model); not while grammar suggestions are switched off, and not while the server is
+        // ever asked (`wordJudgeEndpoint` is nil otherwise); not while grammar suggestions are switched off, and not while the server is
         // busy proofreading. `WordJudgeAccess` holds those rules. The fixer is called on the main
         // thread, where the event tap and all proofreading run.
         let whomToAsk: () -> LlamaNextWordScorer.Endpoint? = { [weak self] in
@@ -127,7 +125,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         pauseObserver = settings.$isEnabled.combineLatest(settings.$ignoredApps, settings.$floatingGrammarPill)
             .receive(on: DispatchQueue.main) // they are published before they are set
             .sink { [weak self] _, _, _ in self?.tellListenerWhetherPaused() }
-        // Another dictionary, another model or another start of it: the answers so far hold no more.
+        // Another dictionary or another start of the model: the answers so far hold no more.
         answersObserver = settings.$personalDictionary.map { _ in () }
             .merge(with: llamaManager.$state.removeDuplicates().map { _ in () })
             .receive(on: DispatchQueue.main)
@@ -1013,7 +1011,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         return !buffer.mayPromptForSecret
     }
 
-    /// The suggestion for a text from the engine that is in use, or nil when there is none.
+    /// The suggestion for a text, or nil when there is none.
     /// - Parameters:
     ///   - leavingAlone: words this one check treats as words of the personal dictionary.
     ///   - isTypingCheck: nobody asked for it, and the next key gives it up.
@@ -1034,71 +1032,32 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         )
     }
 
-    /// The engine that is in use, and what else an answer depends on.
+    /// What an answer depends on.
     private func answerConditions(leavingAlone: Set<String>) throws -> SentenceAnswers.Conditions {
-        let withApple = llamaManager.isUsingAppleIntelligence
         // Only ever send text to the server process this app started and is still running
-        guard withApple || llamaManager.isServing else { throw ModelNotRunning() }
+        guard llamaManager.isServing else { throw ModelNotRunning() }
         return SentenceAnswers.Conditions(
-            engine: withApple
-                ? .appleIntelligence
-                : .localModel(served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel),
-            serverKey: withApple ? "" : llamaManager.apiKey,
+            serverKey: llamaManager.apiKey,
             personalDictionary: settings.personalDictionary.union(leavingAlone),
             ignoredWords: corrector.sessionIgnoredWords
         )
     }
 
-    /// - Returns: the suggestion, and whether the next one for this text may be better.
-    private func newAnswer(
-        to text: String,
-        under conditions: SentenceAnswers.Conditions,
-        isTypingCheck: Bool
-    ) async throws -> (answer: GrammarCheckResult?, mayGetBetter: Bool) {
-        let personalDictionary = conditions.personalDictionary
-        if conditions.engine == .appleIntelligence {
-            appleEngine.prewarmStandby()
-            return (try await appleEngine.proofread(text, personalDictionary: personalDictionary), false)
-        }
-        let corrector = self.corrector
-        let localModel = self.localModel
-        let judgeAccess = self.judgeAccess
-        let serverPort = llamaManager.port
-        // Without one the fixer never asks about a word, and then no answer is better than this one.
-        let hasWordJudge = llamaManager.wordJudgeEndpoint != nil
-        var mayGetBetter = false
-        // Every step from here to the suggestion (the typo fixer first for some models,
-        // what is sent and how, the check of the reply) is GrammarProofreader.suggestion.
-        let result = try await GrammarProofreader.suggestion(
-            for: text,
-            engine: conditions.engine,
-            personalDictionary: personalDictionary,
-            // This sentence is on its way to the model in any case, so the fixer may ask it about a
-            // word of it, whatever the switch for suggestions says.
-            typoFixer: { typed in
-                let before = corrector.wordsWithoutAnswer
-                defer { if hasWordJudge, corrector.wordsWithoutAnswer != before { mayGetBetter = true } }
-                return judgeAccess.whileCleaningForProofread {
-                    GrammarProofreader.typoFixed(typed, by: corrector, personalDictionary: personalDictionary)
-                }
-            },
-            ask: { sent, withExamples in
-                try await judgeAccess.whileProofreading(isTypingCheck: isTypingCheck) {
-                    try await localModel.reply(
-                        to: sent, port: serverPort, apiKey: conditions.serverKey, includeFewShot: withExamples,
-                        plainly: conditions.engine.asksPlainly
-                    )
-                }
+    private func newAnswer(to text: String, under conditions: SentenceAnswers.Conditions, isTypingCheck: Bool) async throws -> GrammarCheckResult? {
+        guard let model = llamaManager.measuredModel else { throw ModelNotRunning() }
+        let localModel = self.localModel, judgeAccess = self.judgeAccess, port = llamaManager.port
+        return try await GrammarProofreader.suggestion(for: text, model: model, personalDictionary: conditions.personalDictionary) { sent in
+            try await judgeAccess.whileProofreading(isTypingCheck: isTypingCheck) {
+                try await localModel.reply(to: sent, port: port, apiKey: conditions.serverKey)
             }
-        )
-        return (result, mayGetBetter)
+        }
     }
 
     // MARK: Fixes of the sentence that go in by themselves (`SentenceByItself`)
 
-    /// The limits of the model that is in use. Nil: nothing goes in by itself.
+    /// The limits of the model. Nil: nothing goes in by itself.
     private var sureFixes: SureFixes? {
-        guard settings.fixesGrammarAsYouType, settings.floatingGrammarPill, llamaManager.isServing, !llamaManager.isUsingAppleIntelligence else { return nil }
+        guard settings.fixesGrammarAsYouType, settings.floatingGrammarPill, llamaManager.isServing else { return nil }
         return llamaManager.measuredModel?.sureFixes
     }
 
@@ -1233,7 +1192,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             typed.replaceTrailingWord(oldLength: span.original.count, with: span.replacement, delimiter: "")
         }
         guard let sentence = SentenceByItself.sentence(atTheEndOf: text, typed: typed.text, isWhole: front.isWhole),
-              let conditions = try? answerConditions(leavingAlone: [])
+              let conditions = try? answerConditions(leavingAlone: []), let model = llamaManager.measuredModel
         else { return nil }
         if let known = answers.known(sentence, under: conditions) {
             byItself.remember(known, about: sentence)
@@ -1241,14 +1200,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             giveUpCheck()
             let port = llamaManager.port, localModel = self.localModel
             byItself.askBeforeReturn(about: sentence, before: latest, debug: { [debug, buffer] in debug.askedAtReturn(sentence, typed: buffer.text) }) { text in
-                try await GrammarProofreader.suggestion(
-                    for: text, engine: conditions.engine, personalDictionary: conditions.personalDictionary, typoFixer: { $0 },
-                    ask: { sent, withExamples in
-                        try await localModel.reply(
-                            to: sent, port: port, apiKey: conditions.serverKey, includeFewShot: withExamples, plainly: conditions.engine.asksPlainly
-                        )
-                    }
-                )
+                try await GrammarProofreader.suggestion(for: text, model: model, personalDictionary: conditions.personalDictionary) { sent in
+                    try await localModel.reply(to: sent, port: port, apiKey: conditions.serverKey)
+                }
             }
         }
         guard let fix = sentenceFix(in: text, typed: typed, limits: limits, at: .beforeReturn) else { return nil }
@@ -1273,7 +1227,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         answers.forget()
         byItself.forget()
         rememberingJudge?.forget()
-        corrector.forgetLastSentence()
+        corrector.forgetUnknownWords()
     }
 
     /// What was read in the field, for the suggestion that is shown for it.
@@ -1297,7 +1251,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         // is quit.
         debug.checksNeed(permission: isAccessibilityGranted, isEnabled: settings.isEnabled, suggestions: settings.floatingGrammarPill, model: llamaManager.state.isReady)
         guard isAccessibilityGranted, settings.isEnabled, settings.floatingGrammarPill, llamaManager.state.isReady else { return }
-        llamaManager.stayAwake(isWriting: pace.isOfWriting, settings: settings)
+        llamaManager.stayAwake(isWriting: pace.isOfWriting)
 
         let typed = buffer.text
         // Read now, not when the check runs: Option-Tab may be pressed in between, and what it
@@ -1624,7 +1578,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         giveUpCheck()
         // (What a terminal shows of the line it has just been asked about: `terminalDisplaysTypedLine`)
         if !isBufferReplacement || !context.isTerminalApp { debug.fieldShows(isBufferReplacement ? nil : text) }
-        llamaManager.stayAwake(isWriting: true, settings: settings)
+        llamaManager.stayAwake(isWriting: true)
         // Every way this ends takes the message away or puts another one in its place
         floatingPill.showToast("Checking…", style: .working, near: context, duration: GivableReply.longestReply)
 

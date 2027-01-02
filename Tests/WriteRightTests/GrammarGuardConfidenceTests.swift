@@ -1,13 +1,13 @@
 import XCTest
 @testable import WriteRightCore
 
-// The check for a model that says how sure it was of each word (`GrammarGuard.Latitude.byConfidence`).
+// The check goes by how sure the model was of each word (GrammarGuardConfidence.swift).
 // All sentences, names and codes are made up.
 
 private func confidence(in reply: String, _ doubts: [String: Double] = [:]) -> ReplyConfidence? { SureModel.confidence(in: reply, doubts) }
 
 private func review(
-    _ typed: String, _ reply: String, _ doubts: [String: Double] = [:], words: Set<String> = [], thresholds: GrammarGuard.Thresholds = .standard
+    _ typed: String, _ reply: String, _ doubts: [String: Double] = [:], words: Set<String> = [], thresholds: GrammarGuard.Thresholds = .compactReader
 ) -> GrammarGuard.Review {
     SureModel.review(typed, reply, doubts, words: words, thresholds: thresholds)
 }
@@ -19,14 +19,11 @@ private func offer(_ typed: String, _ reply: String, _ doubts: [String: Double] 
 final class GrammarGuardConfidenceTests: XCTestCase {
     typealias Class = GrammarGuard.ChangeClass
 
-    /// What the rules cannot prove and the model knows.
-    func testRepairsTheRulesRefuseAreOffered() {
+    /// What no rule can prove and the model knows.
+    func testRepairsNobodyCouldProveAreOffered() {
         for (typed, right) in [
             ("I ride my byicle to work", "I ride my bicycle to work"), ("Can yo help me", "Can you help me"), ("please writ a note", "please write a note"),
-        ] {
-            XCTAssertEqual(offer(typed, right), right)
-            XCTAssertNotEqual(GrammarGuard.offer(original: typed, proposed: right, personalDictionary: [], latitude: .measuredLarger), right)
-        }
+        ] { XCTAssertEqual(offer(typed, right), right) }
     }
 
     // MARK: Classes and thresholds
@@ -59,7 +56,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
             (.capital, "yesterday we met mark there", "yesterday we met Mark there", "Mark"),
         ]
         for (changeClass, typed, right, word) in cases {
-            let threshold = GrammarGuard.Thresholds.standard[changeClass, review(typed, right).changes.first?.reach]
+            let threshold = GrammarGuard.Thresholds.compactReader[changeClass, review(typed, right).changes.first?.reach]
             let enough = review(typed, right, [word: threshold + 0.001]), tooLittle = review(typed, right, [word: threshold - 0.001])
             XCTAssertEqual(enough.text, right)
             XCTAssertEqual(tooLittle.text, typed)
@@ -74,7 +71,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
     /// "At least 0.5" is 0.5 as well.
     func testJustEnoughIsEnough() {
-        var half = GrammarGuard.Thresholds.standard
+        var half = GrammarGuard.Thresholds.compactReader
         half[.capital] = 0.5
         half[.joined] = 0.5
         XCTAssertEqual(review("the shop opens on monday", "the shop opens on Monday", ["Monday": 0.5], thresholds: half).text, "the shop opens on Monday")
@@ -88,7 +85,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         }
         XCTAssertEqual(GrammarGuard.Thresholds(table: [:])[.capital], GrammarGuard.Thresholds.never, "what is not in the table is not let through")
 
-        var strict = GrammarGuard.Thresholds.standard
+        var strict = GrammarGuard.Thresholds.compactReader
         strict[.unknownToKnown] = 0.95
         let typed = "we sat in the gardn", right = "we sat in the garden"
         XCTAssertEqual(review(typed, right, ["garden": 0.9]).text, right)
@@ -105,24 +102,17 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(result.changes[1].confidence), 0.875, accuracy: 1e-9, "the word that came where a second \"the\" could have stood")
         XCTAssertNotNil(result.changes[0].group)
         XCTAssertEqual(result.changes[0].group, result.changes[1].group)
-        for latitude in [GrammarGuard.Latitude.strict, .wide, .measuredLarger, .measuredSmall] {
-            for change in GrammarGuard.review(original: "I sat in the gardn", proposed: "I sat in the garden", personalDictionary: [], latitude: latitude).changes {
-                XCTAssertNil(change.changeClass)
-                XCTAssertNil(change.confidence)
-            }
-        }
     }
 
     // MARK: Without a confidence
 
     func testWithoutAConfidenceNothingIsOffered() {
         let typed = "I sat in the gardn", right = "I sat in the garden"
-        XCTAssertEqual(GrammarGuard.review(original: typed, proposed: right, personalDictionary: [], latitude: .byConfidence).text, typed)
+        XCTAssertEqual(GrammarGuard.review(original: typed, proposed: right, personalDictionary: [], confidence: nil).text, typed)
         XCTAssertEqual(GrammarGuard.review(
-            original: typed, proposed: right, personalDictionary: [], latitude: .byConfidence, confidence: confidence(in: "I sat in the garage")
+            original: typed, proposed: right, personalDictionary: [], confidence: confidence(in: "I sat in the garage")
         ).text, typed, "it belongs to another reply")
         XCTAssertEqual(offer(typed, right), right)
-        XCTAssertTrue(GrammarGuard.Latitude.byConfidence.kinds.isEmpty)
     }
 
     // MARK: The shield
@@ -540,7 +530,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
     func testAReviewThatRunsOutOfQuestionsOffersNothing() {
         let typed = "teh qwopal zimtor lavnek dorpit sat on teh mat", reply = "the opal zombie lavender dorothy sat on the mat"
         let result = GrammarGuard.review(
-            original: typed, proposed: reply, personalDictionary: [], latitude: .byConfidence, dictionaryQuestions: 3, confidence: confidence(in: reply)
+            original: typed, proposed: reply, personalDictionary: [], dictionaryQuestions: 3, confidence: confidence(in: reply)
         )
         XCTAssertEqual(result.text, typed)
         XCTAssertTrue(result.kept.isEmpty)

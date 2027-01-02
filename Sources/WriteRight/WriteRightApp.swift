@@ -9,10 +9,7 @@ import WriteRightCore
 final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private let settings = AppSettings()
     private let downloader = ModelDownloader()
-    private lazy var llamaManager = LlamaServerManager(
-        port: settings.localServerPort,
-        modelPath: settings.modelPath
-    )
+    private lazy var llamaManager = LlamaServerManager(port: settings.localServerPort)
     private lazy var controller = EventTapController(
         settings: settings,
         llamaManager: llamaManager,
@@ -43,28 +40,14 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         setupStatusItem()
         observeStatusChanges()
 
-        // A build without a model (Lite) needs one large download. The server manager asks through
-        // this before every such download, whichever button led to it.
         // WriteRight reopens by itself after an automatic update. That start must look like nothing
         // happened: no window, no question, no keyboard focus taken from the app in front.
         isQuietRelaunch = UpdateLaunchNotes.consumeQuietRelaunch(in: .standard)
 
-        llamaManager.confirmModelDownload = { [weak self] in
-            guard let self, !self.isQuietRelaunch, !self.staysHiddenForTest else { return false }
-            return await self.confirmModelDownload()
-        }
-
         controller.start()
-        llamaManager.announceStart(engineMode: settings.engineMode)
-        Task {
-            await llamaManager.ensureReady(
-                engineMode: settings.engineMode,
-                settings: settings,
-                downloader: downloader
-            )
-            // Only the start itself is quiet. A download asked for later is confirmed as usual.
-            isQuietRelaunch = false
-        }
+        llamaManager.tidyUpAtLaunch()
+        llamaManager.announceStart()
+        Task { await llamaManager.ensureReady() }
 
         // A window minimized to the Dock is still open: an install would close it and lose what
         // is typed in the Playground.
@@ -74,7 +57,6 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         }
         updates.terminalLineIsOpen = { [weak self] in self?.controller.hasOpenTerminalLine ?? false }
         updates.suggestionIsShowing = { [weak self] in self?.controller.isShowingSuggestion ?? false }
-        // Also one that was started in Settings, which the manager knows nothing of
         updates.modelIsDownloading = { [weak self] in self?.downloader.isDownloading ?? false }
         updates.start()
 
@@ -91,40 +73,10 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     /// `scripts/test_update_flow.sh` starts and restarts copies of the app while somebody may be
     /// working at the Mac. Such a copy, which has an identifier of its own and is never the real
-    /// app, is told to open no window and ask no question by itself.
+    /// app, is told to open no window by itself.
     private var staysHiddenForTest: Bool {
         Bundle.main.bundleIdentifier != AppSettings.productionBundleIdentifier
             && UserDefaults.standard.bool(forKey: "wr.test.staysHidden")
-    }
-
-    /// The question is asked from the run loop. Inside a block of the main queue (which a task on
-    /// the main actor is) it would keep all other blocks of that queue waiting until it is answered,
-    /// and the key listener hands its work to the main thread through that queue.
-    private func confirmModelDownload() async -> Bool {
-        await withCheckedContinuation { answered in
-            RunLoop.main.perform {
-                MainActor.assumeIsolated { answered.resume(returning: self.askWhetherToDownloadModel()) }
-            }
-        }
-    }
-
-    private func askWhetherToDownloadModel() -> Bool {
-        let spec = LargerModelPlan.current.liteModel
-        let alert = NSAlert()
-        alert.messageText = "Download the language model?"
-        alert.informativeText = """
-        This copy of WriteRight does not include a model. It can download \(spec.displayName) \
-        from \(spec.url.host ?? "github.com") now. Apart from its own updates, WriteRight downloads \
-        nothing but its language models, and only when you say so; nothing you type ever leaves this Mac.
-
-        \(spec.terms)
-
-        You can also choose Apple Intelligence in Settings instead, or download later from Settings.
-        """
-        alert.addButton(withTitle: "Download")
-        alert.addButton(withTitle: "Not Now")
-        NSApp.activate(ignoringOtherApps: true)
-        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private func isLaunchedAsLoginItem() -> Bool {
@@ -234,6 +186,12 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         stats.isEnabled = false
         menu.addItem(stats)
         menu.addDebugLogLine()
+
+        if let title = llamaManager.state.button?.menuTitle(download: llamaManager.download) {
+            let modelItem = NSMenuItem(title: title, action: #selector(helpTheModel), keyEquivalent: "")
+            modelItem.target = self
+            menu.addItem(modelItem)
+        }
 
         if !controller.isAccessibilityGranted {
             let grantItem = NSMenuItem(
@@ -355,6 +313,12 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     @objc private func grantAccessibility() {
         windowState.setupPostponed = false
         openPlaygroundWindow()
+    }
+
+    /// The click that starts the download of a copy without a model, and the one that starts a model that is not running.
+    @objc private func helpTheModel() {
+        guard let button = llamaManager.state.button else { return }
+        Task { await llamaManager.press(button, downloader: downloader) }
     }
 
     @objc private func toggleEnabled() {

@@ -190,8 +190,8 @@ final class DebugLogDesk {
         isAnswering = true
         defer { isAnswering = false }
         return try await GrammarProofreader.suggestion(
-            for: sentence, engine: .measuredModel(.compactReader), personalDictionary: [], typoFixer: { $0 },
-            ask: { [self] sent, _ in
+            for: sentence, model: .compactReader, personalDictionary: [],
+            ask: { [self] sent in
                 modelIsAsked = true
                 defer { modelIsAsked = false }
                 await hands.sleep(until: hands.now + modelTakes)

@@ -10,11 +10,6 @@ final class GrammarGuardCompaniesTests: XCTestCase {
     private func assertStays(_ cases: [(typed: String, reply: String)], line: UInt = #line) {
         for (typed, reply) in cases {
             XCTAssertEqual(offer(typed, reply), typed, "for \"\(reply)\"", line: line)
-            // The models that do not say how sure they are, and Apple Intelligence
-            for latitude in [GrammarGuard.Latitude.strict, .wide, .measuredLarger] {
-                let byTheRules = GrammarGuard.review(original: typed, proposed: reply, personalDictionary: [], latitude: latitude).text
-                XCTAssertEqual(byTheRules, typed, "by the rules, for \"\(reply)\"", line: line)
-            }
         }
     }
 
@@ -125,12 +120,8 @@ final class GrammarGuardCompaniesTests: XCTestCase {
         XCTAssertEqual(offer("i paid with ramp yesterday", "i paid with Ramp yesterday"), "i paid with ramp yesterday")
     }
 
-    /// Fails without: the names in `unknownWords`, in `isAWordOfItsOwn` and in `withdrawRepairsNextToAnotherLanguage`.
+    /// Fails without: the names in `unknownWords` and in `isAWordOfItsOwn`.
     func testANameIsNoWordNobodyCouldRead() {
-        for name in ["qualtrics", "xfinity", "klaviyo", "hubspot"] {
-            let review = GrammarGuard.review(original: "then \(name) recieved it", proposed: "then \(name) received it", personalDictionary: [])
-            XCTAssertEqual(review.text, "then \(name) received it", "the word beside a name is no other language")
-        }
         XCTAssertEqual(GrammarGuard.unknownWords(in: "we moved from brex to klarna and zorbik", personalDictionary: []), ["zorbik"])
         XCTAssertTrue(GrammarGuard.isAWordOfItsOwn(GrammarGuard.tokenize("klarna")[0]))
     }

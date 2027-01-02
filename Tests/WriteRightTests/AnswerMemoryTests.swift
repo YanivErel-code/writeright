@@ -48,7 +48,7 @@ final class AnswerMemoryTests: XCTestCase {
         XCTAssertEqual(choose("they made"), .notSure)
         XCTAssertEqual(asked, 2)
 
-        // Another start of the server: maybe another model.
+        // Another start of the server.
         server = .init(port: 1, apiKey: "second start")
         XCTAssertEqual(choose(), .notSure)
         XCTAssertEqual(asked, 3)
@@ -115,47 +115,31 @@ final class SentenceAnswersTests: XCTestCase {
     private var asked = 0
 
     private func conditions(
-        _ engine: GrammarProofreader.Engine = .measuredModel(.small), key: String = "first start",
-        words: Set<String> = [], ignored: Set<String> = []
+        key: String = "first start", words: Set<String> = [], ignored: Set<String> = []
     ) -> SentenceAnswers.Conditions {
-        .init(engine: engine, serverKey: key, personalDictionary: words, ignoredWords: ignored)
+        .init(serverKey: key, personalDictionary: words, ignoredWords: ignored)
     }
 
     /// Asks as the app does.
     private func answer(
         _ text: String, under conditions: SentenceAnswers.Conditions? = nil,
-        found: String? = "better", mayGetBetter: Bool = false, mayKeep: Bool = true
+        found: String? = "better", mayKeep: Bool = true
     ) async throws -> String? {
         try await answers.answer(
             to: text, under: conditions ?? self.conditions(), mayKeep: { mayKeep },
             find: {
                 asked += 1
-                let result = found.map { GrammarCheckResult(original: text, corrected: $0, latencyMs: 40) }
-                return (result, mayGetBetter)
+                return found.map { GrammarCheckResult(original: text, corrected: $0, latencyMs: 40) }
             }
         )?.corrected
     }
 
-    /// The server was late for a word, or busy with a Fix Now: the word stayed as it was, and there was
-    /// nothing to offer. The next look at the same text has to find out again.
-    ///
-    /// Fails without: `mayGetBetter`.
-    func testAnAnswerMadeWithoutTheModelIsNotKept() async throws {
-        let text = "she cut the cake and gave me the biggest peece"
-        var offer = try await answer(text, found: nil, mayGetBetter: true)
-        XCTAssertNil(offer)
-        XCTAssertEqual(answers.count, 0)
-        offer = try await answer(text, found: "piece")
-        XCTAssertEqual(offer, "piece")
-        offer = try await answer(text, found: "never asked for")
-        XCTAssertEqual(offer, "piece")
-        XCTAssertEqual(asked, 2)
-
-        // Nothing to offer is kept when the model was heard.
-        _ = try await answer("All is well.", found: nil)
-        offer = try await answer("All is well.")
-        XCTAssertNil(offer)
-        XCTAssertEqual(asked, 3)
+    /// Fails without: nothing to offer being an answer like any other.
+    func testThatThereIsNothingToOfferIsKeptToo() async throws {
+        let first = try await answer("All is well.", found: nil), second = try await answer("All is well.")
+        XCTAssertNil(first)
+        XCTAssertNil(second)
+        XCTAssertEqual(asked, 1)
     }
 
     /// Fails without: asking `mayKeep` when the answer has come, and `isCancelled` at that moment.
@@ -176,10 +160,10 @@ final class SentenceAnswersTests: XCTestCase {
         XCTAssertEqual(answers.count, 0)
     }
 
-    /// Fails without: each of the four conditions.
+    /// Fails without: each of the three conditions.
     func testAnAnswerHoldsForOneModelOneStartAndTheSameWords() async throws {
         let others = [
-            conditions(.appleIntelligence), conditions(.measuredModel(.larger)), conditions(key: "second start"),
+            conditions(key: "second start"),
             conditions(words: ["tej"]), conditions(ignored: ["tej"]),
         ]
         for other in others {

@@ -51,11 +51,7 @@ final class PersonalWordsTests: XCTestCase {
         XCTAssertEqual(typist.field, "She dosn't ")
         for typed in ["She dosn't leave tommorow.", "She dosn\u{2019}t leave tommorow."] {
             XCTAssertEqual(
-                LocalGrammarLLM.restoreProtectedWords(
-                    original: typed,
-                    corrected: typed.replacingOccurrences(of: "dosn", with: "doesn").replacingOccurrences(of: "tommorow", with: "tomorrow"),
-                    protectedWords: typist.settings.personalDictionary
-                ),
+                SureModel.review(typed, typed.replacingOccurrences(of: "dosn", with: "doesn").replacingOccurrences(of: "tommorow", with: "tomorrow"), words: typist.settings.personalDictionary).text,
                 typed.replacingOccurrences(of: "tommorow", with: "tomorrow"),
                 "the word as typed, and the other repair"
             )
@@ -165,7 +161,7 @@ final class PersonalWordsTests: XCTestCase {
             ("bnext and then bnext", "Next and then bnext."),
         ]
         for (original, answer) in answers {
-            let shown = LocalGrammarLLM.restoreProtectedWords(original: original, corrected: answer, protectedWords: dictionary)
+            let shown = SureModel.review(original, answer, words: dictionary).text
             XCTAssertTrue(
                 PersonalWords.areKept(from: original, in: shown, of: dictionary),
                 "\"\(original)\" answered with \"\(answer)\" is shown as \"\(shown)\""
@@ -173,7 +169,7 @@ final class PersonalWordsTests: XCTestCase {
         }
 
         func shown(_ original: String, _ answer: String) -> String {
-            LocalGrammarLLM.restoreProtectedWords(original: original, corrected: answer, protectedWords: dictionary)
+            SureModel.review(original, answer, words: dictionary).text
         }
         // The word comes back as typed, and the repair next to it is kept.
         XCTAssertEqual(shown("we move to bnext relase today", "We move to next release today."), "We move to bnext release today.")
@@ -191,14 +187,13 @@ final class PersonalWordsTests: XCTestCase {
         }
     }
 
-    /// The cleaning before a sentence is proofread is the instant fixer going over it. It leaves
-    /// the word alone too, so what is sent to the model holds it as it was typed.
+    /// In the middle of a line too, and with other words around it.
     ///
     /// Fails without: the dictionary check in `FastTypoCorrector.correctTrailingSpanInternal`.
-    func testTheCleaningBeforeProofreadingLeavesAWordOfTheDictionaryAlone() {
+    func testALineOfWordsLeavesAWordOfTheDictionaryAlone() {
         let corrector = FastTypoCorrector()
         for typed in ["It is bnext's turn", "It is BNEXT'S turn", "It is teh one. So TEH is"] {
-            XCTAssertEqual(GrammarProofreader.typoFixed(typed, by: corrector, personalDictionary: dictionary), typed)
+            XCTAssertEqual(corrector.typed(typed, personalDictionary: dictionary), typed)
         }
     }
 

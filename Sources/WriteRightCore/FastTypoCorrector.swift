@@ -8,55 +8,14 @@ public final class FastTypoCorrector {
     var unknownWords: [String: Bool] = [:]
 
     /// Asked when several real words are close to what was typed ("peece": piece or peace?), and whether it was a
-    /// slip at all. Without one, see `correctWord`. Only `correctTrailingSpan`, `correctWord` and
-    /// `applyLiveCorrectionsToSentence` ever ask it; `mayCorrectTrailingSpan` and
-    /// `wouldCorrectTrailingSpan` never do.
+    /// slip at all. Without one, see `correctWord`. Only `correctTrailingSpan` and `correctWord` ever
+    /// ask it; `mayCorrectTrailingSpan` and `wouldCorrectTrailingSpan` never do.
     public var wordJudge: WordChoiceJudge?
     /// The notes about the word a key has just finished, while the debug log is on.
     var debugWord: DebugWord?
 
-    /// Set while a whole sentence is cleaned in one go: how much the judge may still be asked.
-    /// One finished word costs at most one question, which has its own time limit. A pasted text
-    /// full of unknown words must not add those up, so a sentence gets a few questions and a
-    /// little time, and the words after that are decided as without a judge.
-    private var sentenceAllowance: (questions: Int, seconds: TimeInterval)?
-    static let judgeQuestionsPerSentence = 6
-    /// No new question once this much was spent waiting; with the judge's own limit of 80 ms for
-    /// the question under way, cleaning a sentence never waits longer than 150 ms.
-    static let judgeSecondsPerSentence: TimeInterval = 0.07
-
-    /// How far into the last sentence its words were decided without a doubt, and what had become of
-    /// it at the end of each. A sentence is checked again after nearly every word, and all but the
-    /// last of them are the same: they need not go to the spell checker again, which is asked on the
-    /// thread that also handles the keys and takes long whenever another app keeps it busy.
-    ///
-    /// Not private, so that a test can see what is kept of a text.
-    struct GoneThrough {
-        var typed = ""
-        var personalDictionary: Set<String> = []
-        var ignoredWords: Set<String> = []
-        /// After each word: how many characters of `typed`, the text it became, the Caps-Lock streak.
-        var stops: [(length: Int, result: String, streak: Bool)] = []
-    }
-    private(set) var goneThrough = GoneThrough()
-    /// A longer text is not typed word by word: it was selected or pasted.
-    private static let longestSentenceKept = 400
-    /// Set when a word was decided between several. What comes of it depends on the judge, which may
-    /// be busy now and answer the next time, so nothing from there on is kept.
-    private var decidedBetweenWords = false
-    /// Goes up with every word that was in doubt and the judge could not be heard about: it was late,
-    /// it was busy, or the time for one sentence was used up. The next time the word may be decided
-    /// otherwise, so what was made of its text is not the last word on it.
-    public private(set) var wordsWithoutAnswer = 0
-
-    /// The last sentence is somebody's text: it goes when checking is switched off.
-    public func forgetLastSentence() {
-        goneThrough = GoneThrough()
-        forgetUnknownWords()
-    }
-
-    /// These are words somebody typed too, and go as well when secure keyboard entry begins.
-    func forgetUnknownWords() {
+    /// These are words somebody typed: they go when checking is switched off, and when secure keyboard entry begins.
+    public func forgetUnknownWords() {
         unknownWords = [:]
     }
 
@@ -524,8 +483,6 @@ public final class FastTypoCorrector {
         return meant
     }
 
-    static func isSettled(_ typed: String, as meant: String) -> Bool { settledMeaning(of: typed) == meant }
-
     public static let preservedAcronyms: Set<String> = [
         "AI", "UI", "UX", "OS", "IP", "ID", "OK", "PR", "QA", "CI", "CD", "DB", "VM", "IO", "TV", "PC",
         "US", "UK", "EU", "UN", "NY", "LA", "SF", "CA", "TX", "FL", "IL",
@@ -710,7 +667,6 @@ public final class FastTypoCorrector {
         else { return debugWord?.left(close.words.isEmpty ? .nothingClose : .inUse) }
 
         let candidates = Self.contractionByItsLetters(among: close.words, typed: lower).map { [$0] } ?? close.candidates
-        if candidates.count >= 2 { decidedBetweenWords = true }
         debugWord?.mayBe(candidates)
         var verdict = WordChoiceVerdict.unavailable
         if let judge = wordJudge {
@@ -748,22 +704,11 @@ public final class FastTypoCorrector {
     }
 
     /// Which of the words was meant, or, where there is only one, whether that one was: "saskia" and "bulgogi" have only one word
-    /// close to them as well. (Not asked about a single one while a whole sentence is cleaned for a model: that one reads it all.)
+    /// close to them as well.
     private func ask(_ judge: WordChoiceJudge, which candidates: [String], after sentence: String, insteadOf word: String) -> WordChoiceVerdict {
-        guard candidates.count >= 2 else {
-            return sentenceAllowance == nil ? judge.confirm(candidates[0], after: sentence, insteadOf: word) : .unavailable
-        }
-        var verdict = WordChoiceVerdict.unavailable
-        if sentenceAllowance.map({ $0.questions > 0 && $0.seconds > 0 }) ?? true {
-            let asked = DispatchTime.now().uptimeNanoseconds
-            verdict = judge.choose(among: candidates, after: sentence, insteadOf: word)
-            if let allowance = sentenceAllowance {
-                let waited = Double(DispatchTime.now().uptimeNanoseconds - asked) / 1_000_000_000
-                sentenceAllowance = (allowance.questions - 1, allowance.seconds - waited)
-            }
-        }
-        if verdict == .gaveUp || verdict == .unavailable { wordsWithoutAnswer += 1 }
-        return verdict
+        candidates.count >= 2
+            ? judge.choose(among: candidates, after: sentence, insteadOf: word)
+            : judge.confirm(candidates[0], after: sentence, insteadOf: word)
     }
 
     /// The word of the table, or another one the letters stand for as well, if the sentence asks for that: "I have no idea
@@ -772,7 +717,7 @@ public final class FastTypoCorrector {
     /// one, the word stays as typed.
     private func wordOfTheTable(_ mapped: String, typed: String, in sentenceContext: String) -> String? {
         let text = Self.text(sentenceContext, endingWith: typed)
-        guard sentenceAllowance == nil, let judge = wordJudge, Self.isPlainLowercaseWord(mapped), !mapped.contains("'"),
+        guard let judge = wordJudge, Self.isPlainLowercaseWord(mapped), !mapped.contains("'"),
               let sentence = WordChoiceContext.sentenceInFront(ofTrailingWord: typed, in: text)
         else { return mapped }
         let others = closeWords(to: typed, endOf: text).words.filter { $0 != mapped }
@@ -1278,59 +1223,6 @@ public final class FastTypoCorrector {
         }
 
         return candidate == word ? nil : (word.count, word, candidate)
-    }
-
-    public func applyLiveCorrectionsToSentence(
-        _ sentence: String,
-        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
-    ) -> String {
-        var result = ""
-        var localStreak = false
-        let delimiters = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".,?!;:"))
-        sentenceAllowance = (Self.judgeQuestionsPerSentence, Self.judgeSecondsPerSentence)
-        defer { sentenceAllowance = nil }
-
-        // From where it differs from the last sentence, or from where that one was in doubt
-        var before = goneThrough
-        goneThrough = GoneThrough()
-        if before.personalDictionary != personalDictionary || before.ignoredWords != sessionIgnoredWords { before.stops = [] }
-        let same = zip(before.typed, sentence).prefix { $0 == $1 }.count
-        before.stops.removeAll { $0.length > same }
-        var length = before.stops.last?.length ?? 0
-        if let stop = before.stops.last {
-            result = stop.result
-            localStreak = stop.streak
-        }
-        var keeps = sentence.count <= Self.longestSentenceKept
-        decidedBetweenWords = false
-
-        for ch in sentence.dropFirst(length) {
-            length += 1
-            let isDelim = ch.unicodeScalars.allSatisfy { delimiters.contains($0) }
-            if isDelim {
-                if let span = correctTrailingSpanInternal(
-                    in: result,
-                    allowFieldStartCapitalization: true,
-                    personalDictionary: personalDictionary,
-                    closeWords: .decide,
-                    streakState: &localStreak
-                ) {
-                    result.removeLast(min(span.oldLength, result.count))
-                    result.append(span.replacement)
-                }
-                result.append(ch)
-                keeps = keeps && !decidedBetweenWords
-                if keeps { before.stops.append((length, result, localStreak)) }
-            } else {
-                result.append(ch)
-            }
-        }
-        if !before.stops.isEmpty, sentence.count <= Self.longestSentenceKept {
-            goneThrough = GoneThrough(
-                typed: sentence, personalDictionary: personalDictionary, ignoredWords: sessionIgnoredWords, stops: before.stops
-            )
-        }
-        return result
     }
 
     private func applyCaseStyle(from original: String, to replacement: String) -> String {

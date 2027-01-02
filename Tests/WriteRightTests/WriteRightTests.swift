@@ -65,21 +65,21 @@ final class WriteRightTests: XCTestCase {
 
         // 1. Accidental Caps Lock prefix + lowercase sentence start after '?'
         let s1 = "ARE YOU DONE OR are you keeping working like a asked? and why it didn't correct the capital?"
-        let fixed1 = corrector.applyLiveCorrectionsToSentence(s1)
+        let fixed1 = corrector.typed(s1)
         XCTAssertEqual(
             fixed1,
             "Are you done or are you keeping working like a asked? And why it didn't correct the capital?"
         )
 
         // 2. All-caps typo sentence ("WHA IS THIS?" -> "What is this?")
-        XCTAssertEqual(corrector.applyLiveCorrectionsToSentence("WHA IS THIS?"), "What is this?")
+        XCTAssertEqual(corrector.typed("WHA IS THIS?"), "What is this?")
 
         // 3. Inverted Caps Lock ("tHIS" -> "This") while preserving Apple brands ("iOS", "macOS")
-        XCTAssertEqual(corrector.applyLiveCorrectionsToSentence("tHIS works on iOS and macOS."), "This works on iOS and macOS.")
+        XCTAssertEqual(corrector.typed("tHIS works on iOS and macOS."), "This works on iOS and macOS.")
 
         // 4. Preserve intentional single emphasized word and real acronyms
         let s4 = "Do NOT touch SSH or GGUF on US servers."
-        XCTAssertEqual(corrector.applyLiveCorrectionsToSentence(s4), s4)
+        XCTAssertEqual(corrector.typed(s4), s4)
 
         // 5. Live typing simulation: field-start cap + "? and " + 2-word Caps-Lock streak
         let live = FastTypoCorrector()
@@ -103,27 +103,15 @@ final class WriteRightTests: XCTestCase {
         let orFix = live.correctTrailingSpan(in: "Are you done OR", allowFieldStartCapitalization: false)
         XCTAssertEqual(orFix?.replacement, "or")
 
-        // 6. Space-shift "o tpackge" -> "to package" & protected dictionary word restoration ("agy")
+        // 6. Space-shift "o tpackge" -> "to package"
         XCTAssertEqual(
-            corrector.applyLiveCorrectionsToSentence("i want o tpackge it "),
+            corrector.typed("i want o tpackge it "),
             "I want to package it "
-        )
-        XCTAssertEqual(
-            LocalGrammarLLM.puttingBackProtectedWords(
-                original: "run agy --model neon or use /compact before pushing to origin/main",
-                corrected: "Run away --model neon or use /compact before pushing to origin/main.",
-                protectedWords: AppSettings.defaultPersonalDictionary
-            ),
-            "Run agy --model neon or use /compact before pushing to origin/main."
         )
         // What the app offers for that reply: the command is as it was typed, and a capital and a
         // full stop that come without any repair are not a suggestion.
         XCTAssertEqual(
-            LocalGrammarLLM.restoreProtectedWords(
-                original: "run agy --model neon or use /compact before pushing to origin/main",
-                corrected: "Run away --model neon or use /compact before pushing to origin/main.",
-                protectedWords: AppSettings.defaultPersonalDictionary
-            ),
+            SureModel.review("run agy --model neon or use /compact before pushing to origin/main", "Run away --model neon or use /compact before pushing to origin/main.", words: AppSettings.defaultPersonalDictionary).text,
             "run agy --model neon or use /compact before pushing to origin/main"
         )
     }
@@ -247,19 +235,10 @@ final class WriteRightTests: XCTestCase {
         XCTAssertFalse(HoverGeometry.contains(mouse: NSPoint(x: 700, y: 200), triggerRect: trigger, cardFrame: cardBelow))
     }
 
-    /// Live tests need a local llama-server binary and a GGUF model, and their assertions depend on
-    /// model quality, so they are opt-in: `WRITERIGHT_LIVE_TESTS=1 swift test`.
-    private func requireLiveTestsEnabled() throws {
-        try XCTSkipUnless(
-            ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_TESTS"] == "1",
-            "Live model tests are opt-in: run WRITERIGHT_LIVE_TESTS=1 swift test"
-        )
-    }
-
     /// The app's own way from a text to a suggestion, the check of the reply included, with the model in
     /// `WRITERIGHT_LIVE_MODEL` (`WRITERIGHT_LIVE_AS` says which one it is) on a port of its own (`LiveModelServer`).
     func testLiveLocalModelGrammarProofreading() async throws {
-        let server = try await LiveModelServer.start(for: self, asksAboutWords: false)
+        let server = try await LiveModelServer.start(for: self)
         let port = server.endpoint.port, key = server.endpoint.apiKey
         XCTAssertEqual(key.count, 64, "Each server start must get its own random API key")
 
@@ -273,30 +252,20 @@ final class WriteRightTests: XCTestCase {
             XCTAssertEqual((anonymousResponse as? HTTPURLResponse)?.statusCode, 401, "Unauthenticated requests must be rejected: \(path)")
         }
 
-        let model = LiveModelServer.measuredModel(), path = LiveModelServer.modelPath()
-        let engine = GrammarProofreader.Engine.localModel(served: path, chosen: path, measured: model)
-        let corrector = FastTypoCorrector(), llm = GivableReply()
+        let model = try XCTUnwrap(LiveModelServer.measuredModel()), llm = GivableReply()
         func proofread(_ sentence: String) async throws -> String {
             let result = try await GrammarProofreader.suggestion(
-                for: sentence, engine: engine, personalDictionary: AppSettings.defaultPersonalDictionary,
-                typoFixer: {
-                    GrammarProofreader.typoFixed($0, by: corrector, personalDictionary: AppSettings.defaultPersonalDictionary)
-                },
-                ask: { sent, withExamples in
-                    try await llm.reply(to: sent, port: port, apiKey: key, includeFewShot: withExamples, plainly: engine.asksPlainly)
-                }
+                for: sentence, model: model, personalDictionary: AppSettings.defaultPersonalDictionary,
+                ask: { try await llm.reply(to: $0, port: port, apiKey: key) }
             )
             print("LIVE LLM \(result?.latencyMs ?? 0) ms: \(sentence) -> \(result?.corrected ?? "nothing")")
             return result?.corrected ?? sentence
         }
-        let isReader = model?.isReader == true
 
         // A question is repaired, and not answered
         let question = try await proofread("what is my defualt moel ad can i change it?")
         XCTAssertTrue(question.lowercased().contains("my default"), question)
         XCTAssertTrue(question.hasSuffix("?"), question)
-        // ("mode" fits as well as "model")
-        if !isReader { XCTAssertTrue(question.lowercased().contains("default model"), question) }
 
         // (The check takes "tej" for a name.)
         let update = try await proofread("is tej auto update owrks now?")
@@ -307,10 +276,10 @@ final class WriteRightTests: XCTestCase {
         let setting = try await proofread("hi, jgio do I change my setting?")
         XCTAssertEqual(setting.lowercased(), "hi, how do i change my setting?")
 
-        // "undressed" is the closer word, and never the right one. (The compact reader wavers between "understand" and "understood",
+        // "undressed" is the closer word, and never the right one. (The model wavers between "understand" and "understood",
         // and may leave it.)
         let help = try await proofread("yes I underssad can you help?")
-        XCTAssertTrue(help.contains("understand") || model == .compactReader && help.contains("underssad"), help)
+        XCTAssertTrue(help.contains("understand") || help.contains("underssad"), help)
         XCTAssertTrue(help.hasSuffix("?"), help)
 
         // The samples of the Playground end in what they are there to show
@@ -322,31 +291,8 @@ final class WriteRightTests: XCTestCase {
         }
 
         // Every paragraph of a text is read, and not only the first
-        if isReader {
-            let letter = try await proofread("Hello Nora,\n\nThe boat was late agian.\n\nWe waited on the bridge for an hour.\n\nShe have two dogs.")
-            XCTAssertEqual(letter, "Hello Nora,\n\nThe boat was late again.\n\nWe waited on the bridge for an hour.\n\nShe has two dogs.")
-        }
+        let letter = try await proofread("Hello Nora,\n\nThe boat was late agian.\n\nWe waited on the bridge for an hour.\n\nShe have two dogs.")
+        XCTAssertEqual(letter, "Hello Nora,\n\nThe boat was late again.\n\nWe waited on the bridge for an hour.\n\nShe has two dogs.")
         await server.stop()
-    }
-
-    func testAppleFoundationModelsLiveProbeAndProofread() async throws {
-        try requireLiveTestsEnabled()
-        let ready = await AppleFoundationGrammarEngine.probeAvailability()
-        guard ready else {
-            print("Apple Intelligence unavailable on this Mac: \(AppleFoundationGrammarEngine.availabilityDescription)")
-            return
-        }
-        XCTAssertTrue(AppleFoundationGrammarEngine.isAvailable)
-        XCTAssertTrue(AppleFoundationGrammarEngine.availabilityDescription.hasPrefix("Available (0 MB built-in"))
-
-        let engine = AppleFoundationGrammarEngine()
-        let res = try await engine.proofread("hi, jgio do I change my setting?")
-        XCTAssertNotNil(res, "Apple Intelligence should proofread QWERTY slip sentence")
-        if let res {
-            let low = res.corrected.lowercased()
-            XCTAssertTrue(low.contains("how"), "Apple Intelligence should fix 'jgio' -> 'how', got: \(res.corrected)")
-            XCTAssertTrue(res.corrected.hasPrefix("Hi,"), "Should capitalize 'Hi,', got: \(res.corrected)")
-            print("APPLE INTELLIGENCE LIVE (\(res.latencyMs)ms): \(res.corrected)")
-        }
     }
 }

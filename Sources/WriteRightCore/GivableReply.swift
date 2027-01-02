@@ -12,8 +12,8 @@ import Foundation
 /// The question is `LocalGrammarLLM.question`, as for a reply in one piece.
 public final class GivableReply: Sendable {
     /// As long as words keep coming a reply is waited for, but no longer than this. The longest text there is (1,500
-    /// characters) took the 1.7B 16 seconds on the main processor with a fifth of the speed of an M4 Max; on the graphics
-    /// processor of such a Mac it is about 4.
+    /// characters) took a model nearly three times the size 16 seconds on the main processor with a fifth of the speed of an M4
+    /// Max; on the graphics processor of such a Mac it was about 4.
     public static let longestReply: TimeInterval = 30
 
     /// Not private, so that a test can read its settings.
@@ -40,24 +40,16 @@ public final class GivableReply: Sendable {
     }
 
     /// The model's answer as it came. Cancelling the task that waits here closes the connection.
-    /// - Parameter plainly: see `LocalGrammarLLM.reply`.
     public func reply(
         to text: String,
         port: Int,
-        apiKey: String?,
-        includeFewShot: Bool,
-        plainly: Bool
+        apiKey: String?
     ) async throws -> GrammarProofreader.Answer {
         let start = Date()
-        var question = LocalGrammarLLM.question(text, includeFewShot: includeFewShot, plainly: plainly)
-        var path = "/v1/chat/completions"
-        if plainly {
-            question = try await asPrompt(question, port: port, apiKey: apiKey)
-            path = "/v1/completions"
-        }
+        var question = try await asPrompt(LocalGrammarLLM.question(text), port: port, apiKey: apiKey)
         question["stream"] = true
 
-        let (bytes, response) = try await session.bytes(for: LocalGrammarLLM.request(path, question, port: port, apiKey: apiKey))
+        let (bytes, response) = try await session.bytes(for: LocalGrammarLLM.request("/v1/completions", question, port: port, apiKey: apiKey))
         // However this ends, nothing is left running: not when the task is cancelled, and not when
         // the reply is not what it should be.
         defer { bytes.task.cancel() }
@@ -89,7 +81,7 @@ public final class GivableReply: Sendable {
             content: parts.content,
             finishReason: finishReason,
             latencyMs: max(1, Int(Date().timeIntervalSince(start) * 1000)),
-            pieces: plainly ? ReplyConfidence.pieces(of: parts.tokens) : nil
+            pieces: ReplyConfidence.pieces(of: parts.tokens)
         )
     }
 
@@ -124,10 +116,7 @@ public final class GivableReply: Sendable {
     struct Parts {
         private struct Piece: Decodable {
             struct Choice: Decodable {
-                struct Delta: Decodable { let content: String? }
                 struct Logprobs: Decodable { let content: [ReplyConfidence.Token] }
-                /// In a chat. The answer to a prompt has `text`.
-                let delta: Delta?
                 let text: String?
                 let logprobs: Logprobs?
                 let finish_reason: String?
@@ -156,7 +145,7 @@ public final class GivableReply: Sendable {
                 throw LocalGrammarLLMError.invalidResponse
             }
             guard let choice = piece.choices.first else { return }
-            content += choice.delta?.content ?? choice.text ?? ""
+            content += choice.text ?? ""
             tokens += choice.logprobs?.content ?? []
             finishReason = choice.finish_reason ?? finishReason
         }

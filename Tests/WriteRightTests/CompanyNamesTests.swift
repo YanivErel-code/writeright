@@ -44,7 +44,7 @@ final class CompanyNamesTests: XCTestCase {
     func testNoNameIsASlipWithAMeaningOfItsOwn() {
         func letters(_ word: String) -> String { word.lowercased().filter(\.isLetter) }
         for name in Names.unlikeAnyWord {
-            for table in [FastTypoCorrector.curatedSlips, GrammarGuardData.contractionsWithoutApostrophe, GrammarGuardData.settledSpellings] {
+            for table in [FastTypoCorrector.curatedSlips, GrammarGuardData.contractionsWithoutApostrophe] {
                 if let meant = table[name] { XCTAssertEqual(letters(meant), letters(name), name) }
             }
             XCTAssertNil(GrammarGuardData.writtenAsOne[name], name)

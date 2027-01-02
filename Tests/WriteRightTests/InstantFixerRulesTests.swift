@@ -244,14 +244,12 @@ final class InstantFixerRulesTests: XCTestCase {
         }
         XCTAssertEqual(fixed("nobody here knows wnat"), "nobody here knows want")
 
-        // Nobody is asked where there is no sentence yet, for a word with an apostrophe, for a first look, or while a whole sentence
-        // is cleaned for a model, which reads all of it
+        // Nobody is asked where there is no sentence yet, for a word with an apostrophe, or for a first look
         let probe = JudgeProbe(ScriptedJudge { _, _ in .notSure }), fixer = FastTypoCorrector()
         XCTAssertEqual(fixed("wnat", probe), "want")
         XCTAssertEqual(fixed("they say he cant", probe), "they say he can't")
         fixer.wordJudge = probe
         XCTAssertTrue(fixer.wouldCorrectTrailingSpan(in: "nobody here knows wnat", allowFieldStartCapitalization: false))
-        XCTAssertEqual(fixer.applyLiveCorrectionsToSentence("nobody here knows wnat "), "Nobody here knows want ")
         XCTAssertTrue(probe.all.isEmpty && probe.confirmed.isEmpty)
     }
 }

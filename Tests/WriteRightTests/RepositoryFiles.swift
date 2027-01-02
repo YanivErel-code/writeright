@@ -18,14 +18,12 @@ enum RepositoryFiles {
             .joined(separator: "\n")
     }
 
-    /// How many milliseconds one of the two models takes for a line of text, as README.md says it below its table of results.
+    /// How many milliseconds the model takes for a line of text, as README.md says it below its table of results.
     /// The other places that say it have to say the same, also while it is still to be filled in.
-    static func timeForALine(_ model: MeasuredModel) throws -> String {
-        let readme = try text(of: "README.md"), size = model == .largeReader ? "1.7B" : "0.6B"
-        guard let end = readme.range(of: " ms with the \(size)"),
-              let time = readme[..<end.lowerBound].range(of: #"(TO FILL IN|\S+)$"#, options: .regularExpression)
-        else { return "no time of the \(size) in README.md" }
-        return String(readme[time])
+    static func timeForALine() throws -> String {
+        let readme = try text(of: "README.md")
+        guard let time = part(of: readme, from: "A check of a line of about ten words takes about ", to: " ms on an M4 Max.") else { return "no time in README.md" }
+        return String(time.dropFirst("A check of a line of about ten words takes about ".count))
     }
 
     /// The part of `code` from the first `start` up to the next `end`, or nil when one is missing.

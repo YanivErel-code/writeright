@@ -36,7 +36,7 @@ final class SentenceCheckCallsTests: XCTestCase {
                         .merge(with: llamaManager.$state.removeDuplicates().map { _ in () })
                         .receive(on: DispatchQueue.main)
                         .sink { [weak self] in self?.forgetAnswers() }
-            """, "answers of another model or another dictionary stay until the next question"),
+            """, "answers of another dictionary stay until the next question"),
         ])
         try hold(from: "private func tellListenerWhetherPaused() {", to: "private var hiddenTypingWatch", [
             ("""
@@ -57,7 +57,7 @@ final class SentenceCheckCallsTests: XCTestCase {
         try hold(from: "private func forgetAnswers() {", to: "}", [
             ("answers.forget()", "checked texts stay"),
             ("rememberingJudge?.forget()", "answers about words stay"),
-            ("corrector.forgetLastSentence()", "the last text the typo fixer went through stays"),
+            ("corrector.forgetUnknownWords()", "words somebody typed stay"),
         ])
         try hold(from: "public func stop() {", to: "}", [
             ("giveUpCheck()", "a check goes on after the end"),
@@ -79,26 +79,17 @@ final class SentenceCheckCallsTests: XCTestCase {
             ("find: { try await newAnswer(to: text, under: conditions, isTypingCheck: isTypingCheck) }", "asked for something else"),
         ])
         try hold(from: "private func answerConditions(", to: "private func newAnswer(", [
-            ("guard withApple || llamaManager.isServing else { throw ModelNotRunning() }", "text goes to a server the app does not run"),
+            ("guard llamaManager.isServing else { throw ModelNotRunning() }", "text goes to a server the app does not run"),
             ("""
-                        engine: withApple
-                            ? .appleIntelligence
-                            : .localModel(served: llamaManager.modelPath, chosen: settings.modelPath, measured: llamaManager.measuredModel),
-                        serverKey: withApple ? "" : llamaManager.apiKey,
+                        serverKey: llamaManager.apiKey,
                         personalDictionary: settings.personalDictionary.union(leavingAlone),
                         ignoredWords: corrector.sessionIgnoredWords
             """, "an old answer comes back after a change"),
         ])
         try hold(from: "private func newAnswer(", to: "func giveUpCheck() {", [
-            ("let hasWordJudge = llamaManager.wordJudgeEndpoint != nil", "without a judge nothing is ever kept"),
-            ("""
-                            let before = corrector.wordsWithoutAnswer
-                            defer { if hasWordJudge, corrector.wordsWithoutAnswer != before { mayGetBetter = true } }
-            """, "an answer made without the model comes back when the model is free again"),
-            ("return (result, mayGetBetter)", "an answer made without the model comes back when the model is free again"),
+            ("guard let model = llamaManager.measuredModel else { throw ModelNotRunning() }", "the check goes by the limits of another version"),
             ("judgeAccess.whileProofreading(isTypingCheck: isTypingCheck)", "the typo fixer finds the model busy with a check that a key gave up"),
             ("try await localModel.reply(", "a check that was given up goes on"),
-            ("plainly: conditions.engine.asksPlainly\n", "a model is asked in a way it was not trained for"),
         ])
     }
 

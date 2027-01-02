@@ -122,24 +122,23 @@ public struct SureFixes: Equatable, Sendable {
 
     private static let never = 2.0
 
-    // The two tables belong to the two model files (`MeasuredModel`). For another file they are made again, with
+    // The table belongs to the model file (`MeasuredModel`). For another file it is made again, with
     //
-    //     scripts/fit_sure_fixes/fit.sh <model.gguf> <compact|large> <llama-server> <lines to fit on.jsonl> <other lines.jsonl>
+    //     scripts/fit_sure_fixes/fit.sh <model.gguf> <llama-server> <lines to fit on.jsonl> <other lines.jsonl>
     //
     // which types the lines, asks the model at every moment the app would ask it, and prints the table to put here. The bar: of what goes in
     // by itself at least 20 right for each wrong one, and at most 1 in 500 right lines changed, on lines the table was not fitted on.
-    // A kind that is missing did not meet it: with both models the forms of words ("question" > "questions") and words that are added or
-    // removed, with the smaller one another word with a meaning of its own as well ("levee" > "level"). Capitals and punctuation at the ends of
+    // A kind that is missing did not meet it: the forms of words ("question" > "questions"), words that are added or
+    // removed, and another word with a meaning of its own ("levee" > "level"). Capitals and punctuation at the ends of
     // a sentence are not pieces at all (`SentencePiece`). Nothing goes in with no word behind it yet: then the sentence can still go on in
     // too many ways.
     //
-    // Fitted on 5,645 lines (the larger model: 4,280) people typed to chat assistants. On 2,097 others, 899 and 914 of them right as typed:
-    // the smaller one 91 right and 2 wrong, no right line changed; the larger one 164 and 3, and 1. (Added and removed words met the bar where
-    // the smaller one was fitted, and on the others, 24 to 3, they did not: they were taken out only then, so these figures are a little kind.)
+    // Fitted on 5,645 lines people typed to chat assistants. On 2,097 others, 899 of them right as typed: 91 right and 2 wrong, no right line
+    // changed. (Added and removed words met the bar where the table was fitted, and on the others, 24 to 3, they did not: they were taken out
+    // only then, so these figures are a little kind.)
     //
-    // Slipped spaces are rare there, so 720 lines got one put into them, 360 to fit on and 360 others. The smaller one: 59 right and 1 wrong,
+    // Slipped spaces are rare there, so 720 lines got one put into them, 360 to fit on and 360 others: 59 right and 1 wrong,
     // and 63 and 0. Down to 0.85 only right ones come in and no right line of all is changed; the next wrong one is at 0.75.
-    // The larger one: 63 and 0, and 58 and 1. Lower, where a letter is wrong as well, it does not meet the bar on the others.
 
     static let compactReader = SureFixes(limits: [
         .unknownToKnown: Limits(never, 0.9979, 0.997, beforeReturn: 0.9979),
@@ -148,13 +147,4 @@ public struct SureFixes: Equatable, Sendable {
         .split: Limits(never, 0.9979, 0.997, beforeReturn: 0.9979),
         .meaningTurner: Limits(never, 0.9965, 0.995, beforeReturn: 0.9965),
     ], slippedSpace: Limits(never, 0.85, 0.85, beforeReturn: 0.8725))
-
-    static let largeReader = SureFixes(limits: [
-        .unknownToKnown: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
-        .apostrophe: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
-        .joined: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
-        .split: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
-        .meaningTurner: Limits(never, 0.9993, 0.999, beforeReturn: 0.9993),
-        .otherWord: Limits(never, 0.99965, 0.9995, beforeReturn: 0.99965),
-    ], slippedSpace: Limits(never, 0.925, 0.925, beforeReturn: 0.9475))
 }

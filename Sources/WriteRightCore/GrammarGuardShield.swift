@@ -324,4 +324,38 @@ extension GrammarGuard {
         return word == whole || Lexicon.shared.inDictionary(whole)
             && FastTypoCorrector.damerauLevenshteinDistance(word, whole) < FastTypoCorrector.damerauLevenshteinDistance(word, other)
     }
+
+    /// "colour" and "color", "travelled" and "traveled", "practise" and "practice": one word, written
+    /// the British and the American way.
+    static func areTwoWaysOfWriting(_ one: String, _ other: String) -> Bool {
+        if GrammarGuardData.writtenBothWays.contains([one, other]) { return true }
+        func plain(_ word: String) -> String {
+            var word = word
+            for (british, american) in GrammarGuardData.britishAndAmerican { word = word.replacingOccurrences(of: british, with: american, options: .regularExpression) }
+            return word
+        }
+        return plain(one) == plain(other)
+    }
+
+    /// "wensday", "tommorow", "febuary": the day or the month with letters missing, doubled or in another
+    /// order. "sundar" and "augusto" have a letter that Sunday and August have not: somebody's name.
+    static func isADayMisspelt(_ typed: String, _ proposed: String) -> Bool {
+        let data = GrammarGuardData.self
+        guard typed.count >= 5, typed.first == proposed.first,
+              data.weekdays.contains(proposed) || data.months.contains(proposed) || ["today", "tomorrow", "tonight", "yesterday"].contains(proposed)
+        else { return false }
+        return Set(typed).isSubset(of: proposed) || typed.last == proposed.last && Slip.cost(typed: typed, meant: proposed) <= Slip.oneSlip
+    }
+
+    static func standsLikeAName(_ i: Int, _ context: Context) -> Bool {
+        let data = GrammarGuardData.self
+        let token = context.a[i]
+        if token.trail.hasPrefix(",") || token.lower.hasSuffix("'s") { return true }
+        guard token.trail.isEmpty, i + 1 < context.a.count else { return false }
+        let next = context.a[i + 1], word = context.word(i + 1)
+        // "Tavel Berg"
+        if next.core.first?.isUppercase == true, word != "i", !word.hasPrefix("i'"), next.core.dropFirst().contains(where: \.isLowercase) { return true }
+        return data.beForms.contains(word) || data.modals.contains(word) || data.whatNamesDo.contains(word) || word.hasSuffix("ly")
+            || isPastForm(word)
+    }
 }

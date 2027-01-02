@@ -125,37 +125,29 @@ if grep -n "TO FILL"" IN" README.md MODEL.md NOTICE SECURITY.md scripts/publish_
   exit 1
 fi
 
-# What a copy can download must be there before the copy that offers it: the model inside the full app, which a
-# Lite copy starts with, and the other one, which Settings offers. Each with the size and the checksum that are entered in
-# MeasuredModel.swift (two trainings of one model have the same size), and in the release that is named there.
-DOWNLOADS="$("${ROOT_DIR}/scripts/enter_model.sh" --downloads)" || exit 1
-while read -r MODEL_NAME MODEL_BYTES MODEL_SHA256 MODEL_RELEASE; do
-  PUBLISHED_MODELS="$(gh release view "$MODEL_RELEASE" --repo "$REPO" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' 2>/dev/null </dev/null || true)"
-  if ! grep -qxF "${MODEL_NAME} ${MODEL_BYTES} sha256:${MODEL_SHA256}" <<< "$PUBLISHED_MODELS"; then
-    echo "ERROR: The release ${MODEL_RELEASE} does not hold ${MODEL_NAME} with ${MODEL_BYTES} bytes and the checksum ${MODEL_SHA256}. It holds:" >&2
-    echo "${PUBLISHED_MODELS:-nothing}" >&2
-    echo "       A copy could not download that model. Publish the file first, as a release that is not \"latest\"." >&2
-    exit 1
-  fi
-done <<< "$DOWNLOADS"
+# What a Lite copy downloads must be there before the copy that offers it: the model, with the size and the checksum that are
+# entered in MeasuredModel.swift (two trainings of it have the same size), in the release that is named there.
+MODEL_ENTERED="$("${ROOT_DIR}/scripts/enter_model.sh" --download)" || exit 1
+read -r MODEL_NAME MODEL_BYTES MODEL_SHA256 MODEL_RELEASE <<< "$MODEL_ENTERED"
+PUBLISHED_MODELS="$(gh release view "$MODEL_RELEASE" --repo "$REPO" --json assets -q '.assets[] | "\(.name) \(.size) \(.digest)"' 2>/dev/null </dev/null || true)"
+if ! grep -qxF "${MODEL_NAME} ${MODEL_BYTES} sha256:${MODEL_SHA256}" <<< "$PUBLISHED_MODELS"; then
+  echo "ERROR: The release ${MODEL_RELEASE} does not hold ${MODEL_NAME} with ${MODEL_BYTES} bytes and the checksum ${MODEL_SHA256}. It holds:" >&2
+  echo "${PUBLISHED_MODELS:-nothing}" >&2
+  echo "       A Lite copy could not download the model. Publish the file first, as a release that is not \"latest\"." >&2
+  exit 1
+fi
 
-# The model inside the full app, for the text of the release. It has to be the one that was packed: package_dmg.sh
-# takes another file when it is told to (WRITERIGHT_ANY_MODEL).
-read -r INSIDE_NAME INSIDE_BYTES INSIDE_SHA256 _ <<< "$DOWNLOADS"
-if ! grep -qxF "model: ${INSIDE_NAME} sha256 ${INSIDE_SHA256}" "$BUILD_INFO"; then
-  echo "ERROR: WriteRight.dmg does not have ${INSIDE_NAME} inside as it is entered (${INSIDE_SHA256:0:16}). It has:" >&2
+# The full app has to have that one inside: package_dmg.sh takes another file when it is told to (WRITERIGHT_ANY_MODEL).
+if ! grep -qxF "model: ${MODEL_NAME} sha256 ${MODEL_SHA256}" "$BUILD_INFO"; then
+  echo "ERROR: WriteRight.dmg does not have ${MODEL_NAME} inside as it is entered (${MODEL_SHA256:0:16}). It has:" >&2
   grep '^model: ' "$BUILD_INFO" >&2 || echo "no model" >&2
   echo "       Re-run ./scripts/package_dmg.sh." >&2
   exit 1
 fi
-INSIDE_MB=$(( (INSIDE_BYTES + 524288) / 1048576 ))
-# With how long each of them takes for a line, as README.md says.
+MODEL_MB=$(( (MODEL_BYTES + 524288) / 1048576 ))
+# How long it takes for a line, as README.md says.
 # WITH ANOTHER FILE: its time for a line, here, in README.md and in CHANGELOG.md.
-case "$INSIDE_NAME" in
-  *-0.6b-*) INSIDE_SIZE="0.6B"; INSIDE_LINE_MS="55" ;;
-  *-1.7b-*) INSIDE_SIZE="1.7B"; INSIDE_LINE_MS="85" ;;
-  *) echo "ERROR: ${INSIDE_NAME} is neither the 0.6B nor the 1.7B." >&2; exit 1 ;;
-esac
+MODEL_LINE_MS="55"
 
 # The release before this one. If it can update itself (it has a feed), its DMGs are fetched so that
 # its copies download only what changed, and its build number is checked: an installed copy takes
@@ -225,8 +217,8 @@ NOTES="$(cat <<EOF
 ${WHATS_NEW}
 
 ### Downloads
-- **\`WriteRight.dmg\` (${FULL_MB} MB — Recommended All-in-One Offline):** Bundles our own model, **WriteRight Qwen3 ${INSIDE_SIZE}** (${INSIDE_MB} MB, ${INSIDE_LINE_MS} ms for a line on Metal GPU), and standalone \`llama.cpp\` runtime. No Homebrew and no internet connection needed.
-- **\`WriteRight-Lite.dmg\` (${LITE_MB} MB — Lite):** Bundles the standalone \`llama.cpp\` runtime without an embedded model (asks before downloading the same model, ${INSIDE_MB} MB, on first launch, or switch to built-in Apple Intelligence 0 MB in Settings).
+- **\`WriteRight.dmg\` (${FULL_MB} MB — Recommended All-in-One Offline):** Bundles our own model, **WriteRight Qwen3 0.6B** (${MODEL_MB} MB, ${MODEL_LINE_MS} ms for a line on Metal GPU), and standalone \`llama.cpp\` runtime. No Homebrew and no internet connection needed.
+- **\`WriteRight-Lite.dmg\` (${LITE_MB} MB — Lite):** Bundles the standalone \`llama.cpp\` runtime without an embedded model. Downloads the same model (${MODEL_MB} MB) once, when you click **Download**.
 
 The other files of this release (\`appcast.xml\`, \`appcast-lite.xml\`, \`.delta\`) are read by the updater inside the app. You do not need them.
 
@@ -241,7 +233,7 @@ From version 1.2.0 on, WriteRight updates itself: **Settings → Updates**, or *
 - \`WriteRight.dmg\`: \`${FULL_SHA}\`
 - \`WriteRight-Lite.dmg\`: \`${LITE_SHA}\`
 
-*Includes \`llama.cpp\` / \`ggml\` (MIT), Sparkle (MIT), and the weights of a model made from Qwen3-${INSIDE_SIZE} (Apache License 2.0), trained among other texts on the BEA-2019 learner texts, which are for non-commercial use. Licence texts and component versions are inside the app under \`Contents/Resources/licenses/\`.*
+*Includes \`llama.cpp\` / \`ggml\` (MIT), Sparkle (MIT), and the weights of a model made from Qwen3-0.6B (Apache License 2.0), trained among other texts on the BEA-2019 learner texts, which are for non-commercial use. Licence texts and component versions are inside the app under \`Contents/Resources/licenses/\`.*
 EOF
 )"
 

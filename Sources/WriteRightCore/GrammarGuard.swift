@@ -1,9 +1,9 @@
 import AppKit
 import Foundation
 
-/// The check that stands between a grammar model and the user.
+/// The check that stands between the grammar model and the user.
 ///
-/// A model proposes a corrected text. GrammarGuard lines that proposal up with what the user typed,
+/// The model proposes a corrected text. GrammarGuard lines that proposal up with what the user typed,
 /// word by word, and judges every change. A change that is a repair is kept; a change that cannot
 /// be shown to be one is dropped and the user's own word stays. The text that may be offered is
 /// rebuilt from the kept changes, so one invented word no longer spoils a reply full of good
@@ -14,92 +14,9 @@ import Foundation
 /// fits next to a word the check refuses ("thanks" -> "thank" + "you") is refused with it. The
 /// check never offers a text that neither the writer nor the model wrote in that place.
 ///
-/// The rules. Every list of words they use is data in GrammarGuardData.
-///
-///   PROTECTED    A stretch that is a code and not a word is never changed, dropped, added or given
-///                a punctuation mark: anything with a digit, a web or e-mail address, a path, a
-///                command flag, an @name or #tag, an identifier (capitals inside, an underscore),
-///                a word in capitals that is not a plain English word, letters that read as a
-///                hexadecimal number ("deadbeef"), a word of the personal dictionary in any of
-///                the shapes it is typed in (`PersonalWords`). See `isProtected`. A code made of small letters only ("buildbox", "webadmin") cannot
-///                be told from a misspelt word by its looks: it is kept because no rule below
-///                reaches it (it is not split, not put into capitals, and repaired only into a
-///                word a slip away). A word typed with a capital in the middle of a sentence is a
-///                name and stays as typed, and so does a word typed small that the dictionary
-///                knows with a capital ("marta"). A text without a single dictionary word is not
-///                sent to a model at all (`hasSomethingToProofread`) and gets nothing offered.
-///   APOSTROPHE   "dont" -> "don't", "thats" -> "that's": only the listed contractions, never a
-///                plural ("cats" is not "cat's"). A form that is a word of its own ("well", "its",
-///                "shell", "id") becomes the contraction only where the sentence shows it is one.
-///   CONFUSABLE   A swap inside a group of words that are mistaken for each other
-///                (their/there/they're, then/than, piece/peace): `confusableGroups`. For the common
-///                groups a small test of the words around decides which member the sentence calls
-///                for (`groupWordFits`); for the others the check only knows the swap is a known
-///                slip and not an invention.
-///   FORM         Another form of the same word, where a word next to it calls for that form.
-///                Number: "a", "every" before a noun, a number above one before a noun,
-///                "he" or "the system" before a verb, "they" or "the reports" before a verb. The
-///                base form after "did", "to" or "can"; the participle directly after "have"; the
-///                -ing form after "be" or a preposition; the past only when the verb's own clause
-///                names a past time (yesterday, last week, ago) or follows a clause in the past.
-///   SPELLING     A word the dictionary does not know may become a dictionary word that is a likely
-///                slip of the fingers away, when none of the macOS spell checker's own suggestions
-///                is a likelier one: "intenal" becomes "internal" and never "intention", "traking"
-///                becomes "tracking" and never "trading". See `Slip`. Not next to another word the
-///                dictionary does not know and the model left alone: that is another language.
-///   JOINED/SPLIT "air port" -> "airport"; "everytime" -> "every time" from a fixed list.
-///   SMALL WORDS  A word is removed only when it is "the", "a", "and", "or", "of", "to" or "for"
-///                standing twice, "the" in front of a word that takes none ("the there"), or
-///                "more" in front of a comparative. A word is added only where a short list says
-///                the grammar calls for it ("she going" -> "she is going", "want go" -> "want to go").
-///
-///   A correctly spelt word is never replaced by a different word outside these rules, no word
-///   that carries meaning is ever added or removed, and a word that was only moved is put back.
-///   `Latitude.wide`, for a model that has shown it reads the sentence, also lets a correctly spelt
-///   word become a word one likely slip away ("dose" -> "does"), outside a list of words that turn
-///   the meaning round.
-///
-///   CAPITALS AND MARKS  "i" -> "I" and "monday" -> "Monday" are repairs. A capital at the start of
-///                a sentence and a full stop or question mark at the very end are style: they are
-///                kept only together with a repair, never on a code, a full stop only on a
-///                statement, a question mark only on a question, no mark where the check cannot
-///                tell which it is, and an existing mark is never changed. A question mark alone is
-///                a repair where the writer began the question with a capital. No other punctuation
-///                is touched: where a comma goes is the writer's choice.
+/// The rules, with the model's own confidence in the middle of them, are in GrammarGuardConfidence.swift. Every list of words they use is data
+/// in GrammarGuardData. This file holds what they are made of: words, the line-up of two texts, the dictionary, the forms of words.
 public enum GrammarGuard {
-    // MARK: How far a model is trusted
-
-    /// How much a model may change. The rules that stop damage are the same for both.
-    public enum Latitude: String, Sendable {
-        /// For a model that does not read the sentence: an earlier bundled model, and any model
-        /// nothing is known about.
-        case strict
-        /// For a larger model: a correctly spelt word may also become a word one likely slip away,
-        /// and a misspelt word may become any of the spell checker's suggestions for it.
-        case wide
-        /// For the larger model that was trained for WriteRight and measured (`MeasuredModel.larger`):
-        /// every kind of change it was counted to be right in, see GrammarGuardMeasured.swift.
-        case measuredLarger = "measured-larger"
-        /// The same for the small one (`MeasuredModel.small`): fewer kinds.
-        case measuredSmall = "measured-small"
-        /// For a model that says how sure it was of each word (`MeasuredModel.isReader`): its own
-        /// confidence decides, behind a shield, see GrammarGuardConfidence.swift. Without a confidence
-        /// nothing is offered.
-        case byConfidence = "by-confidence"
-
-        /// A model file of this size or more is a model of some billion parameters.
-        public static let bytesOfALargerModel: UInt64 = 1_000_000_000
-
-        /// The latitude for a local model file: wide from one gigabyte up, strict below it and
-        /// for the models that come or came with the app, whatever their size.
-        public static func forModel(atPath path: String) -> Latitude {
-            if let claimed = MeasuredModel.named(in: path), claimed == .small || claimed.isReader { return .strict }
-            let attributes = try? FileManager.default.attributesOfItem(atPath: path)
-            let size = (attributes?[.size] as? NSNumber)?.uint64Value ?? 0
-            return size >= bytesOfALargerModel ? .wide : .strict
-        }
-    }
-
     // MARK: What a review returns
 
     /// Why a change was kept or dropped.
@@ -107,10 +24,8 @@ public enum GrammarGuard {
         // Kept
         case apostrophe = "an apostrophe"
         case writtenOut = "a contraction without its apostrophe, written out"
-        case confusable = "a swap inside a group of confused words"
         case wordForm = "another form of the same word"
         case spelling = "a close spelling of a word the dictionary does not know"
-        case nearWord = "a word one slip away, from a model that reads the sentence"
         case capital = "a capital letter the word needs"
         case joined = "two words that are one"
         case split = "one word that is two"
@@ -123,20 +38,15 @@ public enum GrammarGuard {
         case protected = "a code, number or name that must stay as typed"
         case notAWord = "not a dictionary word"
         case notClose = "too far from the word that was typed"
-        case closerWordExists = "the spell checker knows a likelier word"
         case differentWord = "a correctly spelt word replaced by a different one"
         case formNotCalledFor = "nothing next to the word calls for this form"
-        case wrongWordOfTheGroup = "the words around it call for the other word of the group"
         case wordAdded = "a word added"
         case wordRemoved = "a word removed"
         case punctuation = "punctuation changed"
         case capitals = "capitals changed"
         case styleOnly = "only capitals and marks, no repair"
-        case ambiguous = "could be either of two confused words"
         case moved = "a word moved to another place"
         case partOfARefusedChange = "only right together with a change that was refused"
-        case halfOfAWord = "half of a word with a space in it"
-        case foreignWords = "next to a word the dictionary does not know: another language"
         case tooManyLookups = "too many unknown words to check"
         case notSure = "the model was not sure enough"
         case lineBreak = "a line break would be lost"
@@ -151,8 +61,6 @@ public enum GrammarGuard {
         public let to: String
         public let kept: Bool
         public let reason: Reason
-
-        // Only for `Latitude.byConfidence`; nil for every other model.
 
         /// What kind of change it is: each kind has a threshold of its own (`Thresholds`).
         public let changeClass: ChangeClass?
@@ -210,41 +118,11 @@ public enum GrammarGuard {
     /// each is asked for at most this often in one review, a little more often in a long
     /// text. A misspelt word beyond that stays as typed.
     static func suggestionListsForOneReview(words: Int) -> Int { min(40, 12 + words / 10) }
-    /// The spell checker's list for a misspelt word goes from the likely to the far-fetched.
-    /// `Latitude.wide` lets a model pick from the front of it.
+
+    /// The spell checker's list for a misspelt word goes from the likely to the far-fetched. This many at the front of it are likely.
     static let firstSuggestionsAModelMayChooseFrom = 4
 
     // MARK: Entry points
-
-    /// The text that may be offered for `proposed`, or `original` itself when nothing may.
-    public static func offer(
-        original: String,
-        proposed: String,
-        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary,
-        latitude: Latitude = .strict,
-        typoFixes: [String: String] = [:]
-    ) -> String {
-        review(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude,
-               typoFixes: typoFixes).text
-    }
-
-    /// False when the text has nothing a proofreader could repair: it is nothing but codes,
-    /// numbers and names, or there is not one word of the dictionary in it (a host name, a
-    /// letters-only code, a name typed small, another language), or it is longer than the check
-    /// goes through. Such a text is not sent to a model at all.
-    public static func hasSomethingToProofread(
-        _ text: String,
-        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
-    ) -> Bool {
-        let protectedWords = Set(personalDictionary.map { $0.lowercased() })
-        let tokens = tokenize(text)
-        // Longer than the check goes through: nothing would be offered for the reply
-        guard tokens.count <= mostWordsOfAText else { return false }
-        let budget = LookupBudget(questions: dictionaryQuestionsForOneReview(words: tokens.count))
-        return LookupBudget.$current.withValue(budget) {
-            tokens.contains { isAWordToProofread($0, protectedWords: protectedWords) }
-        }
-    }
 
     /// The words of `text` nobody could read: small letters, in no dictionary, and neither a code,
     /// a name typed small nor a technical word. When nothing is offered for a text that has one, it
@@ -278,38 +156,23 @@ public enum GrammarGuard {
         return isProtected(token, protectedWords: Set(personalDictionary.map { $0.lowercased() }))
     }
 
-    public static func review(
-        original: String,
-        proposed: String,
-        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary,
-        latitude: Latitude = .strict,
-        typoFixes: [String: String] = [:],
-        confidence: ReplyConfidence? = nil
-    ) -> Review {
-        review(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude,
-               typoFixes: typoFixes, dictionaryQuestions: nil, confidence: confidence)
-    }
-
-    /// The same with the number of dictionary questions given: for testing the limit.
+    /// What may be offered for `proposed`, and what was decided about every change in it.
+    /// - Parameters:
+    ///   - dictionaryQuestions: another number of questions than usual: for testing the limit.
+    ///   - confidence: how sure the model was. Nil, or that of another text: nothing is offered.
     static func review(
         original: String,
         proposed: String,
-        personalDictionary: Set<String>,
-        latitude: Latitude,
-        typoFixes: [String: String] = [:],
-        dictionaryQuestions: Int?,
-        kinds: Set<Kind>? = nil,
-        confidence: ReplyConfidence? = nil,
-        thresholds: Thresholds = .standard
+        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary,
+        dictionaryQuestions: Int? = nil,
+        confidence: ReplyConfidence?,
+        thresholds: Thresholds = MeasuredModel.newest.thresholds
     ) -> Review {
         guard original != proposed else { return Review(text: original, changes: []) }
         let questions = dictionaryQuestions ?? dictionaryQuestionsForOneReview(words: original.split(whereSeparator: \.isWhitespace).count)
         let budget = LookupBudget(questions: questions)
         let review = LookupBudget.$current.withValue(budget) {
-            latitude == .byConfidence
-                ? reviewByConfidence(original: original, proposed: proposed, personalDictionary: personalDictionary, confidence: confidence, thresholds: thresholds)
-                : reviewWithinBudget(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude, typoFixes: typoFixes,
-                                     kinds: kinds ?? latitude.kinds)
+            reviewWithinBudget(original: original, proposed: proposed, personalDictionary: personalDictionary, confidence: confidence, thresholds: thresholds)
         }
         DebugCheck.current?.wants(review.changes, tooManyLookups: budget.ranOut) {
             limit(for: $0, in: original, personalDictionary: personalDictionary, thresholds)
@@ -319,68 +182,6 @@ public enum GrammarGuard {
         // after that point can be relied on, so nothing is offered.
         let changes = review.changes.map { $0.dropped($0.kept ? .tooManyLookups : $0.reason) }
         return Review(text: original, changes: changes)
-    }
-
-    private static func reviewWithinBudget(
-        original: String, proposed: String, personalDictionary: Set<String>, latitude: Latitude, typoFixes: [String: String],
-        kinds: Set<Kind>
-    ) -> Review {
-        let nothing = Review(text: original, changes: [])
-        let a = tokenize(original)
-        let b = tokenize(proposed)
-        guard !a.isEmpty, a.count <= mostWordsOfAText, b.count <= mostWordsOfAProposal else { return nothing }
-
-        var context = Context(a: a, b: b, protectedWords: Set(personalDictionary.map { $0.lowercased() }), latitude: latitude, typoFixes: typoFixes, kinds: kinds)
-        guard a.contains(where: { isAWordToProofread($0, protectedWords: context.protectedWords) }) else { return nothing }
-        context.suggestionListsLeft = suggestionListsForOneReview(words: a.count)
-
-        let steps = align(a, b)
-        for step in steps {
-            switch step {
-            case .remove(let i): context.removedWords.insert(a[i].lower)
-            case .add(let j, _): context.addedWords.insert(b[j].lower)
-            case .same(let i, let j), .change(let i, let j): context.partner[i] = j
-            default: break
-            }
-        }
-
-        // Every step in the order of the text, so that a step can read what was decided about
-        // the word in front of it.
-        var pieces: [Piece] = []
-        var additions: [(piece: Int, step: Int)] = []
-        var k = 0
-        while k < steps.count {
-            if k + 1 < steps.count,
-               let piece = judgeWrittenOut(steps[k], steps[k + 1], &context) ?? judgeNeedlessHyphen(steps[k], steps[k + 1], context)
-            {
-                pieces.append(piece)
-                k += 2
-            } else if case .add = steps[k] {
-                // An added word is judged last: it reads the words on both sides as repaired
-                additions.append((pieces.count, k))
-                pieces.append(Piece(gap: "", original: "", repaired: ""))
-                k += 1
-                continue
-            } else {
-                pieces.append(judge(steps[k], &context))
-                k += 1
-            }
-            if let piece = pieces.last, let i = piece.index {
-                if piece.wordChange != nil, let word = piece.repairedWord { context.repaired[i] = word }
-                if piece.isRepair, piece.repaired.isEmpty { context.gone.insert(i) }
-                if let second = piece.joinedWith, let word = piece.repairedWord {
-                    context.gone.insert(i)
-                    context.repaired[second] = word
-                }
-            }
-        }
-        for addition in additions {
-            pieces[addition.piece] = judge(steps[addition.step], &context)
-        }
-        withdrawWhatLeansOnARefusedChange(&pieces)
-        withdrawRepairsNextToAnotherLanguage(&pieces, steps: steps, context)
-        withdrawRepairsAmongUnknownWords(&pieces, context)
-        return putTogether(pieces, original: original)
     }
 
     /// The text the pieces make, and every change with what was decided about it.
@@ -691,27 +492,14 @@ public enum GrammarGuard {
         }
     }
 
-    static func editDistance(_ x: [UInt8], _ y: [UInt8]) -> Int {
-        var distance = EditDistance()
-        return distance.between(x, y)
-    }
-
     // MARK: - Judging one step
 
     struct Context {
         let a: [Token]
-        /// (Only the check by confidence changes it: `measureReaches`.)
+        /// (`measureReaches` changes it.)
         var b: [Token]
         let protectedWords: Set<String>
-        let latitude: Latitude
-        /// What the instant typo fixer had made of a word before the model was asked.
-        let typoFixes: [String: String]
-        /// What a measured model may do beyond the common rules (`Latitude.kinds`).
-        var kinds: Set<Kind> = []
         var suggestionListsLeft = 12
-        /// The words the proposal takes out of the text somewhere, and the words it puts in.
-        var removedWords: Set<String> = []
-        var addedWords: Set<String> = []
         /// For a token of the original that the proposal keeps or replaces: the token it became.
         var partner: [Int: Int] = [:]
         /// For a token of the original whose word was repaired: the word it is now, in small letters.
@@ -730,10 +518,10 @@ public enum GrammarGuard {
         /// stand there in the text that is offered.
         func wordNow(_ index: Int) -> String { repaired[index] ?? word(index) }
 
-        /// The tokens of the original that are meant for a machine (`commands(in:)`). Only filled for `Latitude.byConfidence`.
+        /// The tokens of the original that are meant for a machine (`commands(in:)`).
         var commands: Set<Int> = []
 
-        /// How far the word is that comes in for a token of the original (`measureReaches`). Only filled for `Latitude.byConfidence`.
+        /// How far the word is that comes in for a token of the original (`measureReaches`).
         var reaches: [Int: Reach] = [:]
 
         /// Tokens of the original that will not stand in the offered text: a word removed, the
@@ -791,22 +579,6 @@ public enum GrammarGuard {
 
         func isSentenceStart(_ index: Int) -> Bool { sentenceStart(of: index) == index }
 
-        /// Token `index` is the last word of its clause: a mark follows it, or the text ends, or
-        /// the next word opens a new clause ("its cold and wet").
-        func endsAClause(_ index: Int) -> Bool {
-            guard index >= 0, index < a.count else { return true }
-            if index == a.count - 1 || !a[index].trail.isEmpty { return true }
-            return GrammarGuardData.clauseOpeners.contains(word(index + 1))
-        }
-
-        /// Token `index` is the first word of a clause: of a sentence, after a mark, or after a
-        /// word a clause starts with ("I think its fine", "ok lets go").
-        func opensAClause(_ index: Int) -> Bool {
-            guard index > 0, index < a.count else { return index == 0 }
-            if isSentenceStart(index) || !a[index - 1].trail.isEmpty { return true }
-            return GrammarGuardData.leadIns.contains(word(index - 1))
-        }
-
         /// The stretch of the sentence around token `index` that is one clause: cut at a comma
         /// and in front of a word that opens a clause.
         func clause(around index: Int) -> ClosedRange<Int> {
@@ -841,20 +613,6 @@ public enum GrammarGuard {
         var index: Int? = nil
         /// For an added word: the token of the original it is put in front of.
         var addedBefore: Int? = nil
-        /// A word was added or removed here and the check refused it. (A word that was only
-        /// moved to another place does not count: nothing leans on where an adverb stands.)
-        var refusedAddition = false
-        var refusedRemoval = false
-        /// The reason a replaced word was kept, and the word that stands there now (small letters).
-        var wordChange: Reason? = nil
-        var repairedWord: String? = nil
-        /// The kept word is only right next to what the proposal put beside it.
-        var leansOnItsNeighbours = false
-        /// For two words that became one: the second token of the original.
-        var joinedWith: Int? = nil
-        /// The proposal changed the form of this word, or swapped it inside a grammar pair, and
-        /// the check refused that.
-        var refusedGrammarChange = false
 
         func render(withStyle: Bool) -> String {
             var text = repaired
@@ -864,344 +622,9 @@ public enum GrammarGuard {
             }
             return text.isEmpty ? "" : gap + text
         }
-
-        /// Takes back everything this piece changed: the text stands as typed.
-        mutating func withdraw(_ reason: Reason) {
-            repaired = original
-            capitalise = false
-            endMark = ""
-            isRepair = false
-            wordChange = nil
-            repairedWord = nil
-            leansOnItsNeighbours = false
-            joinedWith = nil
-            changes = changes.map { $0.kept ? $0.dropped(reason) : $0 }
-        }
-    }
-
-    private static func judge(_ step: Step, _ context: inout Context) -> Piece {
-        let a = context.a, b = context.b
-        switch step {
-        case .same(let i, _):
-            return Piece(gap: a[i].gap, original: a[i].text, repaired: a[i].text, index: i)
-
-        case .change(let i, let j):
-            return judgeChange(i, j, &context)
-
-        case .remove(let i):
-            var piece = Piece(gap: a[i].gap, original: a[i].text, repaired: a[i].text, index: i)
-            if let reason = removalIsCalledFor(i, context) {
-                piece.repaired = ""
-                piece.isRepair = true
-                piece.changes = [Change(from: a[i].text, to: "", kept: true, reason: reason)]
-            } else {
-                let reason: Reason = context.isProtected(a[i]) ? .protected : .wordRemoved
-                piece.changes = [Change(from: a[i].text, to: "", kept: false, reason: reason)]
-                piece.refusedRemoval = !context.addedWords.contains(a[i].lower)
-            }
-            return piece
-
-        case .add(let j, let before):
-            var piece = Piece(gap: " ", original: "", repaired: "", addedBefore: before)
-            if additionIsCalledFor(j, before: before, context) {
-                piece.repaired = b[j].core
-                piece.isRepair = true
-                piece.changes = [Change(from: "", to: b[j].text, kept: true, reason: .smallWord)]
-            } else {
-                piece.changes = [Change(from: "", to: b[j].text, kept: false, reason: .wordAdded)]
-                piece.refusedAddition = !context.removedWords.contains(b[j].lower)
-            }
-            return piece
-
-        case .join(let i, let j):
-            let typed = a[i].text + a[i + 1].gap + a[i + 1].text
-            var piece = Piece(gap: a[i].gap, original: typed, repaired: typed, index: i)
-            let reason = joinIsARepair(i, j, context)
-            piece.changes = [Change(from: typed, to: b[j].core, kept: reason == .joined, reason: reason)]
-            if reason == .joined {
-                let word = matchingCapitals(of: capitalsToKeep(at: i, for: b[j].core, context), in: b[j].lower)
-                piece.repaired = a[i].lead + word + a[i + 1].trail
-                piece.isRepair = true
-                piece.joinedWith = i + 1
-                piece.repairedWord = b[j].lower
-                if let added = addedEndMark(after: i + 1, typed: a[i + 1], proposalLast: j, context) {
-                    piece.endMark = added.mark
-                    piece.changes.append(Change(from: a[i + 1].text, to: a[i + 1].text + added.mark, kept: true, reason: .endMark))
-                }
-            }
-            return piece
-
-        case .split(let i, let j):
-            var piece = Piece(gap: a[i].gap, original: a[i].text, repaired: a[i].text, index: i)
-            let reason = splitIsARepair(i, j, context)
-            piece.changes = [Change(from: a[i].core, to: b[j].core + " " + b[j + 1].core, kept: reason == .split, reason: reason)]
-            if reason == .split {
-                let first = matchingCapitals(of: a[i].core, in: b[j].lower)
-                piece.repaired = a[i].lead + first + " " + b[j + 1].lower + a[i].trail
-                piece.isRepair = true
-                if let added = addedEndMark(after: i, typed: a[i], proposalLast: j + 1, context) {
-                    piece.endMark = added.mark
-                    piece.changes.append(Change(from: a[i].text, to: a[i].text + added.mark, kept: true, reason: .endMark))
-                }
-            }
-            return piece
-        }
-    }
-
-    // MARK: Changes that stand or fall together
-
-    /// "your" -> "you are", "whats" -> "what is", "its" -> "it is": the model repaired a
-    /// contraction typed without its apostrophe and wrote it out. The line-up sees a word
-    /// replaced and a word added; the two are one change and are judged as one. Nil when the two
-    /// steps are not that.
-    private static func judgeWrittenOut(_ first: Step, _ second: Step, _ context: inout Context) -> Piece? {
-        let i: Int, j: Int
-        switch (first, second) {
-        case (.change(let x, let y), .add(let added, let before)) where added == y + 1 && before == x + 1:
-            (i, j) = (x, y)
-        case (.add(let added, let before), .change(let x, let y)) where before == x && y == added + 1:
-            (i, j) = (x, added)
-        default:
-            return nil
-        }
-        let typed = context.a[i], one = context.b[j], two = context.b[j + 1]
-        guard !context.isProtected(typed), isPlainWord(typed.core),
-              one.lead == typed.lead, one.trail.isEmpty, two.lead.isEmpty,
-              isPlainWord(one.core), isPlainWord(two.core)
-        else { return nil }
-        // A name stays a name
-        let isName = typed.core.first?.isUppercase == true && !context.isSentenceStart(i)
-        guard !isName else { return nil }
-
-        // The contractions the typed word can stand for
-        var contractions: [String] = []
-        if let spelt = GrammarGuardData.contractionsWithoutApostrophe[typed.lower] { contractions.append(spelt) }
-        contractions += (GrammarGuardData.confusablePartners[typed.lower] ?? []).filter { $0.contains("'") }.sorted()
-        let written = [one.lower, two.lower]
-        if typed.lower.contains("'") {
-            // A contraction that is wrong as typed ("dosn't", "she don't") and came back repaired
-            // and written out ("does not"). The repair is judged like any other; a contraction
-            // that was right is not written out for the writer ("let's" stays "let's").
-            guard let contraction = GrammarGuardData.writtenOut.first(where: { $0.value.contains(written) })?.key,
-                  contraction != typed.lower, judgeWord(i, proposing: contraction, &context).kept
-            else { return nil }
-        } else {
-            guard let contraction = contractions.first(where: { GrammarGuardData.writtenOut[$0]?.contains(written) == true }),
-                  contractionIsCalledFor(contraction, at: i, context),
-                  context.kinds.isEmpty || !isWhatIsTalkedAbout(i, one.lower, context)
-            else { return nil }
-        }
-
-        var piece = Piece(gap: typed.gap, original: typed.text, repaired: typed.text, index: i)
-        var firstWord = matchingCapitals(of: typed.core, in: one.lower)
-        if one.lower == "i" { firstWord = "I" }
-        piece.repaired = typed.lead + firstWord + " " + two.lower + typed.trail
-        piece.isRepair = true
-        piece.wordChange = .writtenOut
-        piece.repairedWord = two.lower
-        piece.changes = [Change(from: typed.core, to: one.core + " " + two.core, kept: true, reason: .writtenOut)]
-        if one.core.first?.isUppercase == true, firstWord.first?.isLowercase == true, context.isSentenceStart(i) {
-            piece.capitalise = true
-            piece.changes.append(Change(from: firstWord, to: capitalisingFirstLetter(firstWord), kept: true, reason: .sentenceCapital))
-        }
-        if let added = addedEndMark(after: i, typed: typed, proposalLast: j + 1, context) {
-            piece.endMark = added.mark
-            piece.changes.append(Change(from: typed.text, to: typed.text + added.mark, kept: true, reason: .endMark))
-        }
-        return piece
-    }
-
-    /// A form of a word, or one of a grammar pair, is right because of the words next to it. When
-    /// the proposal put a word beside it and the check refused that word, the kept half would be
-    /// a text nobody wrote ("thanks" -> "thank you" must not become "thank"). It is taken back.
-    private static func withdrawWhatLeansOnARefusedChange(_ pieces: inout [Piece]) {
-        var refusedAdditions = Set<Int>()
-        var refusedRemovals = Set<Int>()
-        for piece in pieces {
-            if piece.refusedAddition, let before = piece.addedBefore { refusedAdditions.insert(before) }
-            if piece.refusedRemoval, let index = piece.index { refusedRemovals.insert(index) }
-        }
-        // "me is" -> "I am": the verb the model put behind "I" was refused, so "I is" would be
-        // offered. The form of the word next door is the other half of such a change.
-        var refusedForms = Set<Int>()
-        for piece in pieces where piece.refusedGrammarChange {
-            if let index = piece.index { refusedForms.insert(index) }
-        }
-        guard !refusedAdditions.isEmpty || !refusedRemovals.isEmpty || !refusedForms.isEmpty else { return }
-        for k in pieces.indices where pieces[k].leansOnItsNeighbours {
-            guard let i = pieces[k].index else { continue }
-            if refusedAdditions.contains(i) || refusedAdditions.contains(i + 1)
-                || refusedRemovals.contains(i - 1) || refusedRemovals.contains(i + 1)
-                || refusedForms.contains(i - 1) || refusedForms.contains(i + 1)
-            {
-                pieces[k].withdraw(.partOfARefusedChange)
-            }
-        }
-    }
-
-    /// Words of another language, names and codes written in small letters look like misspelt
-    /// English to a model ("boker tov", "toda raba", "bitte nicht vergessen", "abcd efgh").
-    /// What tells them apart: a misspelt English word stands among English words, and the spell
-    /// checker has a correction of its own for it.
-    ///
-    ///   - A spelling repair is taken back when the word next to it is one the dictionary does not
-    ///     know and the spell checker has no correction for, or when the repaired word is such
-    ///     a word itself and stands next to another unknown word.
-    ///   - A correctly spelt word made another word (`Latitude.wide`) is taken back when its
-    ///     sentence keeps a word the dictionary does not know: the check does not follow that
-    ///     sentence, and does not take the model's word for it.
-    private static func withdrawRepairsNextToAnotherLanguage(_ pieces: inout [Piece], steps: [Step], _ context: Context) {
-        guard pieces.contains(where: { $0.wordChange == .spelling || $0.wordChange == .nearWord }) else { return }
-        let a = context.a
-        var unknown: [Int: Bool] = [:]
-        func isUnknownWord(_ i: Int) -> Bool {
-            guard i >= 0, i < a.count else { return false }
-            if let cached = unknown[i] { return cached }
-            let token = a[i]
-            var result = false
-            // (four letters or more: shorter ones are abbreviations as often as words; a word
-            // with a capital inside a sentence is a name, and so is a word the dictionary knows
-            // with a capital)
-            if isPlainWord(token.core), !context.isProtected(token), token.core.filter(\.isLetter).count >= 4,
-               !(token.core.first?.isUppercase == true && !context.isSentenceStart(i))
-            {
-                result = !CompanyNames.isUnlikeAnyWord(token.lower) && !Lexicon.shared.isKnown(token.lower) && !Lexicon.shared.isKnown(token.core)
-                    && !Lexicon.shared.inDictionary(capitalisingFirstLetter(token.lower))
-            }
-            unknown[i] = result
-            return result
-        }
-        // (asked a limited number of times; beyond that a word counts as having none, which
-        // takes the repair next to it back)
-        var correctionsLeft = suggestionListsForOneReview(words: a.count)
-        var noCorrection: [Int: Bool] = [:]
-        func hasNoCorrection(_ i: Int) -> Bool {
-            guard isUnknownWord(i) else { return false }
-            if let cached = noCorrection[i] { return cached }
-            var result = true
-            if correctionsLeft > 0 {
-                correctionsLeft -= 1
-                result = !Lexicon.shared.hasACorrection(for: a[i].lower)
-            }
-            noCorrection[i] = result
-            return result
-        }
-        func endsASentence(_ i: Int) -> Bool { a[i].trail.contains(where: { ".!?".contains($0) }) }
-
-        func makeOneWord(_ i: Int, _ j: Int) -> Bool {
-            guard a[i].trail.isEmpty, a[j].lead.isEmpty, isPlainWord(a[i].core), isPlainWord(a[j].core) else { return false }
-            return Lexicon.shared.inDictionary(a[i].lower + a[j].lower)
-        }
-
-        for k in pieces.indices where pieces[k].wordChange == .spelling {
-            guard let i = pieces[k].index else { continue }
-            var neighbours: [Int] = []
-            if i > 0, !endsASentence(i - 1) { neighbours.append(i - 1) }
-            if i + 1 < a.count, !endsASentence(i) { neighbours.append(i + 1) }
-            // "stri ng", "confirma tion": one word with a space in it. A half is not repaired alone.
-            if neighbours.contains(where: { makeOneWord(min(i, $0), max(i, $0)) }) {
-                pieces[k].withdraw(.halfOfAWord)
-                continue
-            }
-            if neighbours.contains(where: hasNoCorrection) || (hasNoCorrection(i) && neighbours.contains(where: isUnknownWord)) {
-                pieces[k].withdraw(.foreignWords)
-            }
-        }
-
-        guard pieces.contains(where: { $0.wordChange == .nearWord }) else { return }
-        // The words that stand in the offer as they were typed
-        var asTyped = Set<Int>()
-        for step in steps {
-            if case .same(let i, _) = step { asTyped.insert(i) }
-        }
-        for piece in pieces where piece.wordChange == nil && piece.joinedWith == nil && !piece.repaired.isEmpty {
-            if let i = piece.index { asTyped.insert(i) }
-        }
-        for k in pieces.indices where pieces[k].wordChange == .nearWord {
-            guard let i = pieces[k].index else { continue }
-            let sentence = context.sentenceStart(of: i)...context.sentenceEnd(of: i)
-            if sentence.contains(where: { $0 != i && asTyped.contains($0) && isUnknownWord($0) }) {
-                pieces[k].withdraw(.foreignWords)
-            }
-        }
     }
 
     // MARK: A word replaced
-
-    private static func judgeChange(_ i: Int, _ j: Int, _ context: inout Context) -> Piece {
-        let from = context.a[i], to = context.b[j]
-        var piece = Piece(gap: from.gap, original: from.text, repaired: from.text, index: i)
-
-        if context.isProtected(from) {
-            piece.changes = [Change(from: from.text, to: to.text, kept: false, reason: .protected)]
-            return piece
-        }
-
-        // The word itself
-        var word = from.core
-        if from.lower != to.lower {
-            let verdict = judgeWord(i, j, &context)
-            if verdict.kept {
-                word = matchingCapitals(of: capitalsToKeep(at: i, for: to.core, context), in: verdict.word)
-                piece.isRepair = true
-                piece.wordChange = verdict.reason
-                piece.repairedWord = verdict.word
-                let grammarPair = GrammarGuardData.grammarPairWords
-                piece.leansOnItsNeighbours = verdict.reason == .wordForm || verdict.reason == .nearWord
-                    || (verdict.reason == .confusable && grammarPair.contains(from.lower) && grammarPair.contains(verdict.word))
-            }
-            // (the check may know the word better than the proposal: "you're" for "you gonna")
-            let word = verdict.kept && verdict.word != to.lower ? verdict.word : to.core
-            piece.changes.append(Change(from: from.core, to: word, kept: verdict.kept, reason: verdict.reason))
-            // A dropped word keeps everything about it as typed, its capitals and marks included
-            guard verdict.kept else {
-                piece.refusedGrammarChange = verdict.reason == .formNotCalledFor
-                return piece
-            }
-        }
-
-        // Its capitals
-        let wanted = straighten(to.core)
-        if straighten(word) != wanted, straighten(word).lowercased() == wanted.lowercased() {
-            switch judgeCapitals(from: word, to: wanted, atSentenceStart: context.isSentenceStart(i)) {
-            case .capital where isNoNameHere(i, context) || isAVariable(i, context):
-                piece.changes.append(Change(from: word, to: wanted, kept: false, reason: .capitals))
-            case .capital:
-                piece.changes.append(Change(from: word, to: wanted, kept: true, reason: .capital))
-                word = wanted
-                piece.isRepair = true
-            case .sentenceCapital:
-                piece.changes.append(Change(from: word, to: wanted, kept: true, reason: .sentenceCapital))
-                piece.capitalise = true
-                if sentenceWantsItsCapital(i, context) { piece.isRepair = true }
-            case .refused where wanted == capitalisingFirstLetter(word) && isAMonthHere(i, context):
-                piece.changes.append(Change(from: word, to: wanted, kept: true, reason: .capital))
-                word = wanted
-                piece.isRepair = true
-            default:
-                piece.changes.append(Change(from: word, to: wanted, kept: false, reason: .capitals))
-            }
-        }
-
-        // The marks around it. Only one thing may happen to them: a closing mark after the very
-        // last word of a text that had none.
-        if from.lead != to.lead || from.trail != to.trail {
-            if from.lead == to.lead, let added = addedEndMark(after: i, typed: from, proposalLast: j, context) {
-                piece.endMark = added.mark
-                piece.changes.append(Change(from: from.text, to: from.text + added.mark, kept: true, reason: .endMark))
-                // A question the writer began with a capital and did not close: the mark is a repair
-                if added.isARepair { piece.isRepair = true }
-            } else {
-                piece.changes.append(Change(from: from.text, to: to.lead + from.core + to.trail, kept: false, reason: .punctuation))
-            }
-        }
-        // A typographic apostrophe the user typed stays one
-        if from.core.contains("\u{2019}"), !word.contains("\u{2019}") {
-            word = word.replacingOccurrences(of: "'", with: "\u{2019}")
-        }
-        piece.repaired = from.lead + word + from.trail
-        return piece
-    }
 
     enum CapitalVerdict { case capital, sentenceCapital, refused }
 
@@ -1311,455 +734,7 @@ public enum GrammarGuard {
         return .statement
     }
 
-    // MARK: The word itself
-
-    /// Whether the word of token `i` may become the word of proposal token `j`, and as what.
-    private static func judgeWord(_ i: Int, _ j: Int, _ context: inout Context) -> (kept: Bool, word: String, reason: Reason) {
-        judgeWord(i, proposing: context.b[j].core, &context)
-    }
-
-    /// The same for a word given as it would be written: `core` is the proposal without the
-    /// marks around it.
-    private static func judgeWord(
-        _ i: Int, proposing core: String, _ context: inout Context
-    ) -> (kept: Bool, word: String, reason: Reason) {
-        if losesItsCompany(i, becoming: [straighten(core).lowercased()], context) { return (false, "", .protected) }
-        let verdict = judgeWordByTheCommonRules(i, proposing: core, &context)
-        if context.kinds.isEmpty { return verdict }
-        if verdict.kept { return isBetterLeft(i, verdict.word, verdict.reason, context) ? (false, "", .ambiguous) : verdict }
-        guard let second = secondLook(i, proposing: core, refusedFor: verdict.reason, context),
-              !isBetterLeft(i, second.word, second.reason, context)
-        else { return verdict }
-        return second
-    }
-
-    private static func judgeWordByTheCommonRules(
-        _ i: Int, proposing core: String, _ context: inout Context
-    ) -> (kept: Bool, word: String, reason: Reason) {
-        let data = GrammarGuardData.self
-        let from = context.a[i]
-        let to = (core: core, lower: straighten(core).lowercased())
-        let typed = context.word(i)
-        let proposed = to.lower
-
-        // The proposal has to be a word: plain letters, written small or with one capital in front
-        // (or all in capitals where the typed word was), and known to the dictionary or to the user.
-        guard isPlainWord(to.core) else { return (false, "", .notAWord) }
-        let proposedLetters = to.core.filter(\.isLetter)
-        let typedLetters = from.core.filter(\.isLetter)
-        if proposedLetters.dropFirst().contains(where: \.isUppercase),
-           !(typedLetters.count >= 2 && typedLetters.allSatisfy(\.isUppercase))
-        {
-            return (false, "", .notAWord)
-        }
-        // A hyphen the user did not type is not a repair ("everytime" -> "every-time")
-        if proposed.contains("-"), !typed.contains("-") { return (false, "", .notAWord) }
-        let proposedIsAnEverydayWord = Lexicon.shared.isKnown(proposed) || context.protectedWords.contains(proposed)
-            || proposed == "i" || proposed.hasPrefix("i'")
-        // ("satuday" -> "saturday": the capital of a day is another question)
-        let isADayInSmallLetters = !context.kinds.isEmpty && (data.weekdays.contains(proposed) || data.months.contains(proposed))
-        guard proposedIsAnEverydayWord || isADayInSmallLetters || Lexicon.shared.isKnown(straighten(to.core)) else {
-            return (false, "", .notAWord)
-        }
-        // A word the dictionary knows only with a capital is a name, a place, a day, a language.
-        // Nothing is turned into somebody's name ("marta" is not "Martha"); a day, a month or a
-        // language may be what was meant ("febuary").
-        let landsOnAName = !proposedIsAnEverydayWord && !data.capitalisedWordsThatAreNotNames.contains(proposed)
-        if landsOnAName { return (false, "", .protected) }
-
-        let typedIsInTheDictionary = Lexicon.shared.isKnown(from.core) || Lexicon.shared.isKnown(from.lower)
-        // "Im", "Ive": the dictionary has some of them with a capital, and they are no names
-        let isContraction = data.contractionsWithoutApostrophe[from.lower] == proposed
-        let isPronounI = from.lower == "i" || from.lower.hasPrefix("i'") || (isContraction && proposed.hasPrefix("i'"))
-        if from.core.first?.isUppercase == true, !isPronounI {
-            if context.isSentenceStart(i) {
-                // At the start of a sentence a given name cannot be told from the word: Angel, Will
-                if data.givenNamesThatAreWords.contains(from.lower) { return (false, "", .protected) }
-                // A word the dictionary knows only with its capital is a name: "Jon" is not "John"
-                if !isContraction, Lexicon.shared.inDictionary(from.core), !Lexicon.shared.isKnown(from.lower) {
-                    return (false, "", .protected)
-                }
-            } else {
-                // A word typed with a capital in the middle of a sentence is a name: Will, Angel,
-                // Rose. Only a misspelt day, month or language is repaired ("Febuary", "Engish").
-                let misspeltProperWord = !typedIsInTheDictionary && data.capitalisedWordsThatAreNotNames.contains(proposed)
-                    && to.core.first?.isUppercase == true
-                if !misspeltProperWord { return (false, "", .protected) }
-            }
-        }
-        // "youre" is "your" or "you're": only the sentence can tell, and this check cannot read it. A
-        // measured model can, and what stands behind the word must not speak against its answer.
-        if data.betweenTwoConfusedWords.contains(from.lower) {
-            guard !context.kinds.isEmpty else { return (false, "", .ambiguous) }
-            if mayBeMeant(proposed, by: from.lower, at: i, context) { return (true, proposed, proposed.contains("'") ? .apostrophe : .confusable) }
-            // "who's phone is ringing": a noun and its verb behind it say that it is "whose"
-            let other = proposed == "who's" ? "whose" : proposed == "you're" ? "your" : ""
-            return itsNounDoesSomething(at: i, context) && mayBeMeant(other, by: from.lower, at: i, context)
-                ? (true, other, .confusable) : (false, "", .ambiguous)
-        }
-        // A word the proposal took away somewhere else and put here was moved, not repaired
-        if context.removedWords.contains(proposed) { return (false, "", .moved) }
-
-        // The same letters, with or without the apostrophe
-        if from.lower.replacingOccurrences(of: "'", with: "") == proposed.replacingOccurrences(of: "'", with: "") {
-            if proposed.contains("'"), !from.lower.contains("'") {
-                // Only a listed contraction gets an apostrophe; a plural never does
-                guard data.contractionsWithoutApostrophe[from.lower] == proposed else { return (false, "", .differentWord) }
-                return contractionIsCalledFor(proposed, at: i, context)
-                    ? (true, proposed, .apostrophe) : (false, "", .wrongWordOfTheGroup)
-            }
-            // An apostrophe is taken out of one word only: "it's" where "its" is meant
-            if from.lower == "it's", proposed == "its" {
-                return itsReading(at: i, context) == .possessive
-                    ? (true, proposed, .confusable) : (false, "", .wrongWordOfTheGroup)
-            }
-            return (false, "", .differentWord)
-        }
-
-        // "hers" is not "her" with a plural ending: it says whose, and stays
-        if data.standalonePossessives.contains(from.lower) { return (false, "", .differentWord) }
-
-        // A rare word that is nearly always a slip for a common one, and never the other way round
-        if data.rareWordFor[proposed]?.contains(from.lower) == true || data.rareNeighbours[from.lower]?.contains(proposed) == true {
-            return (false, "", .wrongWordOfTheGroup)
-        }
-        if data.rareWordFor[from.lower]?.contains(proposed) == true { return (true, proposed, .confusable) }
-
-        // "your gonna be fine" -> "you gonna be fine": what is missing there is "you're". A measured model is
-        // given that word; any other is only kept from taking the last letter away.
-        if from.lower == "your", proposed == "you", youAreIsCalledFor(at: i, context) {
-            return context.kinds.isEmpty ? (false, "", .wrongWordOfTheGroup) : (true, "you're", .confusable)
-        }
-
-        if data.areConfused(from.lower, proposed) {
-            return groupWordFits(typed: from.lower, proposed: proposed, at: i, context)
-                ? (true, proposed, .confusable) : (false, "", .wrongWordOfTheGroup)
-        }
-
-        // "jgio do I ...": the place can only hold a question word, and the hand lay beside its keys.
-        // One dictionary is not enough to call the typed word a word here: macOS comes to accept
-        // odd words by itself, on one Mac and not on the next ("jgio" was one of them).
-        if data.questionWords.contains(proposed), !data.questionWords.contains(from.lower), opensAQuestion(at: i, context),
-           Slip.handLayBeside(typed: from.lower, meant: proposed), !Lexicon.shared.inBothDictionaries(from.lower),
-           context.suggestionListsLeft > 0
-        {
-            // Only a word that is a likely slip by itself speaks against it ("jig" does not)
-            context.suggestionListsLeft -= 1
-            let beaten = Lexicon.shared.suggestions(for: from.lower).contains {
-                $0 != proposed && !data.questionWords.contains($0)
-                    && Slip.cost(typed: from.lower, meant: $0) <= Slip.limit(for: from.lower) && Lexicon.shared.inBothDictionaries($0)
-            }
-            if !beaten { return (true, proposed, .spelling) }
-        }
-
-        // ("dont" is "don't": known, and so allowed to become "doesn't" and nothing else)
-        let typedIsKnown = typedIsInTheDictionary || typed != from.lower
-
-        if isHeldByTheWordItAsks(i, proposed, context) { return (false, "", .formNotCalledFor) }
-
-        // Another form of the same word
-        // (a word the dictionary does not know has no forms, except a past it was given by mistake)
-        let relations = Inflection.relations(from: typed, to: proposed)
-            .filter { typedIsKnown || $0 == .regularised }
-        if !relations.isEmpty {
-            if relations.contains(where: { formIsCalledFor($0, typed: typed, proposed: proposed, at: i, context) }) {
-                return (true, proposed, .wordForm)
-            }
-            if typedIsKnown { return (false, "", .formNotCalledFor) }
-        }
-
-        if typedIsKnown {
-            // A model that reads the sentence may put a word that is one likely slip away
-            if context.latitude == .wide, typed.count >= 3, proposed.count >= 3,
-               !typed.contains("'"), !proposed.contains("'"),
-               !data.meaningTurners.contains(typed), !data.meaningTurners.contains(proposed), !takesNoS(i, proposed, context),
-               // not a technical word ("wifi" is not "wife")
-               !FastTypoCorrector.developerLexicon.contains(typed),
-               Slip.cost(typed: typed, meant: proposed) <= Slip.likely,
-               context.suggestionListsLeft > 0
-            {
-                // not a name typed small: the spell checker would give it its capital ("hollis")
-                context.suggestionListsLeft -= 1
-                if !Lexicon.shared.suggestions(for: typed).contains(typed) { return (true, proposed, .nearWord) }
-            }
-            return (false, "", .differentWord)
-        }
-
-        // Two or three letters are too few to measure how close two words are ("hte", "ofr",
-        // "abd"). Here two who came to the same word by themselves decide: the instant typo fixer,
-        // which has its own rules for names and short forms, and the model.
-        if from.lower.count <= 3, context.typoFixes[from.lower] == proposed { return (true, proposed, .spelling) }
-
-        // A word of the fixer's own list is a misspelling, also when the dictionary knows it with a capital: macOS
-        // takes "Occassion"
-        if FastTypoCorrector.isSettled(from.lower, as: proposed) { return (true, proposed, .spelling) }
-
-        // A word typed small that the dictionary knows with a capital is a name typed small
-        // ("marta", "kristin", "venmo"): it gets its capital or stays, and is not made another word.
-        if from.core == from.lower, Lexicon.shared.inDictionary(capitalisingFirstLetter(from.lower)) {
-            return (false, "", .protected)
-        }
-
-        // A misspelling with one meaning: "serius" is "serious", however close "series" looks
-        if let meant = data.settledSpellings[from.lower] {
-            return meant == proposed ? (true, proposed, .spelling) : (false, "", .closerWordExists)
-        }
-        if Slip.isALetterInFront(of: proposed, typed: from.lower) { return (false, "", .protected) }
-
-        // A close spelling: within reach of the typed word, and no suggestion of the spell checker
-        // is a likelier slip.
-        let cost = Slip.cost(typed: from.lower, meant: proposed)
-        // Three letters are an abbreviation more often than a slip, but "tme" is "time": a letter
-        // left out counts when the word is one of the first the spell checker thinks of.
-        let isShortWithALetterLeftOut = from.lower.count == 3 && proposed.count == 4 && cost <= Slip.leftOut
-            && !FastTypoCorrector.developerLexicon.contains(from.lower) && !data.shortForms.contains(from.lower)
-        // "jhow": two keys hit at once at the start of a short word. (A letter put in front on purpose
-        // was sorted out above.) The price stays what it is: a lower one would also make "lamb" the
-        // likelier word for "plamb", where "plumb" was meant.
-        let isTwoKeysAtOnce = from.lower.count == 4 && from.lower.dropFirst() == proposed[...]
-        if cost > Slip.limit(for: from.lower), !isShortWithALetterLeftOut, !isTwoKeysAtOnce {
-            return (false, "", .notClose)
-        }
-        // "what a bicth of a day" -> "a batch": the spell checker keeps the word that was meant to itself. It has
-        // to be clearly nearer: "stond" is "stand", though "stoned" is a shade nearer.
-        if UnofferedWords.oneEditFrom(from.lower).contains(where: { Slip.cost(typed: from.lower, meant: $0) <= cost - Slip.doubled }) { return (false, "", .ambiguous) }
-        guard context.suggestionListsLeft > 0 else { return (false, "", .tooManyLookups) }
-        context.suggestionListsLeft -= 1
-        let rivals = Lexicon.shared.suggestions(for: from.lower)
-        if isShortWithALetterLeftOut, cost > Slip.limit(for: from.lower), !rivals.prefix(3).contains(proposed) { return (false, "", .notClose) }
-        // A model that reads the sentence chooses among the spell checker's first suggestions itself
-        if context.latitude == .wide, rivals.prefix(firstSuggestionsAModelMayChooseFrom).contains(proposed) {
-            return (true, proposed, .spelling)
-        }
-        let place = rivals.firstIndex(of: proposed) ?? rivals.count
-        let beaten = rivals.enumerated().contains { rank, rival in
-            guard Slip.cost(typed: from.lower, meant: rival) < cost - 1e-9 else { return false }
-            // Among the likeliest slips ("chek" is "check" or "cheek") the spell checker's own
-            // order decides; a less likely slip gives way to any likelier word.
-            if cost <= Slip.likely, rank > place { return false }
-            // "crash's" for "crashs": a possessive is a word of the sentence, not a likelier word
-            if rival.hasSuffix("'s"), !proposed.hasSuffix("'s") { return false }
-            // The spell checker also offers what is no word at all ("dons't")
-            return Lexicon.shared.inDictionary(rival)
-        }
-        return beaten ? (false, "", .closerWordExists) : (true, proposed, .spelling)
-    }
-
-    /// "The lamp are you sure it works?": the verb asks the word behind it and not the noun in front.
-    /// "Is you", "are it" and "does I" are never right.
-    private static func isHeldByTheWordItAsks(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
-        guard context.a[i].trail.isEmpty else { return false }
-        let typed = context.a[i].lower
-        switch context.word(i + 1) {
-        case "you", "we", "they": return ["are", "were", "do"].contains(typed) && ["is", "was", "does", "am"].contains(proposed)
-        case "he", "she", "it": return ["is", "was", "does"].contains(typed) && ["are", "were", "do", "am"].contains(proposed)
-        case "i": return ["am", "was", "do"].contains(typed) && ["is", "are", "were", "does"].contains(proposed)
-        default: return isAskedOfWhatStandsInFront(i, typed: typed, proposed: proposed, context)
-        }
-    }
-
-    /// "The tickets is Sam bringing them?", "the plates is anybody using those", "your keys is there a spare set",
-    /// "the reason for the delays is that nobody called": the plural in front is what the question is about,
-    /// or stands beside the subject, and the verb goes with the word behind it.
-    private static func isAskedOfWhatStandsInFront(_ i: Int, typed: String, proposed: String, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let speaksOfOne = ["is", "was", "does", "has"].contains(typed) && ["are", "were", "do", "have"].contains(proposed)
-        guard speaksOfOne || ["are", "were", "do", "have"].contains(typed) && ["is", "was", "does", "has"].contains(proposed),
-              i > context.sentenceStart(of: i), i + 2 < context.a.count, context.a[i + 1].trail.isEmpty
-        else { return false }
-        let next = context.word(i + 1), second = context.word(i + 2)
-        if speaksOfOne {
-            if ["that", "this"].contains(next) { return typed == "is" || typed == "was" }
-            // "they is somebody I know", "the kids has somebody to play with": a slip all the same
-            guard !data.pluralSubjects.contains(context.wordBack(i)) else { return false }
-            if ["anyone", "anybody", "someone", "somebody", "everyone", "everybody", "nobody"].contains(next) {
-                return typed != "has" || isPastForm(second) || Inflection.isParticiple(second)
-            }
-            if next == "there" {
-                // "was there a minute ago", "is there a lot"
-                let isWhen = data.whenItIsDone.contains(context.word(i + 3)) || ["minute", "second", "moment", "while", "few", "lot", "bit"].contains(context.word(i + 3))
-                if data.articles.contains(second) && !isWhen || ["any", "some", "enough", "another", "one", "more"].contains(second) { return true }
-            }
-        }
-        // What is asked about is taken up again: "is Sam bringing THEM"
-        let isTakenUpAgain = (i + 2...max(i + 2, context.sentenceEnd(of: i))).contains { ["them", "those", "these", "it"].contains(context.word($0)) }
-        // "is there space for them"
-        if next == "there" { return speaksOfOne && isTakenUpAgain && !data.notANoun.contains(second) && !data.placeWords.contains(second) && !isIngForm(second) }
-        if data.determiners.contains(next) {
-            return isTakenUpAgain && (isIngForm(context.word(i + 3)) && context.a[i + 2].trail.isEmpty) && isPluralLooking(second) != speaksOfOne
-        }
-        guard speaksOfOne, isIngForm(second), !next.hasSuffix("ly"), !data.notANoun.contains(next), !data.adverbsBetween.contains(next),
-              !data.timeAdverbs.contains(next), !data.placeWords.contains(next), !data.saysHowAThingIs.contains(next)
-        else { return false }
-        // ("the kids is alwas playing": a word the proposal repairs is no name)
-        let staysAsTyped = context.partner[i + 1].map { context.b[$0].lower == next } ?? false
-        return mayBeAName(i + 1, context) && staysAsTyped || isTakenUpAgain && !["home", "happy", "tired", "upstairs", "downstairs"].contains(next)
-    }
-
-    /// Somebody's name, or what somebody is called by: "Sam", "mia", "mom".
-    private static func mayBeAName(_ i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let token = context.a[i]
-        guard token.core.count >= 2, isPlainWord(token.core) else { return false }
-        return token.core != token.lower && !context.isSentenceStart(i) || data.shortNames.contains(token.lower) || data.wordsSpokenTo.contains(token.lower)
-            || data.peopleOfAFamily.contains(token.lower) && !data.timeAdverbs.contains(token.lower) || !Lexicon.shared.isKnown(token.lower)
-    }
-
-    /// Token `i` is the first word of its line, or only a greeting, a name or a word like "so" stands in front of it.
-    private static func opensTheLine(_ i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let start = context.sentenceStart(of: i)
-        guard i > start, context.a[i - 1].trail.isEmpty else { return i >= start }
-        return (start..<i).allSatisfy { data.wordsBeforeTheSentenceProper.contains(context.word($0)) || data.greetings.contains(context.word($0)) }
-            || i == start + 1 && mayBeAName(start, context)
-    }
-
-    /// The word at token `i` stands where a question word belongs: "___ do I", "___ is the".
-    private static func opensAQuestion(at i: Int, _ context: Context) -> Bool {
-        guard i + 2 < context.a.count, context.a[i].trail.isEmpty, context.a[i + 1].trail.isEmpty,
-              i == 0 || context.isSentenceStart(i) || !context.a[i - 1].trail.isEmpty
-        else { return false }
-        return GrammarGuardData.verbsAQuestionStartsWith.contains(context.word(i + 1))
-            && GrammarGuardData.wordsASubjectStartsWith.contains(context.word(i + 2))
-    }
-
     // MARK: Contractions
-
-    /// Whether the word at token `i` may be read as `contraction` ("its" as "it's", "well" as
-    /// "we'll"). A form that is no word without its apostrophe ("dont", "thats") always may.
-    private static func contractionIsCalledFor(_ contraction: String, at i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let token = context.a[i]
-        let next = token.trail.isEmpty ? context.word(i + 1) : ""
-        switch contraction {
-        case "it's":
-            return itsReading(at: i, context) == .contraction
-        case "you're", "they're", "who's":
-            return standsBeforeWhatFollowsAContraction(i, context)
-        case "we're":
-            return context.opensAClause(i) && standsBeforeWhatFollowsAContraction(i, context) && !supposesSomething(at: i, context)
-        case "we'll", "he'll", "she'll", "i'll", "let's":
-            return context.opensAClause(i) && couldBeABaseVerb(next)
-        case "i'd", "we'd", "she'd":
-            return context.opensAClause(i)
-                && (couldBeABaseVerb(next) || ["like", "love", "rather", "better", "been", "never", "prefer"].contains(next))
-        default:
-            return !data.contractionsThatAreWords.contains(token.lower)
-        }
-    }
-
-    /// "Were the tickets to sell out, we would drive instead": formal for "if they were to". Not "were the
-    /// ones who would know", "were a bit late, sorry".
-    private static func supposesSomething(at i: Int, _ context: Context) -> Bool {
-        guard GrammarGuardData.articles.contains(context.word(i + 1)), context.a[i].trail.isEmpty else { return false }
-        let end = context.sentenceEnd(of: i)
-        guard i + 3 <= end else { return false }
-        // Typed small it is more often "we're": only "would" speaks against that ("were a small shop, we could use some help")
-        let isWritten = context.a[i].core.first?.isUppercase == true
-        if ((i + 3)...end).contains(where: {
-            (isWritten ? ["would", "could", "might", "should", "wouldn't", "couldn't"] : ["would", "wouldn't"]).contains(context.word($0))
-                && !["", "who", "that", "which", "and", "but", "or"].contains(context.wordBack($0))
-        }) { return true }
-        // "Were the tenant to leave": one noun, and what it would do. "Were the first to leave" has none.
-        return context.word(i + 3) == "to" && context.a[i + 1].trail.isEmpty && context.a[i + 2].trail.isEmpty && couldBeABaseVerb(context.word(i + 4))
-            && !["first", "last", "next", "only", "best", "ones", "one", "same"].contains(context.word(i + 2))
-    }
-
-    /// "your", "their", "its" where "you're", "they're", "it's" is meant: in front of a word that
-    /// cannot follow the possessive ("a", "not", "going"), or as the opening of a clause of two
-    /// words ("your welcome", "when your free", "I think its fine"): a possessive would have a
-    /// noun to follow and a verb after that.
-    private static func standsBeforeWhatFollowsAContraction(_ i: Int, _ context: Context) -> Bool {
-        guard context.a[i].trail.isEmpty, i + 1 < context.a.count else { return false }
-        let next = context.word(i + 1)
-        if GrammarGuardData.afterAContraction.contains(next) || isIngForm(next) { return true }
-        return context.opensAClause(i) && context.endsAClause(i + 1)
-    }
-
-    /// "your gonna be fine", "i think your right": "your" with no noun behind it and no other verb than the one
-    /// that is missing. Not "could your not do that", "are your going", which ask, nor "your never know" and
-    /// "if your like it", which have their verb: "you" is right there.
-    private static func youAreIsCalledFor(at i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard context.a[i].trail.isEmpty, i + 1 < context.a.count else { return false }
-        let next = context.word(i + 1), previous = context.wordBack(i)
-        if data.questionVerbs.contains(previous) || data.questionOrOrderVerbs.contains(previous) || data.modals.contains(previous) { return false }
-        // Not "i need your going forward"
-        if ["gonna", "going", "supposed"].contains(next) {
-            return !data.placeWords.contains(previous) && !["need", "want", "get", "got", "keep", "see", "saw", "to", "of", "about"].contains(previous)
-        }
-        guard context.opensAClause(i) || data.opensAClauseWithoutAVerb.contains(previous) || data.beforeAClauseWithYou.contains(previous) else { return false }
-        if next == "like" { return false }
-        let saysHow = { (word: String) in data.afterAContraction.contains(word) && word != "like" || data.saysHowAThingIs.contains(word) || isIngForm(word) }
-        if next == "about" { return context.word(i + 2) == "to" }
-        // "your always late", and "your always say that"
-        if data.beforeAVerb.contains(next) || ["all", "both", "probably", "definitely", "absolutely"].contains(next) {
-            return next == "not" || context.a[i + 1].trail.isEmpty && saysHow(context.word(i + 2)) && !data.plainVerbs.contains(context.word(i + 2))
-        }
-        return isIngForm(next) || data.afterAContraction.contains(next) || context.endsAClause(i + 1) && saysHow(next)
-    }
-
-    /// "youre" as "you're" or "your", "whos" as "who's" or "whose". The two that say whose something is
-    /// need a noun behind them ("i got youre message", "whos bag is this"), and the contractions have none:
-    /// not "you're mom called", nor "who's phone is ringing".
-    private static func mayBeMeant(_ proposed: String, by typed: String, at i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let next = context.a[i].trail.isEmpty ? context.word(i + 1) : ""
-        let saysHow = data.afterAContraction.contains(next) || data.saysHowAThingIs.contains(next) || saysHowSomebodyIs(next)
-        let doesSomething = itsNounDoesSomething(at: i, context)
-        switch (typed, proposed) {
-        case ("youre", "you're"):
-            // "if youre tired is it ok", "everything youre told is wrong"; and not "thanks for you're help", "it's not you're fault"
-            let previous = context.wordBack(i)
-            return saysHow || isIngForm(next) || isPastForm(next) || data.notANoun.contains(next)
-                || !doesSomething && !data.beforeANoun.contains(previous) && !data.beForms.contains(previous) && previous != "not"
-        case ("youre", "your"):
-            return !context.endsAClause(i) && !next.isEmpty && !data.notANoun.contains(next) && !data.afterAContraction.contains(next) && !isIngForm(next)
-                && !(saysHow && context.endsAClause(i + 1))
-        case ("whos", "who's"):
-            if next.isEmpty { return false }
-            if isIngForm(next) || data.placeWords.contains(next) || data.possessives.contains(next) || data.wordsASubjectStartsWith.contains(next) { return true }
-            return (saysHow || data.behindWhoIs.contains(next) || isComparative(next)) && !doesSomething
-        case ("whos", "whose"):
-            return !context.endsAClause(i) && !next.isEmpty && !data.notANoun.contains(next) && !data.afterThere.contains(next) && !data.placeWords.contains(next)
-                && !isIngForm(next) && (!saysHow && !data.behindWhoIs.contains(next) || doesSomething)
-        default:
-            return false
-        }
-    }
-
-    /// "youre car is ...", "youre mom called", "whos turn is it": the word behind token `i` has its verb.
-    private static func itsNounDoesSomething(at i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard i + 2 < context.a.count, context.a[i].trail.isEmpty, context.a[i + 1].trail.isEmpty else { return false }
-        let verb = context.word(i + 2)
-        return data.beForms.contains(verb) || data.modals.contains(verb) || isPastForm(verb)
-            || ["has", "does", "do", "did", "wants", "needs", "says"].contains(verb)
-    }
-
-    /// "hungry", "tired", "available": a word that says how somebody is has one in "ly" beside it. A few
-    /// words for people have too ("friendly", "brotherly").
-    private static func saysHowSomebodyIs(_ word: String) -> Bool {
-        guard word.count >= 3, isPlainWord(word), !GrammarGuardData.withLyAnotherWord.contains(word), !GrammarGuardData.peopleOfAFamily.contains(word),
-              !GrammarGuardData.notANoun.contains(word)
-        else { return false }
-        let adverb = word.hasSuffix("y") ? word.dropLast() + "ily" : word.hasSuffix("le") ? word.dropLast() + "y" : word + "ly"
-        return Lexicon.shared.inBothDictionaries(String(adverb))
-    }
-
-    /// The text with "it's" where "its" stands in front of a word that says whose something is
-    /// ("its his bike", "its ours"). Nothing belongs to "it" and to somebody else at once, so
-    /// there is no second reading. The 270M model does not make this repair: it leaves the
-    /// apostrophe out and exchanges "his" for "my" instead.
-    public static func withCertainApostrophes(_ text: String) -> String {
-        guard text.range(of: "its", options: .caseInsensitive) != nil else { return text }
-        let owners = GrammarGuardData.possessives.sorted().joined(separator: "|")
-        return text.replacingOccurrences(
-            of: "(?<![\\w'’./@#-])([Ii])ts(?=[ \\t]+(?:\(owners))(?![\\w'’@/-]|\\.\\w))",
-            with: "$1t's",
-            options: .regularExpression
-        )
-    }
 
     /// The text with the question word where only one can stand and the hand lay beside its keys ("hi,
     /// jgio do I turn this off" -> "how"). Letter by letter such a word looks like nothing, and a model
@@ -1787,305 +762,7 @@ public enum GrammarGuard {
         return text.replacingCharacters(in: place, with: meant[0])
     }
 
-    enum ItsReading { case contraction, possessive, cannotTell }
-
-    /// "its" and "it's": "it's" in front of "been", "a", "not" or an -ing form, and where it opens
-    /// a clause of two words ("its cold"); "its" in the middle of a clause ("wagged its tail").
-    /// "Its colour faded" could be either as far as this check can see.
-    static func itsReading(at i: Int, _ context: Context) -> ItsReading {
-        guard context.a[i].trail.isEmpty, i + 1 < context.a.count else { return .cannotTell }
-        let next = context.word(i + 1)
-        if GrammarGuardData.afterAContraction.contains(next) || isIngForm(next) { return .contraction }
-        // "its on the way", "its in the box": no noun for a possessive to belong to
-        if GrammarGuardData.placeWords.contains(next) { return .contraction }
-        // "its his bike", "its ours": nothing belongs to "it" and to somebody else at once
-        if GrammarGuardData.possessives.contains(next) { return .contraction }
-        // "its time to go", "its time we left", and not "its time has come"
-        if next == "time", context.a[i + 1].trail.isEmpty, context.opensAClause(i),
-           GrammarGuardData.afterItsTime.contains(context.word(i + 2))
-        {
-            return .contraction
-        }
-        if context.opensAClause(i) { return context.endsAClause(i + 1) ? .contraction : .cannotTell }
-        return .possessive
-    }
-
-    // MARK: Which word of a group
-
-    /// Whether the words around token `i` allow `proposed` in place of `typed`, both members of
-    /// one group of confused words. For most groups there is no test and the answer is yes.
-    private static func groupWordFits(typed: String, proposed: String, at i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let token = context.a[i]
-        let previous = context.wordBack(i)
-        let next = token.trail.isEmpty ? context.word(i + 1) : ""
-        let closesTheClause = context.endsAClause(i)
-        let contractionFollower = ["a", "an", "the", "not", "going", "gonna"].contains(next) || isIngForm(next)
-
-        switch proposed {
-        case "a", "an":
-            return !next.isEmpty && startsWithVowelSound(next) == (proposed == "an")
-        case "they're", "you're", "who's":
-            return standsBeforeWhatFollowsAContraction(i, context)
-        case "we're":
-            return context.opensAClause(i) && standsBeforeWhatFollowsAContraction(i, context)
-        case "their", "whose":
-            // A noun has to follow, and nothing that only follows "there" or "they're"
-            return !closesTheClause && !next.isEmpty && !data.afterThere.contains(next) && !contractionFollower
-        case "your":
-            // A noun has to follow: "thanks for you help", and not "for you and me"
-            if closesTheClause || next.isEmpty || contractionFollower { return false }
-            if typed == "you" { return !data.notANoun.contains(next) }
-            return !data.afterAContraction.contains(next)
-        case "there":
-            return closesTheClause || data.afterThere.contains(next)
-        case "than":
-            if comparesWithNothing(i, context) { return false }
-            // After a word that compares: "better than", "more useful than"
-            return (1...3).contains { k in
-                let word = context.wordBack(i, k)
-                return !word.isEmpty && (data.comparers.contains(word) || isComparative(word))
-            }
-        case "then":
-            return !data.comparers.contains(previous) && !isComparative(previous)
-        case "have":
-            // "you should of called", "I know I should of", and not "I would of course pay"
-            // (also when the model makes "might have chosen to change" of "might of course change")
-            return typed != "of" || next != "course" && data.haveCallers.contains(previous) && (closesTheClause || isInFrontOfWhatWasDone(i, context))
-        case "of":
-            if typed == "have" { return false }
-            // "turn it off before you leave": "of" has what it belongs to behind it
-            return !(typed == "off" && (closesTheClause || next.isEmpty || data.clauseOpeners.contains(next)
-                    || data.placeWords.contains(next) || ["before", "after", "now", "again", "today", "tonight"].contains(next)))
-        case "and":
-            // "an hour", "an apple" are right as they stand
-            return !(typed == "an" && !next.isEmpty && startsWithVowelSound(next) && !data.notANoun.contains(next))
-        case "these":
-            if lacksOnlyItsApostrophe(i + 1, context) { return false }
-            return isPluralLooking(next) || data.pluralQuantifiers.contains(next) || ["are", "were"].contains(next)
-        case "those":
-            if lacksOnlyItsApostrophe(i + 1, context) { return false }
-        case "this":
-            return !isPluralLooking(next) && !["are", "were"].contains(next)
-        case "too":
-            if closesTheClause || data.afterToo.contains(next) { return true }
-            // Not in front of a verb, a noun phrase or a plural: "to go", "to the shop", "two tickets"
-            return !data.notANoun.contains(next) && !data.plainVerbs.contains(next)
-                && !Inflection.irregularBases.contains(next) && !isPluralLooking(next)
-        case "to":
-            if closesTheClause || ["much", "many"].contains(next) { return false }
-            return !(typed == "two" && isPluralLooking(next))
-        case "two":
-            return isPluralLooking(next) || ["of", "more", "or"].contains(next)
-        case "four":
-            return false
-        case "our" where typed == "hour":
-            // "an hour ago", "half an hour", "the last hour"
-            return previous.isEmpty || !(data.determiners.contains(previous) || ["last", "next", "half", "per", "every"].contains(previous))
-        case "peace":
-            // "a piece of cake" and "peace of mind"
-            return next != "of" || context.word(i + 2) == "mind"
-        case "piece":
-            return next != "of" || context.word(i + 2) != "mind"
-        case "i", "he", "she", "we", "they":
-            // An object at the end of its clause stays one: "for you and me", "she told him"
-            if data.objectPronouns.contains(typed), closesTheClause || next.isEmpty { return false }
-        case "me", "him", "her", "us", "them":
-            if data.subjectPronouns.contains(typed), hasItsVerbBehindIt(i, typed: typed, context) { return false }
-        case "stationery":
-            // Paper and pens, a noun: not in front of another noun ("the stationary bus"),
-            // unless it is one that stationery comes with ("stationery shop")
-            if data.beForms.contains(previous) || data.beforeStationary.contains(previous) { return false }
-            return closesTheClause || next.isEmpty || data.notANoun.contains(next) || data.afterStationery.contains(next)
-        case "stationary":
-            // Standing still: said of something ("was stationary", "stood stationary"), or in
-            // front of it
-            if data.beForms.contains(previous) || data.beforeStationary.contains(previous) { return true }
-            return !closesTheClause && !next.isEmpty && !data.notANoun.contains(next) && !data.afterStationery.contains(next)
-        case "for":
-            return !(typed == "four" && isPluralLooking(next))
-        default:
-            break
-        }
-        // One of the two is a verb and the other is not: a verb does not follow "the", and where
-        // a verb stands ("I ... the answer", "please ... the terms") the other word is wrong.
-        let proposedIsVerb = data.verbOfAGroup.contains(proposed), typedIsVerb = data.verbOfAGroup.contains(typed)
-        if proposedIsVerb, !typedIsVerb {
-            // No verb behind "the", "of" or "were" ("we were here")
-            return !previous.isEmpty && !data.beforeANoun.contains(previous) && !data.beForms.contains(previous)
-        }
-        if typedIsVerb, !proposedIsVerb {
-            // The verb stands where a verb stands: behind "to", a helper verb or its subject
-            // ("the build passed last night", "all users lose their settings"). Behind "the"
-            // and one more word it is the verb only when the sentence goes on with what a verb
-            // takes: "the funny think is" has its verb after it.
-            if data.beforeAVerb.contains(previous) || lacksItsEnding(i, proposed, context) { return false }
-            guard subject(of: i, context) != nil else { return true }
-            return closesTheClause || next.isEmpty || data.beForms.contains(next) || data.modals.contains(next)
-                || ["and", "or", "but", "has", "have", "had", "does", "do", "did"].contains(next)
-        }
-        return true
-    }
-
-    /// "Is Thursday better then?", "it was cheaper then and we had more time", "if it gets worse then call me":
-    /// behind "then" stands nothing to compare with, so it is no "than".
-    private static func comparesWithNothing(_ i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard context.a[i].trail.isEmpty, i + 1 < context.a.count else { return true }
-        let next = context.word(i + 1), second = context.a[i + 1].trail.isEmpty ? context.word(i + 2) : ""
-        if ["and", "but", "so", "or", "because", "though", "although", "than", "too"].contains(next) || data.saidAside.contains(next) { return true }
-        // "If ... then": what is to be done, or what somebody can or will do. "I would rather walk then drive" is "than".
-        var k = i - 1
-        while k >= 0, context.a[k].trail.isEmpty, !["if", "when", "once", "unless"].contains(context.word(k)), k > context.sentenceStart(of: i) { k -= 1 }
-        guard k >= 0, context.a[k].trail.isEmpty, ["if", "when", "once", "unless"].contains(context.word(k)),
-              !(1...3).contains(where: { context.wordBack(i, $0) == "rather" })
-        else { return false }
-        if ["let's", "lets", "please", "don't", "just"].contains(next) || isAVerbForSure(next) { return true }
-        if data.wordsASubjectStartsWith.contains(next) {
-            // "If you are older then you pay more", and not "if it costs more then you think"
-            return data.modals.contains(second) || ["don't", "can't", "won't"].contains(second)
-                || isAVerbForSure(second) && !data.verbsOfTheMind.contains(second) && second != "have" && !context.endsAClause(i + 2)
-        }
-        return next.hasSuffix("'ll") || couldBeABaseVerb(next) && (data.wordsASubjectStartsWith.contains(second) || data.objectPronouns.contains(second))
-    }
-
-    /// "Should of called", "might of already left", "could of at least said so": behind "have" stands what was
-    /// done, directly or with a small word between. In "would of course", "of" belongs to the word behind it.
-    private static func isInFrontOfWhatWasDone(_ i: Int, _ context: Context) -> Bool {
-        var k = i + 1
-        if context.word(k) == "at", context.word(k + 1) == "least" {
-            k += 2
-        } else if GrammarGuardData.adverbsBetween.contains(context.word(k)) || context.word(k).hasSuffix("ly") || ["all", "both"].contains(context.word(k)) {
-            k += 1
-        }
-        // The word as typed, or what the proposal makes of it ("should of went" -> "should have gone")
-        return [context.word(k), context.partner[k].map { context.b[$0].lower } ?? ""].contains {
-            ["been", "agreed"].contains($0) || isPastForm($0) || Inflection.isParticiple($0) || Inflection.pastEqualsBase.contains($0)
-        }
-    }
-
-    /// A word that is the base form of a verb wherever it stands without an article: "go", "want".
-    private static func isAVerbForSure(_ word: String) -> Bool {
-        GrammarGuardData.plainVerbs.contains(word) || Inflection.irregularBases.contains(word) || GrammarGuardData.verbsOfTheMind.contains(word)
-    }
-
-    /// "When I ask he says no", "until I pay they keep the car": the pronoun has its own verb behind it, so it
-    /// is the one who does it, and nothing is done to it. Not "let they go", "give they the keys", "I saw she
-    /// at the market".
-    private static func hasItsVerbBehindIt(_ i: Int, typed: String, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard context.a[i].trail.isEmpty else { return false }
-        // "he never answers"
-        let k = data.adverbsBetween.contains(context.word(i + 1)) && context.a[i + 1].trail.isEmpty ? i + 2 : i + 1
-        let verb = context.word(k), previous = context.wordBack(i)
-        guard !verb.isEmpty else { return false }
-        if ["is", "are", "am", "was", "were", "has", "had", "does", "did"].contains(verb) || data.modals.contains(verb) || verb.hasSuffix("n't") { return true }
-
-        // "When I ask she changes the subject", and not "I met she parents": where the word may be a noun as
-        // well, a clause has to stand in front
-        let start = context.sentenceStart(of: i)
-        let isTheSecondClause = i - start >= 2 && (start..<(i - 1)).contains { j in
-            let word = context.word(j)
-            return data.opensTheClauseInFront.contains(word)
-                || ["time", "moment", "minute", "day"].contains(word) && data.subjectPronouns.contains(context.word(j + 1))
-                || word == "the" && (data.comparers.contains(context.word(j + 1)) || isComparative(context.word(j + 1)))
-        }
-        if typed == "he" || typed == "she" {
-            for form in Inflection.analyses(verb) where form.form == .s {
-                if isAVerbForSure(form.lemma) || isTheSecondClause && couldBeABaseVerb(form.lemma) { return true }
-            }
-        } else if !data.verbsThatHaveItDone.contains(previous) {
-            if isAVerbForSure(verb) { return true }
-            if isTheSecondClause, couldBeABaseVerb(verb), !data.hardlyEverAVerb.contains(verb), !data.verbsThatGive.contains(previous) { return true }
-        }
-        // "once I paid they shipped it", and not "we found he locked out"
-        return isPastForm(verb) && (isTheSecondClause || !data.verbsThatHaveItDone.contains(previous) && !data.verbsThatLeaveSomebodySo.contains(previous))
-    }
-
-    /// "I'm write to you" -> "right", "we're buy a house" -> "by", "it is write in Python" -> "right": directly
-    /// behind a form of "be" the verb has lost its ending, and the other word is right only where the clause
-    /// closes ("I think you are write"). "We are hear to help" and "the shop is buy the station" say where.
-    static func lacksItsEnding(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let typed = context.a[i].lower, be = context.wordBack(i)
-        guard ["accept", "hear", "write", "buy", "see", "meet", "wait", "wear", "lose", "affect", "advise", "steal", "breathe", "think"].contains(typed),
-              data.beForms.contains(be), context.a[i].trail.isEmpty, !context.endsAClause(i)
-        else { return false }
-        let next = context.word(i + 1)
-        let isSomebody = data.subjectPronouns.contains(context.wordBack(i, 2)) || ["i'm", "you're", "we're", "they're", "he's", "she's"].contains(be)
-        switch proposed {
-        case "here": return data.determiners.contains(next) || data.objectPronouns.contains(next) || ["you", "it", "about"].contains(next)
-        case "by", "where": return isSomebody
-        // "The screw is lose again"
-        case "loose": return isSomebody || data.determiners.contains(next)
-        // "You are write about the price", "the hotel is write next to it", and not "I'm write about my order", "it is write in Python"
-        case "right":
-            if ["next", "here", "there", "behind", "beside", "outside", "under", "above", "now", "after", "before", "across", "around", "near", "over"].contains(next) { return false }
-            return !isSomebody || next != "about" || ["am", "i'm"].contains(be)
-        default: return true
-        }
-    }
-
     // MARK: Forms of a word
-
-    private static func formIsCalledFor(
-        _ relation: Inflection.Relation, typed: String, proposed: String, at i: Int, _ context: Context
-    ) -> Bool {
-        let data = GrammarGuardData.self
-        // Nothing reaches across a mark: "Yes, did" is not "did" in front of the next word
-        let before = [context.wordBack(i, 1), context.wordBack(i, 2), context.wordBack(i, 3)]
-        let gapless = !before[0].isEmpty
-        // "Two days ago I have ordered a lamp": wrong as it is, and "had ordered" is as wrong
-        if proposed == "had", hasDoneItAtATimeThatIsOver(i, context) { return false }
-        switch relation {
-        case .agreement(let addsS, let lemma):
-            // "lets" is "let's" without its apostrophe far more often than a verb that needs changing
-            if data.apostropheLessContractions.contains(typed) { return false }
-            // cost -> costs would move the sentence from the past into the present
-            if addsS, Inflection.pastEqualsBase.contains(lemma) { return false }
-            return numberIsCalledFor(typed: typed, proposed: proposed, takesS: addsS, lemma: lemma, at: i, context)
-        case .sameTime:
-            // "has went" -> "gone" behind "have" or "be", "I seen it" -> "saw" without them
-            let behindAHelper = (1...3).contains { k in
-                let word = context.wordBack(i, k)
-                return data.participleCallers.contains(word) || data.beForms.contains(word)
-            }
-            if !behindAHelper, leavesOutItsHelper(i, typed: typed, context) { return false }
-            return Inflection.isParticiple(proposed) == behindAHelper
-        case .regularised:
-            return true
-        case .toBase:
-            guard gapless else { return false }
-            if data.baseFormCallers.contains(before[0]) { return true }
-            if isAskedByAHelper(i, proposed, context) { return true }
-            return data.baseFormCallers.contains(before[1])
-                && (data.adverbsBetween.contains(before[0]) || data.pluralSubjects.contains(before[0])
-                    || data.singularSubjects.contains(before[0]))
-        case .toPast:
-            return pastIsCalledFor(typed: typed, at: i, context)
-        case .toParticiple(let alsoPast):
-            // Directly after "have", or with one small adverb between: "have already eaten"
-            if gapless, data.participleCallers.contains(before[0]) { return true }
-            if gapless, data.participleCallers.contains(before[1]), data.adverbsBetween.contains(before[0]) { return true }
-            // "was suppose to" -> "was supposed to"
-            if gapless, data.beForms.contains(before[0]), context.word(i + 1) == "to" { return true }
-            if gapless, isWhatIsDoneToIt(i, typed: typed, context) { return true }
-            return alsoPast && pastIsCalledFor(typed: typed, at: i, context)
-        case .toIng:
-            guard gapless else { return false }
-            // "it's you're turn": the sentence has its verb, "you're" stands for "your"
-            if before[0] == "you're" || before[0] == "they're", data.beForms.contains(before[1]) { return false }
-            if data.beForms.contains(before[0]) || data.ingFormCallers.contains(before[0]) { return true }
-            // After "to" only in a few fixed phrases: "look forward to hearing", "am used to working"
-            guard before[0] == "to" else { return false }
-            if data.ingAfterTo.contains(before[1]) { return true }
-            return data.ingAfterBeTo.contains(before[1])
-                && (data.beForms.contains(before[2]) && (before[1] != "used" || isSomebody(before[2], in: context.wordBack(i, 4)))
-                    || ["get", "gets", "got", "getting"].contains(before[2])
-                    // "I'm not used to drive here"
-                    || !context.kinds.isEmpty && before[2] == "not" && isSomebody(context.wordBack(i, 4), in: context.wordBack(i, 5)))
-        }
-    }
 
     /// "I am used to working", and not "the barn is used to store hay": only somebody gets used to a thing.
     /// "They" may be the keys.
@@ -2093,324 +770,6 @@ public enum GrammarGuard {
         let data = GrammarGuardData.self
         return ["i'm", "you're", "we're", "he's", "she's"].contains(be) || data.subjectPronouns.contains(front) && front != "they"
             || data.peopleOfAFamily.contains(front) || ["kids", "children", "people", "everyone", "everybody", "parents"].contains(front)
-    }
-
-    /// "You done with the car", "anyone seen my keys", "we done here", "he gone yet": "have" or "are" was left out,
-    /// as people do when they ask. "You did with the car" says something else. Not "I done my homework", "look
-    /// what you done", "you done a great job", "you seen him yesterday".
-    private static func leavesOutItsHelper(_ i: Int, typed: String, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard !clauseSpeaksOfThePast(around: i, context) else { return false }
-        let next = context.a[i].trail.isEmpty ? context.word(i + 1) : ""
-        var k = context.indexBack(i, 1)
-        while k > 0, context.a[k - 1].trail.isEmpty, data.adverbsBetween.contains(context.word(k)) || ["guys", "all", "two", "both"].contains(context.word(k)) { k -= 1 }
-        guard k >= 0, context.a[k].trail.isEmpty else { return false }
-        let who = context.word(k), opens = opensTheLine(k, context)
-        if ["you", "y'all", "anyone", "anybody"].contains(who), opens {
-            return !(typed == "done" && ["a", "an", "good", "great", "well", "nothing"].contains(next))
-        }
-        if next == "yet" || (1...4).contains(where: { context.word(i + $0) == "yet" && context.endsAClause(i + $0) }) { return true }
-        // "The work done here is good": which work is told first, and the verb comes later
-        let last = context.clause(around: i).upperBound
-        if !data.subjectPronouns.contains(who), i < last, ((i + 1)...last).contains(where: { data.beForms.contains(context.word($0)) || data.modals.contains(context.word($0)) }) { return true }
-        guard typed == "done" || typed == "gone" else { return false }
-        // "Look what he done with the car"
-        let isAThing = (context.sentenceStart(of: i)..<i).contains { ["what", "whatever", "which", "how", "that"].contains(context.word($0)) }
-        if typed == "done", !isAThing, next == "with" || isIngForm(next) { return true }
-        return opens && data.beforeAVerb.contains(who) && (context.endsAClause(i) || ["here", "already", "now"].contains(next) && context.endsAClause(i + 1))
-    }
-
-    /// "Does the app saves its settings", "why did the price went up": the helper verb opened the question, its
-    /// subject stands between, and the verb goes back to its base form. Only for a measured model, and only
-    /// where no other verb follows: "did the boys lost at the fair turn up", "does the heart beats counter reset".
-    static func isAskedByAHelper(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard !context.kinds.isEmpty, couldBeABaseVerb(proposed) || isAVerbForSure(proposed), !context.a[i].lower.hasSuffix("ing") else { return false }
-        let isANoun = { (word: String) in
-            word.count >= 2 && !data.notANoun.contains(word) && !data.adverbsBetween.contains(word) && !word.hasSuffix("ly") && isPlainWord(word)
-        }
-        // "the app", "the new app", "Sarah", "people"
-        let noun = context.wordBack(i)
-        let words: Int
-        if data.singularSubjects.contains(noun) || data.pluralSubjects.contains(noun) {
-            words = 1
-        } else if !isANoun(noun) {
-            return false
-        } else if data.determiners.contains(context.wordBack(i, 2)) {
-            words = 2
-        } else if data.determiners.contains(context.wordBack(i, 3)), isANoun(context.wordBack(i, 2)) {
-            words = 3
-        } else if mayBeAName(i - 1, context) || isPluralLooking(noun) {
-            words = 1
-        } else {
-            return false
-        }
-        let helper = context.wordBack(i, words + 1), place = context.indexBack(i, words + 1)
-        guard helper != "to", data.baseFormCallers.contains(helper) else { return false }
-        // It opens the question itself, or a question word does ("what time did the bus left")
-        let start = context.sentenceStart(of: i)
-        var first = start
-        while first < place, data.wordsBeforeTheSentenceProper.contains(context.word(first)) { first += 1 }
-        let asks = data.questionWords.contains(context.word(first)) || place > 0 && data.questionWords.contains(context.word(place - 1))
-        // "Do the dishes left in the sink" is an order
-        let opens = first == place || !context.a[max(place - 1, 0)].trail.isEmpty
-        guard asks || opens && (helper != "do" || context.a[context.sentenceEnd(of: i)].trail.contains("?")) else { return false }
-        return !anotherVerbFollows(i, helper: helper, context)
-    }
-
-    /// Behind token `i` and in its clause stands a word that can only be the verb of the question.
-    private static func anotherVerbFollows(_ i: Int, helper: String, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let typed = context.a[i].lower, last = context.clause(around: i).upperBound
-        guard i < last else { return false }
-        let opensANounPhrase: Set<String> = ["in", "on", "at", "for", "from", "with", "by", "of", "under", "near", "between", "into", "as"]
-        // "the parcel sent on Monday", "the kids lost at the fair": what was done to it may be told first
-        let mayTellWhichOne = isPastForm(typed) && data.placeWords.contains(context.word(i + 1))
-        return ((i + 1)...last).contains { k in
-            let word = context.word(k), before = context.word(k - 1)
-            guard couldBeABaseVerb(word) || word.hasSuffix("ss") && Lexicon.shared.inDictionary(word + "ing"), !data.hardlyEverAVerb.contains(word),
-                  before != "to", !data.determiners.contains(before), !data.possessives.contains(before),
-                  !data.pluralQuantifiers.contains(before), !opensANounPhrase.contains(before)
-            else { return false }
-            if k == i + 1 {
-                // "did the team finished work early", and "will the test results change", "did the money raised help"
-                return typed.hasSuffix("s") ? helper != "does" : isAVerbForSure(word) || k == last && isPastForm(typed)
-            }
-            if isAVerbForSure(word) || mayTellWhichOne { return true }
-            // "the new house", "with fresh paint"
-            let two = context.word(k - 2)
-            return !data.notANoun.contains(before) && !(k - 2 > i && (data.determiners.contains(two) || opensANounPhrase.contains(two)))
-        }
-    }
-
-    /// "The house was build in 1920", "your order will be send tomorrow": directly behind a form of "be", with
-    /// the place, the time or the end of the clause behind it. Only for a measured model. Not "all he did was
-    /// complain", "the plan is move in June", "the shop is open on Sunday", "there will be rain in the afternoon".
-    private static func isWhatIsDoneToIt(_ i: Int, typed: String, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let be = context.wordBack(i)
-        guard !context.kinds.isEmpty, data.beForms.contains(be), !["there's", "what's", "who's"].contains(be), couldBeABaseVerb(typed),
-              !data.verbsThatSayHowItIs.contains(typed), !data.verbsWithoutAnObject.contains(typed)
-        else { return false }
-        let next = context.a[i].trail.isEmpty ? context.word(i + 1) : ""
-        if typed == "close", ["to", "by", "enough"].contains(next) { return false }
-        // "The door was lock, so we left", and not "surround, coding, and styled"
-        let goesOn = context.a[i].trail.contains(",") && !data.clauseOpeners.contains(context.word(i + 1)) && !data.wordsASubjectStartsWith.contains(context.word(i + 1))
-        guard context.endsAClause(i) && !goesOn || data.placeWords.contains(next) || data.timeAdverbs.contains(next) || data.weekdays.contains(next) || next.hasSuffix("ly")
-            || ["of", "to", "into", "as", "about", "during", "through", "without", "twice", "early", "late"].contains(next)
-            || ["this", "last", "next", "every"].contains(next) && (data.whenItIsDone.contains(context.word(i + 2)) || data.months.contains(context.word(i + 2)))
-        else { return false }
-        let start = context.sentenceStart(of: i)
-        return !(start..<i).contains { k in
-            let word = context.word(k)
-            return data.whatIsToBeDone.contains(word) || word == "there" || word == "all" && data.subjectPronouns.contains(context.word(k + 1))
-        }
-    }
-
-    private static func pastIsCalledFor(typed: String, at i: Int, _ context: Context) -> Bool {
-        if clauseSpeaksOfThePast(around: i, context) { return true }
-        // "the driver say he left it": a base form behind "the driver" is wrong as typed,
-        // whatever the time, and the clause goes on in the past. The model chose between
-        // "says" and "said"; nothing is moved into the past that was right in the present.
-        let previous = context.wordBack(i)
-        guard !previous.isEmpty, previous != "i", previous != "you", couldBeABaseVerb(typed), !typed.hasSuffix("s"),
-              subject(of: i, context) == .one
-        else { return false }
-        return context.clause(around: i).contains { k in
-            guard k > i, k <= i + 4, isPastForm(context.word(k)), let j = context.partner[k] else { return false }
-            return context.b[j].lower == context.word(k)
-        }
-    }
-
-    /// "Last week I have been in Berlin": a participle behind "have", and a time that is over. Not "yesterday I have a
-    /// meeting", and not "he has left when I got there".
-    private static func hasDoneItAtATimeThatIsOver(_ i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let k = data.adverbsBetween.contains(context.word(i + 1)) || context.word(i + 1) == "not" ? i + 2 : i + 1
-        guard k < context.a.count, isPastForm(context.word(k)) || Inflection.isParticiple(context.word(k)) || context.word(k) == "been" else { return false }
-        return context.clause(around: i).contains { n in
-            let word = context.word(n)
-            return word == "yesterday" || word == "ago" || word == "last" && data.timeNounsAfterLast.contains(context.word(n + 1))
-        }
-    }
-
-    enum Number { case one, many }
-
-    /// A change of number (show/shows, cat/cats, is/are) is kept only when a word next to it
-    /// calls for it: its subject, or the word that counts it.
-    private static func numberIsCalledFor(
-        typed: String, proposed: String, takesS: Bool, lemma: String, at i: Int, _ context: Context
-    ) -> Bool {
-        let data = GrammarGuardData.self
-        let previous = context.wordBack(i)
-        // "the loop ends when i is zero", "i never reaches 10"
-        let who = context.indexBack(i, data.adverbsBetween.contains(previous) ? 2 : 1)
-        if who >= 0, isAVariable(who, context) { return false }
-
-        // "be" goes with its subject, and with "I" in its own way
-        if lemma == "be" {
-            let subject = subject(of: i, context)
-            switch proposed {
-            // "my brother and I" are two
-            case "am": return previous == "i" && context.wordBack(i, 2) != "and"
-            case "is": return subject == .one && previous != "i" && previous != "you"
-            case "was": return subject == .one || previous == "i"
-            case "are", "were": return subject == .many && (previous != "i" || context.wordBack(i, 2) == "and") && !saysThatTheseAreOneThing(i, context)
-            default: return false
-            }
-        }
-
-        // The base form after "did" or "can", with the subject between in a question:
-        // "does he likes" -> "like". After "to" only a word that is a verb and nothing else:
-        // "to shows" is "to show", "listen to songs" stays.
-        if !takesS {
-            let helpers = data.baseFormCallers.subtracting(["to"])
-            let second = context.wordBack(i, 2)
-            if helpers.contains(previous) { return true }
-            if helpers.contains(second), data.pluralSubjects.contains(previous) || data.singularSubjects.contains(previous) { return true }
-            if previous == "to", data.plainVerbs.contains(proposed) || Inflection.irregularBases.contains(proposed) { return true }
-            if isAskedByAHelper(i, proposed, context) { return true }
-        } else if isAWishOrAQuestion(i, typed: typed, context) || takesNoS(i, proposed, context) || asksWithoutItsHelper(i, context) {
-            return false
-        }
-        // "she has a good idea": the thing, and no verb of "a good" that would take an -s. A measured model may
-        // also take one off that has a word between ("a new phones")
-        if isTheOneThing(i, context) {
-            if takesS { return false }
-            if !context.kinds.isEmpty, endsItsPhrase(i, context) { return true }
-        }
-        // "these is my last bottle": one thing as well. Not "the trouble is my brother need help"
-        if takesS, (1...2).contains(where: {
-            data.determiners.contains(context.wordBack(i, $0)) && ["is", "was"].contains(context.wordBack(i, $0 + 1)) && ["these", "those", "this", "that", "it"].contains(context.wordBack(i, $0 + 2))
-        }) { return false }
-        // As a verb: what its subject is
-        if let subject = subject(of: i, context) {
-            return (subject == .one) == takesS
-        }
-        // "twenty percent", "two dozen", "five thousand" take no plural
-        if takesS, data.countedWithoutPlural.contains(typed) { return false }
-        // As a noun: the verb behind it ("the reports is" -> "report"), when the proposal leaves
-        // that verb alone
-        if context.a[i].trail.isEmpty, let j = context.partner[i + 1], context.b[j].lower == context.word(i + 1) {
-            let verb = context.word(i + 1)
-            if ["is", "was", "has", "does", "isn't", "wasn't", "doesn't", "hasn't"].contains(verb) { return !takesS }
-            if ["are", "were", "have", "aren't", "weren't"].contains(verb) { return takesS }
-        }
-        // ...or the helper verb in front of its article ("does the shops close" -> "shop")
-        if data.determiners.contains(previous), !data.singularDeterminers.contains(previous) {
-            let helper = context.wordBack(i, 2)
-            if ["does", "is", "was", "has", "doesn't"].contains(helper) { return !takesS }
-        }
-        // As a noun: what counts it, directly in front or with one word between ("two big dog")
-        for k in 1...2 {
-            let at = context.indexBack(i, k)
-            let counter = context.wordBack(i, k)
-            guard at >= 0, !counter.isEmpty else { break }
-            let isNumberAboveOne = context.a[at].core.allSatisfy(\.isNumber) && (Int(context.a[at].core) ?? 0) > 1
-            if data.pluralQuantifiers.contains(counter) || isNumberAboveOne { return takesS }
-            // "Check this numbers", "I like that shoes": the plural is what was meant, and "this" is wrong
-            if counter == "this" || counter == "that" { return false }
-            if data.singularDeterminers.contains(counter) { return !takesS }
-            // Only an adjective may stand between: not a verb, not a noun of its own ("every
-            // children needs": what is wrong there is the noun)
-            if k == 1, data.notANoun.contains(counter) || isPluralLooking(counter) { break }
-        }
-        return false
-    }
-
-    /// "Anyone want coffee", "hey anybody know a good dentist": a question with its "does" left out. "Everyone
-    /// have a great day", "everybody have fun": a wish. "Everyone have their own key" is neither.
-    private static func isAWishOrAQuestion(_ i: Int, typed: String, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let k = context.indexBack(i, data.adverbsBetween.contains(context.wordBack(i)) || context.wordBack(i) == "please" ? 2 : 1)
-        guard k >= 0, context.a[k].trail.isEmpty, !typed.hasSuffix("n't"), opensTheLine(k, context) else { return false }
-        switch context.word(k) {
-        case "anyone", "anybody": return true
-        case "everyone", "everybody": return typed == "have" && context.a[i].trail.isEmpty && ["a", "an", "fun"].contains(context.word(i + 1))
-        default: return false
-        }
-    }
-
-    /// "These is a nice place", "these is the wrong branch": what stands behind the verb is one thing, so "these"
-    /// is what is wrong. Not "these is my friends", "these is a few of the photos".
-    private static func saysThatTheseAreOneThing(_ i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard ["these", "those"].contains(context.wordBack(i)), context.a[i].trail.isEmpty, data.determiners.contains(context.word(i + 1)) else { return false }
-        for k in (i + 2)..<(i + 6) {
-            let word = context.word(k)
-            if ["few", "lot", "couple", "bunch", "and", "or"].contains(word) || isPluralLooking(word) { return false }
-            // "my clothes", "the jeans"
-            if word.hasSuffix("s"), !word.hasSuffix("ss"), word.count > 3 { return false }
-            if word.isEmpty || !context.a[k].trail.isEmpty || data.notANoun.contains(word) || data.placeWords.contains(word) { break }
-        }
-        return true
-    }
-
-    /// "This weeks numbers look good", "that guys dog", "this guys an idiot": the plural behind "this" and "that" has
-    /// its noun or its "is" behind it, so an apostrophe is missing and "this" is right.
-    static func lacksOnlyItsApostrophe(_ i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard i + 1 < context.a.count, context.a[i].trail.isEmpty, context.word(i).hasSuffix("s"), isPluralLooking(context.word(i)) else { return false }
-        let next = context.word(i + 1)
-        if ["a", "an"].contains(next) || isIngForm(next) { return true }
-        // "This months rent is due", "that guys dog bit me": both could be verbs, and the verb of the sentence stands behind
-        // them. Not "this files need to be checked"
-        let isATime = data.timeNounsAfterLast.contains(String(context.word(i).dropLast()))
-        let behind = context.word(data.adverbsBetween.contains(context.word(i + 2)) ? i + 3 : i + 2)
-        let itsVerbStandsBehind = data.beForms.contains(behind) || ["has", "does", "did"].contains(behind) || isPastForm(behind)
-        if couldBeABaseVerb(next), !data.notANoun.contains(next), !data.adverbsBetween.contains(next), !data.modals.contains(next), !isAVerbForSure(next), isATime || itsVerbStandsBehind { return true }
-        // "These shoes look nice", "these files need work", "these kids over there"
-        return next.count >= 3 && isPlainWord(next) && !data.notANoun.contains(next) && !data.placeWords.contains(next) && !data.timeAdverbs.contains(next)
-            && !data.clauseOpeners.contains(next) && !data.beForms.contains(next) && !data.modals.contains(next) && !data.adverbsBetween.contains(next)
-            && !data.subjectPronouns.contains(next) && !data.objectPronouns.contains(next) && !next.hasSuffix("ly") && !next.contains("'")
-            && !data.numberWords.contains(next) && !data.pluralQuantifiers.contains(next)
-            && !isPastForm(next) && (!couldBeABaseVerb(next) || isPluralLooking(next))
-    }
-
-    /// "How does this function work" is not "works", also where a word is taken out that the check keeps; and
-    /// "where she work?" lacks its "does".
-    static func takesNoS(_ i: Int, _ proposed: String, _ context: Context) -> Bool {
-        proposed == context.a[i].lower + "s" && (isAskedByAHelper(i, context.a[i].lower, context) || asksWithoutItsHelper(i, context))
-    }
-
-    /// "What he need to bring?": what is missing is "does", and "What he needs to bring?" is no better.
-    private static func asksWithoutItsHelper(_ i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard context.a[context.sentenceEnd(of: i)].trail.contains("?") else { return false }
-        var first = context.sentenceStart(of: i)
-        while first < i, data.wordsBeforeTheSentenceProper.contains(context.word(first)) || data.greetings.contains(context.word(first)) { first += 1 }
-        guard ["what", "where", "when", "why", "how"].contains(context.word(first)), context.a[first].trail.isEmpty else { return false }
-        // "What he need", "what this function return", "where the bus stop"
-        let subject = (first + 1)..<i
-        if subject.count == 1 { return data.singularSubjects.contains(context.word(first + 1)) || mayBeAName(first + 1, context) }
-        return (2...3).contains(subject.count) && data.determiners.contains(context.word(first + 1))
-            && !subject.contains { data.beForms.contains(context.word($0)) || data.modals.contains(context.word($0)) || data.baseFormCallers.contains(context.word($0)) }
-    }
-
-    /// "This is a good idea", "I need to buy a new phone": with "a" in front of it, or in front of its adjective,
-    /// and the verb in front of that, the word is a thing. In "a dog bark at night" and "I think a dog bark" it
-    /// is the verb.
-    private static func isTheOneThing(_ i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        guard let back = [1, 2].first(where: { ["a", "an"].contains(context.wordBack(i, $0)) }), back == 1 || !data.notANoun.contains(context.wordBack(i)) else { return false }
-        let article = context.indexBack(i, back), clause = context.clause(around: article)
-        guard article > clause.lowerBound,
-              !Inflection.analyses(context.word(article - 1)).contains(where: { data.leadIns.contains($0.lemma) })
-        else { return false }
-        return (clause.lowerBound..<article).contains { k in
-            let word = context.word(k), before = k > clause.lowerBound ? context.word(k - 1) : ""
-            if data.beForms.contains(word) || data.modals.contains(word) || ["has", "have", "had", "do", "does", "did"].contains(word) || isPastForm(word) { return true }
-            // "during the show", "at work"
-            guard !data.determiners.contains(before), !data.placeWords.contains(before) else { return false }
-            return isAVerbForSure(word) || data.beforeAVerb.contains(before) && couldBeABaseVerb(word)
-                || Inflection.analyses(word).contains { $0.form == .s && (isAVerbForSure($0.lemma) || k == article - 1 && couldBeABaseVerb($0.lemma)) }
-        }
-    }
-
-    /// Behind token `i` its phrase is over: "a new phones for my son", and not "a new sales office".
-    private static func endsItsPhrase(_ i: Int, _ context: Context) -> Bool {
-        let next = context.word(i + 1), data = GrammarGuardData.self
-        return context.endsAClause(i) || data.notANoun.contains(next) || data.placeWords.contains(next) || data.timeAdverbs.contains(next)
     }
 
     /// The letter i of a program and not the word I: "the loop ends when i is zero", "for i in", "npm i". Written
@@ -2435,95 +794,6 @@ public enum GrammarGuard {
               Inflection.analyses(verb).contains(where: { $0.form == .s && couldBeABaseVerb($0.lemma) && !data.verbsOfTheMind.contains($0.lemma) })
         else { return false }
         return (context.sentenceStart(of: i)...context.sentenceEnd(of: i)).contains { data.wordsAboutACounter.contains(context.a[$0].lower) }
-    }
-
-    /// The number of the subject of the verb at token `i`, read from the words next to it. Nil
-    /// when nothing next to the verb says.
-    private static func subject(of i: Int, _ context: Context) -> Number? {
-        let data = GrammarGuardData.self
-        let a = context.a
-        let start = context.sentenceStart(of: i)
-
-        // "there is two" -> "are", "there are a" -> "is": the subject comes after
-        if i > start, context.word(i - 1) == "there" || context.word(i - 1) == "here", a[i].trail.isEmpty {
-            let next = context.word(i + 1)
-            if data.pluralQuantifiers.contains(next) { return .many }
-            if ["a", "an", "one", "no", "another"].contains(next) { return .one }
-            return nil
-        }
-        // A question: "is the reports ready", "where is my keys", "what time does the shops close".
-        // The subject stands behind the helper verb.
-        let helper = ["is", "are", "was", "were", "do", "does", "don't", "doesn't", "has", "have"].contains(context.word(i))
-        let opensAQuestion = i == start || data.questionWords.contains(context.word(start))
-        if helper, opensAQuestion, a[i].trail.isEmpty, !data.pluralSubjects.contains(context.wordBack(i)),
-           !data.singularSubjects.contains(context.wordBack(i))
-        {
-            let next = context.word(i + 1)
-            if data.singularSubjects.contains(next), next != "this", next != "that" { return .one }
-            if data.pluralSubjects.contains(next) { return .many }
-            // "the shops", "my new keys"
-            if data.determiners.contains(next), i + 2 < a.count, a[i + 1].trail.isEmpty {
-                let noun = isPluralLooking(context.word(i + 2)) || a[i + 2].trail.isEmpty && isPluralLooking(context.word(i + 3))
-                if noun { return .many }
-                if i == start { return nil }
-            }
-            if i == start { return nil }
-        }
-
-        var k = context.indexBack(i, 1)
-        if k > start, a[k].trail.isEmpty, data.adverbsBetween.contains(context.wordNow(k)) { k = context.indexBack(k, 1) }
-        guard k >= start, a[k].trail.isEmpty else { return nil }
-        let word = context.wordNow(k)
-        let oneBack = context.indexBack(k, 1), twoBack = context.indexBack(k, 2)
-        // "my brother and I are"
-        if oneBack >= start, context.word(oneBack) == "and" { return .many }
-        // "one of them doesn't", "each of us has"
-        if oneBack > start, context.word(oneBack) == "of", ["them", "us", "you", "these", "those"].contains(word),
-           ["each", "one", "either", "neither"].contains(context.word(context.indexBack(oneBack, 1)))
-        {
-            return .one
-        }
-        if data.pluralSubjects.contains(word) { return .many }
-        if data.singularSubjects.contains(word) {
-            // "this" and "that" point at a noun as often as they are the subject
-            return word == "this" || word == "that" ? nil : .one
-        }
-        if isPluralLooking(word) {
-            // "how long it takes depends": a word in -s behind "it" is a verb, not what the
-            // next verb is said of
-            if oneBack >= start, ["it", "he", "she", "who", "which", "what", "that", "this", "one", "nobody",
-                                  "everyone", "everybody", "someone", "somebody"].contains(context.wordNow(oneBack)) {
-                return nil
-            }
-            // "each of the managers has", "one of the reports is"
-            for back in stride(from: k - 1, through: max(start, k - 4), by: -1) where context.word(back) == "of" {
-                if ["each", "one", "either", "neither"].contains(context.word(back - 1)) { return .one }
-            }
-            // "every children": the noun is what is wrong, not the verb
-            if oneBack >= start, data.singularDeterminers.contains(context.wordNow(oneBack)) { return nil }
-            return .many
-        }
-        // A name inside the sentence
-        if a[k].core.first?.isUppercase == true, k > start, isPlainWord(a[k].core) { return .one }
-        // A noun with its article: "the system shows", "their internal schedule shows"
-        guard word.count >= 3, isPlainWord(a[k].core), !data.notANoun.contains(word), !word.hasSuffix("s") else { return nil }
-        let isArticle: (String) -> Bool = { data.determiners.contains($0) && !["no", "some", "any", "quite", "awful", "whole", "these", "those"].contains($0) }
-        if oneBack >= start, isArticle(context.wordNow(oneBack)) { return .one }
-        if twoBack >= start, isArticle(context.wordNow(twoBack)), !data.notANoun.contains(context.wordNow(oneBack)) { return .one }
-        return nil
-    }
-
-    /// A plural: ends in "s" and the dictionary knows the word without it, or one of the few
-    /// plurals without "s".
-    static func isPluralLooking(_ word: String) -> Bool {
-        if GrammarGuardData.irregularPlurals[word] != nil { return true }
-        guard word.count >= 4, word.hasSuffix("s"), !word.hasSuffix("ss"), !GrammarGuardData.notAnSForm.contains(word),
-              isPlainWord(word)
-        else { return false }
-        var stems = [String(word.dropLast())]
-        if word.hasSuffix("ies") { stems.append(String(word.dropLast(3)) + "y") }
-        if word.hasSuffix("es") { stems.append(String(word.dropLast(2))) }
-        return stems.contains { $0.count >= 3 && Lexicon.shared.inDictionary($0) } && Lexicon.shared.inDictionary(word)
     }
 
     /// The -ing form of a verb: "going", "raining". Not "thing", "bring" or "morning".
@@ -2566,92 +836,7 @@ public enum GrammarGuard {
         }
     }
 
-    /// A verb is moved into the past only when its own clause names a past time (yesterday, an
-    /// hour ago, last week), or when it follows a clause in the past: joined to it by "and" with
-    /// the same subject ("went to the shop and buy"), or in a clause that opens with "when",
-    /// "until", "after" ("was at the park when it start raining"). A "was" anywhere else in the
-    /// sentence does not do: "I was told that you want the blue one" stays as it is.
-    private static func clauseSpeaksOfThePast(around i: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let clause = context.clause(around: i)
-        // The clause speaks of now
-        for k in clause where k != i && data.presentWords.contains(context.word(k)) { return false }
-        // A past time in the clause itself
-        for k in clause where k != i {
-            let word = context.word(k)
-            if word == "yesterday" || word == "ago" { return true }
-            if word == "last", data.timeNounsAfterLast.contains(context.word(k + 1)) { return true }
-        }
-        // A verb in the past in the clause in front, which the proposal leaves in the past
-        func standsInThePast(_ range: ClosedRange<Int>) -> Bool {
-            range.contains { k in
-                guard isPastForm(context.word(k)) else { return false }
-                guard let j = context.partner[k] else { return false }
-                return isPastForm(context.b[j].lower)
-            }
-        }
-        let opener = clause.lowerBound
-        guard opener > context.sentenceStart(of: i) else { return false }
-        let before = context.clause(around: opener - 1)
-        let openingWord = context.word(opener)
-        // "... and buy", "... and then buy": the verb right behind "and", so the subject is the same
-        if openingWord == "and", i == opener + 1 || (i == opener + 2 && ["then", "also", "just"].contains(context.word(opener + 1))) {
-            return standsInThePast(before)
-        }
-        // "... when it start raining"
-        if data.pastCarriers.contains(openingWord), i <= opener + 3 { return standsInThePast(before) }
-        return false
-    }
-
-    static func startsWithVowelSound(_ word: String) -> Bool {
-        for silentH in ["hour", "honest", "honor", "honour", "heir"] where word.hasPrefix(silentH) { return true }
-        for consonantSound in ["uni", "use", "usu", "util", "eu", "one", "once", "ubi"] where word.hasPrefix(consonantSound) {
-            return false
-        }
-        return word.first.map { "aeiou".contains($0) } ?? false
-    }
-
     // MARK: Words joined, split, removed, added
-
-    private static func joinIsARepair(_ i: Int, _ j: Int, _ context: Context) -> Reason {
-        let first = context.a[i], second = context.a[i + 1], to = context.b[j]
-        if context.isProtected(first) || context.isProtected(second) || isACompanyInTwoWords(i, becoming: to.lower, context) { return .protected }
-        guard isPlainWord(to.core), !to.lower.contains("-"), first.trail.isEmpty, second.lead.isEmpty,
-              to.lead == first.lead, Lexicon.shared.isKnown(to.lower)
-        else { return .notAWord }
-        let joined = first.lower + second.lower
-        let bothAreWords = Lexicon.shared.isKnown(first.lower) && Lexicon.shared.isKnown(second.lower)
-        if joined == to.lower {
-            // "a part", "a way", "a head" are good English as two words
-            if bothAreWords, GrammarGuardData.articles.contains(first.lower) { return .differentWord }
-            return .joined
-        }
-        // One slip more than the space: "tom orow" -> "tomorrow". Between two real words only
-        // where one of them is confused with the longer word anyway: "in eternal" -> "internal".
-        guard to.lower.count >= 6, !Lexicon.shared.isKnown(joined),
-              Slip.cost(typed: joined, meant: to.lower) <= Slip.oneSlip
-        else { return .differentWord }
-        let partners = GrammarGuardData.confusablePartners[to.lower] ?? []
-        if bothAreWords, !partners.contains(first.lower), !partners.contains(second.lower) { return .differentWord }
-        return .joined
-    }
-
-    /// One word becomes two only from the list of words that are often typed as one
-    /// ("everytime", "alot"). Any other word the dictionary does not know may be a host name, a
-    /// user name or a code, however well it reads as two words ("buildbox", "webadmin").
-    private static func splitIsARepair(_ i: Int, _ j: Int, _ context: Context) -> Reason {
-        let from = context.a[i], first = context.b[j], second = context.b[j + 1]
-        if context.isProtected(from) || losesItsCompany(i, becoming: [first.lower, second.lower], context) { return .protected }
-        guard first.trail.isEmpty, second.lead.isEmpty,
-              GrammarGuardData.writtenAsOne[from.lower] == [first.lower, second.lower],
-              !Lexicon.shared.isKnown(from.lower)
-        else {
-            // "ofline" is "offline" and not "of line"
-            if GrammarGuardData.settledSpellings[from.lower] != nil { return .closerWordExists }
-            return spaceIsMissing(i, j, context) ? .split : .differentWord
-        }
-        return .split
-    }
 
     /// The reason a word may be removed, or nil when it may not.
     static func removalIsCalledFor(_ i: Int, _ context: Context) -> Reason? {
@@ -2669,7 +854,7 @@ public enum GrammarGuard {
         let isTwiceWithTheOneBehind = next.map { $0.lower == word && token.trail.isEmpty && $0.lead.isEmpty } ?? false
         if token.lead.isEmpty && token.trail.isEmpty,
            isTwiceWithTheOneInFront && context.partner[i - 1] != nil || isTwiceWithTheOneBehind && context.partner[i + 1] != nil {
-            if data.wordsDoubledByMistake.contains(word) || standsTwiceByMistake(from: isTwiceWithTheOneInFront ? i - 1 : i, context) { return .doubledWord }
+            if data.wordsDoubledByMistake.contains(word) { return .doubledWord }
         }
         guard let next, token.trail.isEmpty, next.lead.isEmpty else { return nil }
         // "the there", "a my"
@@ -2693,53 +878,6 @@ public enum GrammarGuard {
                 candidates.append(String(stem.dropLast()))
             }
             if candidates.contains(where: { $0.count >= 3 && Lexicon.shared.inDictionary($0) }) { return true }
-        }
-        return false
-    }
-
-    private static func isSuperlative(_ word: String) -> Bool {
-        if ["best", "worst"].contains(word) { return true }
-        return word.hasSuffix("est") && word.count >= 6 && isComparative(word)
-    }
-
-    private static func additionIsCalledFor(_ j: Int, before: Int, _ context: Context) -> Bool {
-        let data = GrammarGuardData.self
-        let token = context.b[j]
-        guard token.lead.isEmpty, token.trail.isEmpty, isPlainWord(token.core) else { return false }
-        let word = token.lower
-        if context.removedWords.contains(word) { return false }
-        // The word in front as it will stand in the offered text: a repair counts ("me going"
-        // -> "I am going")
-        let previous = context.wordNow(context.indexBack(before, 1))
-        // ...and the word behind it as well ("she wokring" -> "she is working")
-        let next = context.wordNow(before)
-        guard !next.isEmpty else { return false }
-        if before > 0, !context.a[before - 1].trail.isEmpty { return false }
-        // Never a word next to a code
-        if before < context.a.count, !context.a[before].lead.isEmpty || context.isProtected(context.a[before]) { return false }
-        if before > 0, context.isProtected(context.a[before - 1]) { return false }
-
-        if data.articles.contains(word) {
-            if data.determiners.contains(previous) { return false }
-            // An article in front of a word that is never written without one
-            if data.articleCalledFor[next] == word { return true }
-            // "she is best student" -> "the best student": "the" between "be" and a superlative
-            // that a noun follows
-            if word == "the", data.beForms.contains(previous), isSuperlative(next),
-               before + 1 < context.a.count, context.a[before].trail.isEmpty
-            {
-                let after = context.wordNow(before + 1)
-                return after.count >= 3 && !data.notANoun.contains(after) && Lexicon.shared.inDictionary(after)
-            }
-            return false
-        }
-        // "she going" -> "she is going": the pronoun opens the clause, and an -ing form follows
-        if let forms = data.beAfterPronoun[previous], forms.contains(word) {
-            return isIngForm(next) && context.opensAClause(before - 1)
-        }
-        // "want go" -> "want to go": only in front of a verb that is not a noun as well
-        if word == "to", data.toInfinitiveCallers.contains(previous) {
-            return data.plainVerbs.contains(next)
         }
         return false
     }
@@ -2949,8 +1087,6 @@ enum Inflection {
         case toIng
     }
 
-    static let pastEqualsBase: Set<String> = Set(GrammarGuardData.irregularVerbs.filter { $0.base == $0.past }.map(\.base))
-
     private static let irregular: [String: [(lemma: String, form: Form)]] = {
         var table: [String: [(lemma: String, form: Form)]] = [:]
         for verb in GrammarGuardData.irregularVerbs {
@@ -3006,13 +1142,6 @@ enum Inflection {
             if base.hasSuffix("y") { found.append((String(base.dropLast()) + "ie", .ing)) }
         }
         return found
-    }
-
-    /// The changes of form that lead from `typed` to `proposed`. Empty when they are not forms of
-    /// one word. Negations keep their "n't": "don't" and "doesn't" are compared as "do" and "does".
-    /// "gone", "seen", "come": a form that stands behind "have" and is not the simple past.
-    static func isParticiple(_ word: String) -> Bool {
-        analyses(word).contains { $0.form == .participle }
     }
 
     static func relations(from typed: String, to proposed: String) -> [Relation] {
@@ -3145,6 +1274,21 @@ final class Lexicon: @unchecked Sendable {
         meterLock.unlock()
     }
 
+    /// Forgets what was remembered, so that a measurement starts from nothing.
+    func forgetEverything() {
+        lock.lock()
+        known.removeAll()
+        suggested.removeAll()
+        corrected.removeAll()
+        questions = 0
+        suggestionLists = 0
+        nanoseconds = 0
+        lock.unlock()
+        meterLock.lock()
+        mostInsideAtOnce = 0
+        meterLock.unlock()
+    }
+
     /// The spell checker knows the word, in American or in British spelling. (American is the
     /// dictionary the typo fixer asks as well, so it is loaded already.)
     func inDictionary(_ word: String) -> Bool {
@@ -3213,39 +1357,6 @@ final class Lexicon: @unchecked Sendable {
         if suggested.count > 1000 { suggested.removeAll() }
         suggested[word] = result
         return result
-    }
-
-    /// True when the spell checker would correct the word by itself, as it does while one types:
-    /// it takes the word for a slip, not for a word it merely does not know.
-    func hasACorrection(for word: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        if let cached = corrected[word] { return cached }
-        let range = NSRange(location: 0, length: (word as NSString).length)
-        enterSpellChecker()
-        let correction = NSSpellChecker.shared.correction(
-            forWordRange: range, in: word, language: "en_US", inSpellDocumentWithTag: documentTag
-        )
-        leaveSpellChecker()
-        suggestionLists += 1
-        if corrected.count > 1000 { corrected.removeAll() }
-        corrected[word] = correction != nil
-        return correction != nil
-    }
-
-    /// Forgets what was remembered, so that a measurement starts from nothing.
-    func forgetEverything() {
-        lock.lock()
-        known.removeAll()
-        suggested.removeAll()
-        corrected.removeAll()
-        questions = 0
-        suggestionLists = 0
-        nanoseconds = 0
-        lock.unlock()
-        meterLock.lock()
-        mostInsideAtOnce = 0
-        meterLock.unlock()
     }
 
     private func check(_ word: String, language: String) -> Bool {

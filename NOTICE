@@ -17,24 +17,27 @@ Qwen3 model weights
 -------------------
 WriteRight.dmg bundles `writeright-qwen3-0.6b-v2.gguf`.
 WriteRight-Lite.dmg bundles no model. On request it downloads the same file,
-from the release `model-reader-2` of the WriteRight repository,
-and both apps download `writeright-qwen3-1.7b-gec-Q4_K_M.gguf`, from
-the release `model-reader-1`. (Version 1.3.7 bundled that one, and downloaded
-`writeright-qwen3-0.6b-gec-Q4_K_M.gguf` from there. A copy can still hold it.)
+from the release `model-reader-2` of the WriteRight repository.
 
-  THESE FILES HAVE BEEN MODIFIED. They are not the original models. They are
-  versions of `Qwen/Qwen3-0.6B` (https://huggingface.co/Qwen/Qwen3-0.6B) and
-  `Qwen/Qwen3-1.7B` (https://huggingface.co/Qwen/Qwen3-1.7B) that the
+  THIS FILE HAS BEEN MODIFIED. It is not the original model. It is a version
+  of `Qwen/Qwen3-0.6B` (https://huggingface.co/Qwen/Qwen3-0.6B) that the
   WriteRight author trained further for correcting English and converted to
-  quantized GGUF format. Of `writeright-qwen3-0.6b-v2.gguf` the vocabulary was
-  cut as well, from 151,936 entries to 48,000.
+  quantized GGUF format. The vocabulary was cut as well, from 151,936 entries
+  to 48,000.
+
+The release `model-reader-1` of that repository still holds the files that
+versions 1.3.7 to 1.3.9 downloaded, `writeright-qwen3-1.7b-gec-Q4_K_M.gguf`
+and `writeright-qwen3-0.6b-gec-Q4_K_M.gguf`. They are MODIFIED versions of
+`Qwen/Qwen3-1.7B` (https://huggingface.co/Qwen/Qwen3-1.7B) and of the model
+above, made in the same way and under the same licence. Later versions do not
+use them.
 
 Copyright 2024 Alibaba Cloud.
 Licensed under the Apache License, Version 2.0. Full text:
 licenses/QWEN3_LICENSE.txt. The originals come without a NOTICE file.
 WriteRight is not affiliated with, sponsored by, or endorsed by Alibaba Cloud.
 
-What they were trained on (MODEL.md says how much of each):
+What they were trained on (MODEL.md says how much of each is in the one of now):
 
   - Contains information from WildChat-4.8M (Allen Institute for AI,
     https://huggingface.co/datasets/allenai/WildChat-4.8M), which is made
@@ -62,8 +65,8 @@ Google Gemma model weights
 --------------------------
 Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
 
-No release from version 1.3.7 on bundles or downloads a Gemma model. Copies
-updated from an earlier version can still hold and use one of these two.
+No release from version 1.3.7 on bundles or downloads a Gemma model, and none
+from version 1.3.10 on uses one. They are still in the releases of that time.
 
 Up to version 1.3.6 WriteRight.dmg bundled
 `writeright-gemma3-270m-gec-Q4_K_M.gguf`.

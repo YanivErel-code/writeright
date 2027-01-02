@@ -185,7 +185,7 @@ final class RecordedScorer: NextWordScoring {
 
     var isReady: Bool { true }
 
-    init(_ recording: JudgeRecording, asking: WordAsking = .plain) {
+    init(_ recording: JudgeRecording, asking: WordAsking = MeasuredModel.newest.wordAsking) {
         self.asking = asking
         words = recording.words
         for question in recording.questions {
@@ -316,20 +316,14 @@ final class LiveModelServer {
     static let port = ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_PORT"].flatMap(Int.init)
         ?? AppSettings.defaultServerPort + 1
 
-    /// Which model of WriteRight the file is. `WRITERIGHT_LIVE_AS` (`larger`, `small`, `reader`, `largeReader`, `compactReader`) says so for
-    /// one that was not measured yet, and without it the file does.
+    /// Which version of the model the file is. `WRITERIGHT_LIVE_AS=compactReader` says so for a new training that is not entered yet.
     static func measuredModel(environment: [String: String] = ProcessInfo.processInfo.environment) -> MeasuredModel? {
         environment["WRITERIGHT_LIVE_AS"].flatMap(MeasuredModel.init(rawValue:)) ?? MeasuredModel.recognise(atPath: modelPath(environment))
     }
 
-    /// The address for questions about single words, asked as this model is asked; nil for one that is not.
-    static func wordJudge(at server: LlamaNextWordScorer.Endpoint) -> LlamaNextWordScorer.Endpoint? {
-        LlamaServerManager.wordAsking(path: modelPath(ProcessInfo.processInfo.environment), measured: measuredModel())
-            .map { LlamaNextWordScorer.Endpoint(port: server.port, apiKey: server.apiKey, asking: $0) }
-    }
-
     static func modelPath(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        environment["WRITERIGHT_LIVE_MODEL"].flatMap { $0.isEmpty ? nil : $0 } ?? AppSettings.defaultModelPath
+        environment["WRITERIGHT_LIVE_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? AppSettings.appSupportModelsDirectory + "/" + MeasuredModel.newest.filename
     }
 
     /// What the server computes on.
@@ -342,23 +336,20 @@ final class LiveModelServer {
     }
 
     /// - Parameters:
-    ///   - asksAboutWords: the test asks the way the typo fixer does, which not every model was measured for.
-    ///   - isKnown: false starts the server as if nobody knew the model, so without guessing ahead.
     ///   - binaryPath: another program in the place of llama-server.
     static func start(
-        for testCase: XCTestCase, port: Int = port, asksAboutWords: Bool = true, isKnown: Bool = true, binaryPath: String? = nil
+        for testCase: XCTestCase, port: Int = port, binaryPath: String? = nil
     ) async throws -> LiveModelServer {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(
             environment["WRITERIGHT_LIVE_TESTS"] == "1",
             "Live model tests are opt-in: run WRITERIGHT_LIVE_TESTS=1 swift test"
         )
-        let modelPath = modelPath(environment), measured = measuredModel(environment: environment)
+        let modelPath = modelPath(environment)
         try XCTSkipUnless(FileManager.default.fileExists(atPath: modelPath), "No GGUF model found at \(modelPath)")
-        try XCTSkipUnless(
-            !asksAboutWords || LlamaServerManager.isMeasuredJudgeModel(path: modelPath, measured: measured),
-            "The confidence rule was not measured on \(modelPath)"
-        )
+        let measured = try XCTUnwrap(measuredModel(environment: environment), "\(modelPath) is not entered: WRITERIGHT_LIVE_AS says which model it is")
+        let bytes = try XCTUnwrap(ModelDownloader.fileSize(atPath: modelPath)), name = (modelPath as NSString).lastPathComponent
+        let mark = MeasuredModel.Mark(name: name, bytes: bytes, samples: try XCTUnwrap(MeasuredModel.sampleChecksum(ofFileAtPath: modelPath, bytes: bytes)))
         // Only ever this port: if it is taken, do not let the manager pick another one. A server
         // that was stopped a moment ago (the live test before this one) keeps its port busy for
         // up to half a minute, so give it that long before giving up.
@@ -375,11 +366,10 @@ final class LiveModelServer {
         let manager = await MainActor.run {
             let manager = LlamaServerManager(
                 port: port,
-                modelPath: modelPath,
+                place: ModelPlace(resources: nil, models: (modelPath as NSString).deletingLastPathComponent, marks: [measured: [mark]], earlierFiles: [], tidiesUp: false),
                 binaryPath: binaryPath ?? LiveTestRuntime.binaryPath(environment: environment),
                 stateDirectory: stateFolder.path
             )
-            manager.recognise = { _ in isKnown ? measured : nil }
             return manager
         }
         let binaryPath = await MainActor.run { manager.binaryPath }
@@ -390,11 +380,10 @@ final class LiveModelServer {
             await MainActor.run { manager.stop() }
             stateFolder.remove()
         }
-        await manager.ensureRunning()
+        await manager.ensureReady()
         // The address the app itself would use for these questions
         let (status, runningPort, address) = await MainActor.run {
-            let own = manager.isServing ? LlamaNextWordScorer.Endpoint(port: manager.port, apiKey: manager.apiKey) : nil
-            return (manager.state.statusText, manager.port, asksAboutWords ? manager.wordJudgeEndpoint : own)
+            (manager.state.statusText, manager.port, manager.wordJudgeEndpoint)
         }
         guard let address, runningPort == port, address.port == port else {
             await MainActor.run { manager.stop() }

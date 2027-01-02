@@ -263,29 +263,6 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(fixed("we had dinner with kim", named), "we had dinner with Kim")
     }
 
-    func testCleaningAWholeSentenceAsksOnlyAFewTimes() {
-        let probe = JudgeProbe(ScriptedJudge { _, _ in .notSure })
-        let fixer = corrector(with: probe)
-        let line = Array(repeating: "we think the peece is on the way", count: 12).joined(separator: " and ") + " "
-        _ = fixer.applyLiveCorrectionsToSentence(line)
-        XCTAssertEqual(probe.all.count, FastTypoCorrector.judgeQuestionsPerSentence)
-        // A single word afterwards is asked about again
-        _ = fixed(cake, fixer)
-        XCTAssertEqual(probe.all.count, FastTypoCorrector.judgeQuestionsPerSentence + 1)
-
-        // A judge that takes its time is asked even less: no new question once 70 ms are spent
-        let slow = JudgeProbe(ScriptedJudge { _, _ in
-            Thread.sleep(forTimeInterval: 0.04)
-            return .notSure
-        })
-        _ = corrector(with: slow).applyLiveCorrectionsToSentence(line)
-        XCTAssertEqual(slow.all.count, 2)
-        // What the sentence waited for the judge. (The whole call is not timed: the spell
-        // checker is a service of the system, and how fast it answers depends on what else the
-        // machine is doing.)
-        XCTAssertLessThan(slow.all.map(\.milliseconds).reduce(0, +), 250)
-    }
-
     // MARK: - The confidence rule
 
     private func score(_ word: String, _ token: Int, _ logProbability: Double, tokens: Int = 1) -> NextWordScore {
@@ -310,19 +287,19 @@ final class WordChoiceJudgeTests: XCTestCase {
         )
         // Just below and just above the two margins
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -3.99)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -2.49)], restOfWord: never),
             .notSure
         )
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -4.01)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -2.51)], restOfWord: never),
             .likely("then")
         )
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -6.99)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -4.99)], restOfWord: never),
             .likely("then")
         )
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -7.01)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -5.01)], restOfWord: never),
             .sure("then")
         )
         // Nothing measurable at all
@@ -361,8 +338,8 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(verdict(another, rest: [:]), .unavailable)
         // A longer word that turns out to be a real rival, but not a close one: likely
         let coming = [score("coming", 10, -0.2), score("combing", 20, -1.9, tokens: 2)]
-        XCTAssertEqual(verdict(coming, rest: ["combing": -3.5]), .likely("coming"))
-        XCTAssertEqual(verdict(coming, rest: ["combing": -1.0]), .notSure)
+        XCTAssertEqual(verdict(coming, rest: ["combing": -2.5]), .likely("coming"))
+        XCTAssertEqual(verdict(coming, rest: ["combing": -0.5]), .notSure)
         XCTAssertEqual(verdict(coming, rest: ["combing": -9.0]), .sure("coming"))
         // Once the answer can be "likely" at best, a rival four behind is not looked up any more
         let settled = [score("coming", 10, -0.2), score("coaming", 11, -5.0), score("combing", 20, -4.6, tokens: 2)]
@@ -407,7 +384,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         var delay: TimeInterval = 0
         var calls = 0
         var isReady = true
-        var asking = WordAsking.plain
+        var asking = WordAsking.inReplyOfTheCompactReader
         /// How probable whole words are, and which of them were asked about.
         var words: [String: Double] = [:]
         var wordsAsked: [String] = []
@@ -457,22 +434,20 @@ final class WordChoiceJudgeTests: XCTestCase {
     /// Fails without: the comparison with the word as it was typed, and each of the three leads.
     func testAWordTheModelKnowsStaysAsTyped() {
         let scorer = FixedScorer(), judge = ModelWordJudge(scorer: scorer)
-        for asking in [WordAsking.plain, .inReply, .inReplyOfTheLargeReader] {
-            scorer.asking = asking
-            for (typed, meant, lead) in [("frmo", "from", 12.0), ("colab", "cola", 5), ("lihgt", "light", 2)] {
-                for (ahead, comesIn) in [(lead - 0.1, false), (lead + 0.1, true)] {
-                    scorer.words = [meant: -12.7, typed: -12.7 - ahead]
-                    for (behind, verdict) in [(9, WordChoiceVerdict.sure(meant)), (asking.likelyMargin + 0.1, .likely(meant))] {
-                        scorer.scores = [score(meant, 1, -0.01), score("other", 2, -0.01 - behind)]
-                        XCTAssertEqual(
-                            judge.choose(among: [meant, "other"], after: "open it in a", insteadOf: typed), comesIn ? verdict : .notSure,
-                            "\(typed), \(ahead) ahead"
-                        )
-                    }
+        let asking = scorer.asking
+        for (typed, meant, lead) in [("frmo", "from", 12.0), ("colab", "cola", 5), ("lihgt", "light", 2)] {
+            for (ahead, comesIn) in [(lead - 0.1, false), (lead + 0.1, true)] {
+                scorer.words = [meant: -12.7, typed: -12.7 - ahead]
+                for (behind, verdict) in [(9, WordChoiceVerdict.sure(meant)), (asking.likelyMargin + 0.1, .likely(meant))] {
+                    scorer.scores = [score(meant, 1, -0.01), score("other", 2, -0.01 - behind)]
                     XCTAssertEqual(
-                        judge.confirm(meant, after: "open it in a", insteadOf: typed), comesIn ? .sure(meant) : .notSure, "\(typed), \(ahead) ahead"
+                        judge.choose(among: [meant, "other"], after: "open it in a", insteadOf: typed), comesIn ? verdict : .notSure,
+                        "\(typed), \(ahead) ahead"
                     )
                 }
+                XCTAssertEqual(
+                    judge.confirm(meant, after: "open it in a", insteadOf: typed), comesIn ? .sure(meant) : .notSure, "\(typed), \(ahead) ahead"
+                )
             }
         }
     }
@@ -480,7 +455,6 @@ final class WordChoiceJudgeTests: XCTestCase {
     /// A capital is no other word.
     func testANameIsNotComparedWithItselfInSmallLetters() {
         let scorer = FixedScorer(), judge = ModelWordJudge(scorer: scorer)
-        scorer.asking = .inReply
         scorer.scores = [score("Kim", 1, -0.01), score("him", 2, -9)]
         XCTAssertEqual(judge.choose(among: ["Kim", "him"], after: "we had dinner with", insteadOf: "kim"), .sure("Kim"))
         XCTAssertEqual(scorer.wordsAsked, [])
@@ -500,8 +474,7 @@ final class WordChoiceJudgeTests: XCTestCase {
     func testWithoutAnAnswerAboutTheTypedWordTheJudgeGaveUp() {
         for words in [[:], ["cola": -12.7]] {
             let scorer = FixedScorer(), judge = ModelWordJudge(scorer: scorer)
-            scorer.asking = .inReply
-            scorer.scores = [score("cola", 1, -0.01), score("collar", 2, -9)]
+                scorer.scores = [score("cola", 1, -0.01), score("collar", 2, -9)]
             scorer.words = words
             XCTAssertEqual(judge.choose(among: ["cola", "collar"], after: "open it in a", insteadOf: "colab"), .gaveUp)
             let other = ModelWordJudge(scorer: scorer)
@@ -537,8 +510,6 @@ final class WordChoiceJudgeTests: XCTestCase {
         XCTAssertEqual(fixed("what is the capital of france", fixer), "what is the capital of France")
         XCTAssertEqual(fixed("we went for a long walk", fixer), "we went for a long walk")
         XCTAssertTrue(fixer.wouldCorrectTrailingSpan(in: typed, allowFieldStartCapitalization: false))
-        // And not while a sentence is cleaned for a model, which reads all of it
-        XCTAssertEqual(fixer.applyLiveCorrectionsToSentence(typed + " "), "Please check the room temperature ")
         XCTAssertEqual(probe.confirmed.count, 0)
     }
 
@@ -737,7 +708,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         """)
     }
 
-    private func stubbedScorer(port: Int = 18999, key: String = "test-key", asking: WordAsking = .plain) -> LlamaNextWordScorer {
+    private func stubbedScorer(port: Int = 18999, key: String = "test-key", asking: WordAsking = .inReplyOfTheCompactReader) -> LlamaNextWordScorer {
         LlamaNextWordScorer(
             endpoint: { LlamaNextWordScorer.Endpoint(port: port, apiKey: key, asking: asking) },
             protocolClasses: [StubServer.self]
@@ -767,9 +738,10 @@ final class WordChoiceJudgeTests: XCTestCase {
             XCTAssertEqual(request.authorization, "Bearer test-key")
         }
         let completion = try XCTUnwrap(requests.last?.body)
-        // The sentence as it stands, as a plain prompt: no chat format, no instructions, and one
+        // The beginning of a reply, which is the sentence as it stands: no instructions, and one
         // token to evaluate. The typed word itself is not in it.
-        XCTAssertEqual(completion["prompt"] as? String, sentence)
+        let asked = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n" + sentence
+        XCTAssertEqual(completion["prompt"] as? String, asked)
         XCTAssertEqual(completion["n_predict"] as? Int, 1)
         XCTAssertEqual(completion["top_k"] as? Int, 4)
         XCTAssertEqual(completion["n_probs"] as? Int, 4)
@@ -787,22 +759,10 @@ final class WordChoiceJudgeTests: XCTestCase {
             -7.4757, accuracy: 1e-9
         )
         let followUp = try XCTUnwrap(StubServer.requests.last?.body)
-        XCTAssertEqual((followUp["prompt"] as? [Any])?.first as? String, sentence)
+        XCTAssertEqual((followUp["prompt"] as? [Any])?.first as? String, asked)
         XCTAssertEqual((followUp["prompt"] as? [Any])?.last as? Int, 78207)
         XCTAssertEqual((followUp["logit_bias"] as? [[Double]])?.map { Int($0[0]) }, [560])
         XCTAssertEqual(scorer.restOfWordLogProbability(of: "piece", after: sentence, deadline: deadline), 0)
-    }
-
-    /// The reader goes on with a reply that begins with the sentence. The word as typed is not in it either.
-    func testAModelIsAskedInItsOwnWay() throws {
-        StubServer.reset(Self.friendlyServer)
-        let scorer = stubbedScorer(asking: .inReply)
-        let deadline = DispatchTime.now() + 5
-        XCTAssertNotNil(scorer.firstTokenScores(of: fourWords, after: "the biggest", deadline: deadline))
-        let asked = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\nthe biggest"
-        XCTAssertEqual(StubServer.requests.last?.body["prompt"] as? String, asked)
-        XCTAssertNotNil(scorer.restOfWordLogProbability(of: "peeve", after: "the biggest", deadline: deadline))
-        XCTAssertEqual((StubServer.requests.last?.body["prompt"] as? [Any])?.first as? String, asked)
     }
 
     /// The whole word: every one of its tokens is forced, the first one too.
@@ -812,7 +772,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         StubServer.reset { seen in
             seen.url.path == "/tokenize" ? Self.friendlyServer(seen) : .json(status: 200, body: "{\"completion_probabilities\":[{\"id\":560,\"logprob\":-7}]}")
         }
-        let scorer = stubbedScorer(asking: .inReply)
+        let scorer = stubbedScorer()
         XCTAssertNil(scorer.wordLogProbability(of: "peeve", after: "the biggest", deadline: .now() + 5), "an answer about another token")
         StubServer.reset { seen in
             guard seen.url.path == "/completion" else { return Self.friendlyServer(seen) }
@@ -821,28 +781,24 @@ final class WordChoiceJudgeTests: XCTestCase {
         }
         XCTAssertEqual(try XCTUnwrap(scorer.wordLogProbability(of: "peeve", after: "the biggest", deadline: .now() + 5)), -7.5, accuracy: 1e-9)
         let prompts = StubServer.requests.filter { $0.url.path == "/completion" }.map { ($0.body["prompt"] as? [Any]) ?? [] }
-        let asked = WordAsking.inReply.opening + "the biggest"
+        let asked = WordAsking.inReplyOfTheCompactReader.opening + "the biggest"
         XCTAssertEqual(prompts.map { $0.first as? String }, [asked, asked])
         XCTAssertEqual(prompts.map { $0.dropFirst().compactMap { $0 as? Int } }, [[], [78207]])
     }
 
-    /// Each model is believed from its own margins on.
+    /// It is believed from its own margins on.
     func testTheMarginsAreThoseOfTheModel() {
         let scorer = FixedScorer(), judge = ModelWordJudge(scorer: scorer)
-        func verdict(behind: Double, _ asking: WordAsking) -> WordChoiceVerdict {
-            scorer.asking = asking
+        func verdict(behind: Double) -> WordChoiceVerdict {
             scorer.scores = [score("then", 1, -0.01), score("than", 2, -0.01 - behind)]
             scorer.words = ["then": -2, "thn": -20]
             return judge.choose(among: ["then", "than"], after: "me the biggest", insteadOf: "thn")
         }
-        for asking in [WordAsking.plain, .inReply] {
-            XCTAssertEqual(verdict(behind: asking.sureMargin + 0.01, asking), .sure("then"))
-            XCTAssertEqual(verdict(behind: asking.sureMargin - 0.01, asking), .likely("then"))
-            XCTAssertEqual(verdict(behind: asking.likelyMargin + 0.01, asking), .likely("then"))
-            XCTAssertEqual(verdict(behind: asking.likelyMargin - 0.01, asking), .notSure)
-        }
-        XCTAssertEqual(verdict(behind: 6, .plain), .likely("then"))
-        XCTAssertEqual(verdict(behind: 6, .inReply), .sure("then"))
+        let asking = MeasuredModel.newest.wordAsking
+        XCTAssertEqual(verdict(behind: asking.sureMargin + 0.01), .sure("then"))
+        XCTAssertEqual(verdict(behind: asking.sureMargin - 0.01), .likely("then"))
+        XCTAssertEqual(verdict(behind: asking.likelyMargin + 0.01), .likely("then"))
+        XCTAssertEqual(verdict(behind: asking.likelyMargin - 0.01), .notSure)
     }
 
     func testJudgeWithTheLocalServerDecidesBetweenTheWords() {
@@ -986,35 +942,17 @@ final class WordChoiceJudgeTests: XCTestCase {
     }
 
     @MainActor
-    func testOnlyTheAppsOwnRunningServerWithTheMeasuredModelIsAsked() {
+    func testAServerThatWasNotStartedIsNotAsked() {
         // A manager that has started nothing has nowhere to send a sentence, whatever is
         // listening on its port.
         let stateFolder = TestStateFolder(named: "writeright-judge-test")
         defer { stateFolder.remove() }
         let manager = LlamaServerManager(
             port: AppSettings.defaultServerPort + 2,
-            modelPath: "/nonexistent/writeright-gemma3-270m-gec-Q4_K_M.gguf",
+            place: ModelPlace(resources: nil, models: "/nonexistent", tidiesUp: false),
             binaryPath: "/nonexistent/llama-server",
             stateDirectory: stateFolder.path
         )
         XCTAssertNil(manager.wordJudgeEndpoint)
-        XCTAssertTrue(LlamaServerManager.isMeasuredJudgeModel(path: "/models/writeright-gemma3-270m-gec-Q4_K_M.gguf"))
-        XCTAssertFalse(LlamaServerManager.isMeasuredJudgeModel(path: "/models/gemma-3-1b-it-Q4_K_M.gguf"))
-        XCTAssertFalse(LlamaServerManager.isMeasuredJudgeModel(path: "/writeright-gemma3-270m-gec/other-model.gguf"))
-
-        // The rule on its own: a running server of the app's, with a key, and the measured model
-        let measured = "/models/writeright-gemma3-270m-gec-Q4_K_M.gguf"
-        func endpoint(serving: Bool, key: String, model: String) -> Int? {
-            LlamaServerManager.wordJudgeEndpoint(isServing: serving, port: 18999, apiKey: key, modelPath: model)?.port
-        }
-        XCTAssertEqual(endpoint(serving: true, key: "k", model: measured), 18999)
-        XCTAssertEqual(
-            LlamaServerManager.wordJudgeEndpoint(isServing: true, port: 18999, apiKey: "k", modelPath: measured)?.apiKey, "k"
-        )
-        // Not serving: starting, stopped, or Apple Intelligence chosen as the engine
-        XCTAssertNil(endpoint(serving: false, key: "k", model: measured))
-        // Another model, on which the confidence rule was never measured
-        XCTAssertNil(endpoint(serving: true, key: "k", model: "/models/gemma-3-1b-it-Q4_K_M.gguf"))
-        XCTAssertNil(endpoint(serving: true, key: "", model: measured))
     }
 }

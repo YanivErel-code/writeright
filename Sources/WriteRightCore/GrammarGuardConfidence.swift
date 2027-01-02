@@ -1,10 +1,8 @@
 import Foundation
 
-/// The check for a model that says how sure it was of each word it wrote (`MeasuredModel.isReader`,
-/// `ReplyConfidence`).
+/// The check of a reply, with how sure the model was of each word it wrote (`ReplyConfidence`).
 ///
-/// The rules of GrammarGuard.swift refuse whatever they cannot prove, and lose many a right repair
-/// that way: "byicle" is too far from "bicycle" for them. Here the model's own confidence decides, and
+/// The model's own confidence decides, and
 /// the rules only hold the shield in front of what no model may touch:
 ///
 ///   SHIELD       A code, a number, an address, a word of the personal dictionary (`isProtected`), a name, a
@@ -21,7 +19,7 @@ import Foundation
 ///   TOGETHER     Changes that lean on each other are kept together or not at all, and each has to
 ///                reach its own limit: "fi xthe" -> "fix the", "thanks" -> "thank you". See `tieTogether`.
 ///                Only a misspelt word, and a repair beyond doubt, may stand without the rest: `standsByItself`.
-///   STYLE        As for every other model, a capital at the start of a sentence and a mark at the very end
+///   STYLE        A capital at the start of a sentence and a mark at the very end
 ///                come along with a repair and are not offered by themselves. No other mark is touched.
 ///
 /// What was typed is lined up with the reply by the same `align` as everywhere. The lists of words are
@@ -57,7 +55,7 @@ extension GrammarGuard {
     }
 
     /// How sure the model has to be of a change, for each class, and for some of them by how far the new word is from
-    /// the typed one. A table for each of the models that say how sure they were (`MeasuredModel.thresholds`).
+    /// the typed one. They belong to the model file (`MeasuredModel.thresholds`).
     public struct Thresholds: Equatable, Sendable {
         /// No model is ever as sure as this.
         public static let never = Double.infinity
@@ -98,15 +96,17 @@ extension GrammarGuard {
             reach.flatMap { table[changeClass]?.byReach[$0] } ?? self[changeClass]
         }
 
-        /// Fitted to what the trained model (Qwen3 0.6B) made of 6,435 lines people typed, which it had never seen: so that at most 1.5 % of the
+        /// For `MeasuredModel.compactReader`. Fitted to what the trained model (Qwen3 0.6B) made of 6,435 lines people typed, which it had never seen: so that at most 1.5 % of the
         /// right lines are changed, and then as many wrong lines as possible fully repaired. The lines were split in two halves eleven times,
         /// and each limit is the middle one of the eleven that one half gave. On the other halves, which the limits were not made from, 55 % of
         /// the wrong lines were fully repaired and 1.4 % of the right ones changed. With this table, and 1,811 lines that had no part in it, it
         /// was 589 of 981 and 4 of 830. About a quarter of such changes are mistakes the right text had missed. With one limit for a class, and
         /// lower ones, 59 % of the wrong lines among the 6,435 were repaired and 5.3 % of the right ones changed.
         ///
-        /// `never`: no confidence the model had made such a change worth its risk. Another model needs a table of its own.
-        public static let standard = Thresholds(table: [
+        /// `never`: no confidence the model had made such a change worth its risk. The file of version 1.3.8 keeps these limits: it is the
+        /// same model in a smaller file, with fewer words in its table, and was not trained further.
+        // WITH ANOTHER FILE: its limits, and the sentence in README.md about what they were fitted to. This is the one place that holds them.
+        public static let compactReader = Thresholds(table: [
             // (two slips and more are set higher than the fit says, by hand: one medicine must not become another, "torsemide" "furosemide")
             // (the nearest spelling is the spell checker's word: how sure the model was of its own does not matter)
             .unknownToKnown: Limits(0.35, [.shortWord: 0.7, .edgeSlip: 0.95, .twoSlips: 0.98, .threeSlips: 0.98, .further: never, .listed: 0.75, .nearest: 0]),
@@ -121,30 +121,6 @@ extension GrammarGuard {
             .capital: Limits(0.95),
             .punctuation: Limits(never),
         ], alone: 0.45, short: [.meaningTurner: Limits(0.9, [.mixedUp: 0.6])])
-
-        /// For the 0.6B model since version 1.3.8 (`MeasuredModel.compactReader`): the limits of the one before it. It
-        /// is the same model in a smaller file, with fewer words in its table, and was not trained further.
-        // WITH ANOTHER FILE: its limits, and the sentence in README.md about what they were fitted to. This is the one place that holds them; fitted ones go here as a table, like the two others.
-        public static let compactReader = standard
-
-        /// For the larger model (Qwen3 1.7B), fitted in the same way to what it made of 4,035 lines people typed. It is right more often, so it is
-        /// believed sooner. The fit gave a strict and a loose table, and for each limit the step was taken above which right changes clearly
-        /// outnumber wrong ones. On 3,336 lines the fit had not seen: 903 of 1,378 wrong lines fully repaired (66 %), and 23 of 1,958 right ones
-        /// changed (1.2 %). By hand, about two in five of such changes do harm, and the others repair what the right text had missed.
-        public static let largeReader = Thresholds(table: [
-            // (two slips and more by hand: in 86 sentences with medicines that look alike, this model was at most 0.82 sure of another name)
-            .unknownToKnown: Limits(0.4, [.shortWord: 0.7, .edgeSlip: 0.9, .twoSlips: 0.94, .threeSlips: 0.94, .further: never, .listed: 0.7, .nearest: 0]),
-            .otherWord: Limits(0.85, [.twoSlips: 0.95, .threeSlips: 0.99, .further: 0.99]),
-            .meaningTurner: Limits(0.85, [.twoSlips: 0.98, .threeSlips: 0.99, .further: 0.99]),
-            .wordForm: Limits(0.8),
-            .wordAdded: Limits(0.85),
-            .wordRemoved: Limits(0.75),
-            .joined: Limits(0.9),
-            .split: Limits(0.85),
-            .apostrophe: Limits(0.5),
-            .capital: Limits(0.95),
-            .punctuation: Limits(never),
-        ], alone: 0.7, short: [.meaningTurner: Limits(0.85, [.mixedUp: 0.6])])
     }
 
     // MARK: The review
@@ -183,17 +159,14 @@ extension GrammarGuard {
         var leans: Bool { changeClass != .punctuation && refused != .differentWord && reach != .nearest }
     }
 
-    /// `confidence` nil, or one of another text: nothing is offered.
-    static func reviewByConfidence(
+    static func reviewWithinBudget(
         original: String, proposed: String, personalDictionary: Set<String>, confidence: ReplyConfidence?, thresholds: Thresholds
     ) -> Review {
         let nothing = Review(text: original, changes: [])
         let a = tokenize(original), b = tokenize(proposed)
         guard let confidence, confidence.text == proposed, !a.isEmpty, a.count <= mostWordsOfAText, b.count <= mostWordsOfAProposal
         else { return nothing }
-        var context = Context(
-            a: a, b: b, protectedWords: Set(personalDictionary.map { $0.lowercased() }), latitude: .byConfidence, typoFixes: [:]
-        )
+        var context = Context(a: a, b: b, protectedWords: Set(personalDictionary.map { $0.lowercased() }))
         context.commands = commands(in: a)
         let hasAWordThatIsRight = a.contains { isAWordToProofread($0, protectedWords: context.protectedWords) }
         let isOneWord = isOneUnknownWord(a, protectedWords: context.protectedWords), thresholds = thresholds.forAText(ofWords: a.count)
@@ -231,8 +204,8 @@ extension GrammarGuard {
         return review
     }
 
-    /// `hasSomethingToProofread` for a model that says how sure it was. Such a one is given a text without a single right
-    /// word too.
+    /// False when the text has nothing a proofreader could repair: it is nothing but codes, numbers and names, or it is longer than the
+    /// check goes through. Such a text is not sent to the model at all. One without a single right word is.
     static func hasSomethingToRead(_ text: String, personalDictionary: Set<String>) -> Bool {
         let tokens = tokenize(text), protectedWords = Set(personalDictionary.map { $0.lowercased() })
         guard tokens.count <= mostWordsOfAText else { return false }
@@ -1033,7 +1006,7 @@ extension GrammarGuard {
         }
     }
 
-    /// The mark behind the very last word, by the same rule as for every other model (`addedEndMark`). It is read
+    /// The mark behind the very last word (`addedEndMark`). It is read
     /// from the text as it is offered: "waht are you doing" is a question once "what" stands there.
     private static func closeTheText(_ items: inout [Item], of original: String, _ context: Context, _ confidence: ReplyConfidence) {
         guard let wanted = context.b.last?.trail, let k = items.lastIndex(where: { !$0.piece.repaired.isEmpty }),
@@ -1041,7 +1014,7 @@ extension GrammarGuard {
         else { return }
         let offered = tokenize(putTogether(items.map(\.piece), original: original).text)
         guard let last = offered.last, last.trail != wanted else { return }
-        let now = Context(a: offered, b: context.b, protectedWords: context.protectedWords, latitude: .byConfidence, typoFixes: [:])
+        let now = Context(a: offered, b: context.b, protectedWords: context.protectedWords)
         let sure = confidence.ofMarks(behind: context.b.count - 1), place = items[k].tokens.lowerBound
         if !now.isProtected(last), let mark = addedEndMark(after: offered.count - 1, typed: last, proposalLast: context.b.count - 1, now)?.mark {
             items[k].piece.endMark = mark
