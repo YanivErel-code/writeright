@@ -289,6 +289,23 @@ final class SecondLookTests: XCTestCase {
         XCTAssertEqual(two.limit, 0.4)
     }
 
+    /// How sure a model has to be of a word with a capital or without belongs to that model.
+    ///
+    /// Fails with: the limits of one model for the other, and without one of the four places where they are asked for.
+    func testEachModelHasItsOwnLimits() throws {
+        for (model, plain, two, firstIsTwo, first) in [(MeasuredModel.compactReader, 0.6, 0.7, 0.95, 0.98), (.compactReader3, 0.75, 0.8, 0.97, 0.95)] {
+            let limits = try XCTUnwrap(model.wordAsking.secondLook)
+            func limit(_ reply: String, _ typed: String) -> Double? {
+                let word = SecondLook.Word(typed: typed, front: "", behind: " there are")
+                return SecondLook.answer(in: Self.reply(reply, firstWord: 0.9), about: word, limits: limits, isKnown: { _ in true })?.limit
+            }
+            XCTAssertEqual(limit(" companies there are", "compnies"), plain, "\(model)")
+            XCTAssertEqual(limit(" a lot there are", "alot"), two, "\(model)")
+            XCTAssertEqual(limit(" Thank you there are", "Thankyou"), firstIsTwo, "\(model)")
+            XCTAssertEqual(limit(" Change there are", "Chag"), first, "\(model)")
+        }
+    }
+
     /// Fails without: each of the reasons to leave the word.
     func testWhatIsNotTakenFromTheReply() {
         let word = SecondLook.Word(typed: "compnies", front: "the", behind: " there are")

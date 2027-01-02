@@ -92,10 +92,12 @@ public struct WordAsking: Hashable, Sendable {
     )
 
     /// For `MeasuredModel.compactReader3`, which is asked the same way. Words lie less far apart with it ("piece" is 2.4 ahead of "peace" in "she
-    /// cut the cake and gave me the biggest"), and it is as often right where they do: of the same 460 words it settles 336 right and 5 wrong.
+    /// cut the cake and gave me the biggest"), so of the same 460 words the same margins settle 292 right and 4 wrong. In 6,435 lines people typed it is
+    /// 741 and 91, as with the model before (742 and 91). With 4 and 1.5 it would be 336 and 5 of the 460, but of those lines 15 more right and 5 more
+    /// wrong, "gpt" among them, and the second look puts about half of the 15 right a word later in any case.
     // WITH ANOTHER FILE: its margins (WRITERIGHT_TYPO_BENCH_MARGINS tries others), and its answers recorded (testRecordJudgeAnswers).
     public static let inReplyOfTheCompactReader3 = WordAsking(
-        opening: openingOfAReply, sureMargin: 4, likelyMargin: 1.5,
+        opening: openingOfAReply, sureMargin: 5, likelyMargin: 2.5,
         secondLook: SecondLook.Limits(none: 0.75, some: 0.8, much: 0.95, split: 0.8, firstWord: 0.95, firstWordIsTwo: 0.97)
     )
 

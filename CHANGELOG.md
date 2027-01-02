@@ -4,25 +4,36 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 ## 1.3.10
 
-**One language model, and nothing to choose.** It is the one that came inside the app already, WriteRight Qwen3 0.6B. What is corrected and suggested with it is what it was in 1.3.9, with a few things more (**Put right now** below).
+**One language model, and nothing to choose.** It is WriteRight Qwen3 0.6B, the one that came inside the app already, and it was trained further for this version. It is as large and as fast as before.
 
-- **The larger model is no longer offered,** nor any other, and Apple Intelligence can no longer be chosen in its place. Whoever used one of them goes on with the one inside the app after the update, and there is nothing to do (for the Lite version see below). The larger one found somewhat more (1.3.8 below has the figures).
-- **Models that were downloaded before are deleted,** because nothing uses them any more. That gives back 1,056 MB for the larger model (Qwen3 1.7B), 769 MB for the one of 1.3.6 (Gemma 3 1B) and 378 MB for the small one of 1.3.7. It happens when the model has answered for the first time after the update, and only a file that WriteRight downloaded itself goes.
+**The model was trained further,** with 777,058 rows: many more lines people really typed, rare words, names, grammar, and right lines that look wrong and have to stay as they are.
+
+- **More is put right.** Of 2,898 lines with a mistake that people really typed, 1,681 come out entirely right when the suggestions are taken. In 1.3.9 it was 1,542. 25 of the difference come from the rules under **Put right now** below, the others from the model.
+- **Fewer right lines are changed:** 96 of 9,440 without a mistake. In 1.3.9 it was 121.
+- **Not every line is better.** 71 lines that came out right in 1.3.9 do not any more (210 do that did not), and 46 right lines are changed that stayed as they were (71 stay that were changed).
+- **What is not better:** about four of ten lines with a mistake are still not put right completely, and in about half of the changed right lines the change does harm. A word spelt right that is the wrong one, a wrong form of a verb and a missing word are still what it misses most.
+- **What goes in by itself is about as much as before.** Of 2,400 lines, 739 of them with a mistake, 312 come out right while you type, and 310 did in 1.3.9; of the 1,661 right ones 19 are changed, as in 1.3.9. In a terminal it is 300 (302) and 18 (17).
+- **Short messages:** of 362 lines with a mistake, as in a chat, the suggestions put 285 right, and 277 with the model before; 2 get a wrong change, and none did. And a misspelt word that stands alone is left more often: of those lines that are one such word 17 come out right, and it was 27. Alone it may be a name or a login, and so the model has to be surer there.
+
+**What else is new about the model:**
+
+- **The larger model is no longer offered,** nor any other, and Apple Intelligence can no longer be chosen in its place. Whoever used one of them goes on with the one inside the app after the update, and there is nothing to do (for the Lite version see below). The larger one would still find a little more: with the rules of this version it has 1,699 of the 2,898 lines above right, and changes 65 of the 9,440.
+- **Models that were downloaded before are deleted,** because nothing uses them any more. That gives back 1,056 MB for the larger model (Qwen3 1.7B), 769 MB for the one of 1.3.6 (Gemma 3 1B), 378 MB for the small one of 1.3.7, and 265 MB for the one of 1.3.8 and 1.3.9 where the full version follows a Lite one. It happens when the model has answered for the first time after the update, and only a file that WriteRight downloaded itself goes.
 - **A model file of your own can no longer be chosen.** It stays where it is, and WriteRight does not use it.
-- **The Lite version** keeps the model if it has this one. If it has an earlier one, or none because Apple Intelligence was chosen, it corrects typos and nothing more until you press **Download** (265 MB). The menu and the window have the button. Nothing is downloaded by itself.
+- **The Lite version** goes on with the model of 1.3.8 and 1.3.9 if it has that, and corrects and suggests with it what it did. Settings says that a newer one is there, and **Download** (265 MB) brings it. If it has an earlier one, or none because Apple Intelligence was chosen, it corrects typos and nothing more until you press **Download** (265 MB). The menu and the window have the button. Nothing is downloaded by itself.
 - **Settings → Language Model** is one line now: which model it is and whether it is ready, with one button where it is not.
 - **The sign in the menu bar** carries a warning triangle where the language model is missing or could not be started. Before, only the window and the menu said so.
 
 **Put right now, and not in 1.3.9:**
 
-- **A space that is missing behind a mark is suggested:** "make it shorter,and send it to me" becomes "make it shorter, and send it to me", and so do "is the shop closed?I think it is", "the shop is closed.We can go home" and "you can pick one:red or blue". Two words with only a mark between them were taken for an address, a file name or code before, and stayed as they were whatever the language model said. A slip in one of the two is put right with it: "mind my expresion,please" becomes "mind my expression, please". It is an offer with an underline. By itself the space goes in only where the model is as certain as it has to be to make two words of one. Where the model is not sure of it, which happens most in lists ("bread,milk"), nothing is offered.
+- **A space that is missing behind a mark is suggested:** "make it shorter,and send it to me" becomes "make it shorter, and send it to me", and so do "is the shop closed?I think it is", "the shop is closed.We can go home" and "you can pick one:red or blue". Two words with only a mark between them were taken for an address, a file name or code before, and stayed as they were whatever the language model said. A slip in one of the two is put right with it: "send me the adress,and I will be there" becomes "send me the address, and I will be there". It is an offer with an underline. By itself the space goes in only where the model is as certain as it has to be to make two words of one. Where the model is not sure of it, which happens most in lists ("bread,milk"), nothing is offered.
 - **What belongs together stays together:** addresses, file names, code, numbers, times, versions, "e.g.", smileys, searches like "label:Work", ratios like "one:many", and every line that looks like a command or a list of tags. A small letter behind a full stop stays too ("example.com").
-- **A word broken at the end of a line** and copied with its hyphen is put together again: "the main haz- ards" becomes "the main hazards".
+- **A word broken at the end of a line** and copied with its hyphen is put together again: "it was a very im- portant meeting" becomes "it was a very important meeting".
 - **A mistyped word with a space in front of the mark** is put right: "is there an updtae ?" becomes "is there an update ?".
 - **No letters come twice.** Of a word with a space in it, the one half could hang on the word beside it by a mark. Then the other half was made the whole word: "dinner,qu estion" became "dinner,qu question". Such a word stays as typed now.
 - **The window that asks for the permission** says now that grammar WriteRight is certain of goes in as you type. It has done so since 1.3.9.
 
-Of 2,898 lines with a mistake that people really typed, 1,567 come out entirely right when the suggestions are taken, and 1,542 did before. None is worse, and of 9,440 lines without a mistake not one more is changed. A test that asks for a space behind every mark put 1,500 into 423,648 further lines, and 1 to 6 of those were wrong.
+With the model before, these rules alone took the 2,898 lines with a mistake from 1,542 entirely right to 1,567. None was worse for them, and of the 9,440 lines without a mistake not one more was changed. With the new model it is 1,681 and 96 changed, as above. A test that asks for a space behind every mark put 1,500 into 423,648 further lines, and 1 to 6 of those were wrong.
 
 ## 1.3.9
 
