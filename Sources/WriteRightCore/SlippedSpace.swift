@@ -24,6 +24,8 @@ enum SlippedSpace {
         let rest = String(word.dropFirst()), whole = front + String(first)
         guard rest.first != first, WordLists.shared.isInUse(whole) || smallWords.contains(whole) else { return false }
         guard isAWord(front) else { return WordLists.shared.isInUse(rest) }
+        // ("a nwe phone" is a new one. But "the nwe" may be "then we")
+        if front != "the", hasSwappedLetters(word, of: "new") { return false }
         return smallWords.contains(rest) && !smallWords.contains { lacksALetter(word, of: $0) || hasSwappedLetters(word, of: $0) }
     }
 

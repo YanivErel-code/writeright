@@ -44,7 +44,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The app the last correction was sent to.
     private var correctedBundleId: String?
     /// Return waits for letters (`returnInIPadApp`). Nobody else types anything then, or lets the keys go: the message would be cut.
-    private var returnIsWaiting = false
+    private(set) var returnIsWaiting = false
     private var permissionTimer: Timer?
     /// The check of the sentence that is typed or clicked into: when it asks, and when it shows.
     private let sentenceCheck = SentenceCheck()

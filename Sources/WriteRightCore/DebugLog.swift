@@ -332,17 +332,17 @@ public final class DebugLog: ObservableObject, @unchecked Sendable {
         if !model { return noCheck("the model is not ready") }
     }
 
-    /// Nothing of what is typed is in this line, so it is written for a paused app as well. The same one is written every ten seconds at most.
+    /// Nothing of what is typed is in this line, so it is written for a paused app as well. The same one is written again only after ten seconds
+    /// without it: one every ten seconds would tell how long somebody typed at a hidden prompt.
     func noCheck(_ why: String) {
         let app = place()
         if isNew(why, in: app) { write(.noCheck, in: app, hidden: nil) { ["why": .text(why)] } }
     }
 
     private func isNew(_ why: String, in app: DebugApp) -> Bool {
-        let time = now()
-        if let last = lastNoCheck, last.why == why, last.app == app, time.timeIntervalSince(last.at) < 10 { return false }
+        let time = now(), last = lastNoCheck
         lastNoCheck = (why, app, time)
-        return true
+        return last.map { $0.why != why || $0.app != app || time.timeIntervalSince($0.at) >= 10 } ?? true
     }
 
     /// A check is about to begin. Nil while the log is off.

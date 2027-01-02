@@ -419,7 +419,7 @@ final class TwoAtOnceTests: XCTestCase {
             XCTAssertTrue(SlippedSpace.lacksItsFirstLetter(in: front, word), "\(front) \(word)")
         }
         for (front, word) in [
-            ("to", "othe"), ("i", "tthe"), ("do", "nto"), ("i", "tink"), ("hi", "ther"), ("the", "compnies"), ("", "rthe"), ("qz", "rthe"), ("fo", "rqz"), ("(fo", "rthe"),
+            ("to", "othe"), ("i", "tthe"), ("do", "nto"), ("i", "tink"), ("a", "nwe"), ("hi", "ther"), ("the", "compnies"), ("", "rthe"), ("qz", "rthe"), ("fo", "rqz"), ("(fo", "rthe"),
         ] {
             XCTAssertFalse(SlippedSpace.lacksItsFirstLetter(in: front, word), "\(front) \(word)")
         }

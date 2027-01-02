@@ -399,6 +399,21 @@ final class DebugLogSessionTests: XCTestCase {
         XCTAssertEqual(try desk.box.told("no check", fields: ["why", "app"]), ["paused, Notes"], "that nothing is checked is said")
     }
 
+    /// One line every ten seconds would tell how long a hidden line was.
+    ///
+    /// Fails without: the new time in `isNew`, also when the line is left out.
+    func testThatNothingIsCheckedIsSaidOnceHoweverLongSomebodyTypes() async throws {
+        let desk = try DebugLogDesk(self)
+        for _ in 0..<8 {
+            desk.box.log.noCheck("not on screen")
+            await desk.wait(4)
+        }
+        XCTAssertEqual(try desk.box.told("no check", fields: ["why"]), ["not on screen"])
+        await desk.wait(7)
+        desk.box.log.noCheck("not on screen")
+        XCTAssertEqual(try desk.box.told("no check", fields: ["why"]), ["not on screen", "not on screen"], "after a while without it, it is news again")
+    }
+
     // MARK: Sentences
 
     /// Fails without: the notes of what was sent, what came back, each change and the rule behind it, and what was offered.

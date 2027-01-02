@@ -20,6 +20,8 @@ protocol KeyTapClient: AnyObject {
     func mouseWentDown()
     /// Key presses may have been missed.
     func listenerWasOff()
+    /// Return is held until the letters in front of it are in the text. Nobody else lets the keys go then.
+    var returnIsWaiting: Bool { get }
 }
 
 /// The key listener: the one place all keys go through, the person's and WriteRight's own.
@@ -206,6 +208,8 @@ final class KeyTap: @unchecked Sendable {
     func whileKeysWait(_ apply: @escaping @MainActor () async -> Void) {
         hold()
         DispatchQueue.main.async {
+            // (pressed a moment before the keys were held, and decided about since: letting them go here would send Return at once)
+            if MainActor.assumeIsolated({ self.client?.returnIsWaiting == true }) { return }
             Task { @MainActor in
                 await apply()
                 self.release()
