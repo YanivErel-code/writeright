@@ -67,7 +67,7 @@ extension FastTypoCorrector {
     public func fixBeforeReturn(
         in text: String, personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
     ) -> (oldLength: Int, original: String, replacement: String)? {
-        guard WordBeforeReturn.mayBeFixed(in: text) else { return nil }
+        guard WordBeforeReturn.mayBeFixed(in: text) else { return debugWord?.left(.beforeReturn) }
         return fixBeforeReturn(in: text, personalDictionary: personalDictionary, closeWords: .decideForGood)
     }
 

@@ -590,6 +590,7 @@ public final class FloatingPillPanelController {
             fieldWhenItChanged = nil
             windowWatcher.stop()
         }
+        DebugLog.shared.onScreen(board.signsOnScreen, card: board.card != nil, message: model.statusToast)
     }
 
     /// - Parameter body: the piece as it is seen; nil takes the panel off the screen.
@@ -669,6 +670,7 @@ public final class FloatingPillPanelController {
             model.onApply?()
             return
         case .later(let checkAgain):
+            DebugLog.shared.signsWait()
             render()
             if checkAgain {
                 onSurroundingsChanged?()
@@ -696,6 +698,7 @@ public final class FloatingPillPanelController {
         let placer = OverlayPlacer(surroundings: surroundings, flagged: drawable.spans)
         self.placer = placer
         let place = badgePlace(with: placer, underlinesShown: underlined)
+        DebugLog.shared.signs(underlines: drawable.spans.count, badge: place)
         let actions = board.signsPlaced(underlines: underlined, badge: place?.frame, pointer: NSEvent.mouseLocation)
         render()
         carryOut(actions)
@@ -743,6 +746,7 @@ public final class FloatingPillPanelController {
             guard verdict != .stays else { return }
             self.placer = next
             let again = verdict == .movesOn ? self.badgePlace(with: next, underlinesShown: underlinesShown) : nil
+            DebugLog.shared.badgeMoves(to: again)
             let actions = self.board.badgeMoved(to: again?.frame)
             self.render()
             self.carryOut(actions)

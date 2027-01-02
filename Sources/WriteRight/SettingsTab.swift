@@ -24,6 +24,7 @@ struct SettingsTab: View {
             updatesSection
             pausedAppsSection
             aboutSection
+            DebugLogSection(log: .shared)
         }
         .formStyle(.grouped)
     }

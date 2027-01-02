@@ -148,6 +148,8 @@ public final class SentenceCheck {
     /// slower to hand its text over, the look comes later (`CheckPace.lookingLate`).
     nonisolated static let longestLookAhead: TimeInterval = 0.01
 
+    /// Notes what becomes of the next check, while the debug log is on.
+    public var debug: DebugCheck?
     private let clock: Clock
     private var task: Task<Void, Never>?
     /// How long the last look ahead took, in whatever field. In another one the first look finds out.
@@ -177,7 +179,9 @@ public final class SentenceCheck {
         show: @escaping @MainActor (Offer, Reading) -> Void,
         showNothing: @escaping @MainActor () -> Void
     ) {
-        let earlier = task
+        let (debug, earlier) = (self.debug, task)
+        self.debug = nil
+        let (read, ask, show, showNothing) = DebugCheck.watching(debug, read, ask, show, showNothing)
         earlier?.cancel()
         let start = clock.now()
         let pace = lookAheadTook > Self.longestLookAhead ? pace.lookingLate : pace
@@ -188,7 +192,10 @@ public final class SentenceCheck {
             return read(toShow)
         }
         task = Task { @MainActor [clock] in
-            await Self.run(pace, from: start, clock: clock, after: earlier, read: timedRead, ask: ask, show: show, showNothing: showNothing)
+            await DebugCheck.$current.withValue(debug) {
+                await Self.run(pace, from: start, clock: clock, after: earlier, read: timedRead, ask: ask, show: show, showNothing: showNothing)
+            }
+            debug?.isOver(wasGivenUp: Task.isCancelled)
             // Also when this one was given up before it asked: the next one waits for this one only.
             await earlier?.value
         }

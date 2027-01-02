@@ -225,24 +225,24 @@ public final class LocalGrammarLLM {
             cleaned = String(cleaned.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
-        guard !cleaned.isEmpty else { return nil }
+        guard !cleaned.isEmpty else { return DebugCheck.drops(.empty) }
         let trimmedOrig = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard cleaned != trimmedOrig else { return nil }
+        guard cleaned != trimmedOrig else { return DebugCheck.drops(.sameText) }
 
         // Hallucination / answer length guard
         let ratio = Double(cleaned.count) / Double(max(1, trimmedOrig.count))
         if ratio < 0.45 || ratio > 1.8 {
-            return nil
+            return DebugCheck.drops(.length)
         }
 
         // A correction is the same text, repaired. Reject a reply that adds line breaks or invisible
         // characters (it would be typed into the user's document or shell), and one that shares too
         // few words with the original: that is an answer, a refusal or invented text, whatever its length.
         if introducesControlCharacters(cleaned, comparedTo: trimmedOrig) {
-            return nil
+            return DebugCheck.drops(.lineBreak)
         }
         if !isPlausibleRewrite(of: trimmedOrig, as: cleaned) {
-            return nil
+            return DebugCheck.drops(.otherWords)
         }
 
         // Conversational filler / question-answering guard
@@ -259,7 +259,7 @@ public final class LocalGrammarLLM {
         ]
         for entry in wordGuardedPrefixes {
             if lowerCleaned.hasPrefix(entry.prefix) && firstOrigWord != entry.word {
-                return nil
+                return DebugCheck.drops(.answer)
             }
         }
 
@@ -269,7 +269,7 @@ public final class LocalGrammarLLM {
         ]
         for prefix in fillerPrefixes {
             if lowerCleaned.hasPrefix(prefix) && !lowerOrig.hasPrefix(prefix) {
-                return nil
+                return DebugCheck.drops(.answer)
             }
         }
 

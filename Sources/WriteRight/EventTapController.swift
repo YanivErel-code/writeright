@@ -64,6 +64,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     private var rememberingJudge: RememberingWordJudge?
     /// Asks the same model about a word that was left, when there are words behind it.
     private var secondLook: SecondLook?
+    /// What happened to each word and sentence, in a file, while somebody has that switched on (DebugLog.swift).
+    let debug = DebugLog.shared
 
     nonisolated static let delimiterSet: Set<String> = [" ", ".", ",", "?", "!", ";", ":"]
     private static let maxOnDemandCharacters = 1500
@@ -94,6 +96,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         secondLook = SecondLook(reader: scorer)
         rememberingJudge = judge
         corrector.wordJudge = judge
+        tellDebugLogWhereItIs()
+        byItself.onLeft = { [debug] in debug.byItself($0, $1, leftBecause: $2) }
 
         bindExternalPillCallbacks()
         replacer.send = { [weak self] keys, pace in
@@ -188,6 +192,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// Adds a row to the "not corrected" list. Called from inside the key listener, so the change
     /// to published state is made after the key has been passed on.
     private func noteSkip(_ reason: SkipReason) {
+        debug.left(reason)
         let appLabel = frontmostAppName
         DispatchQueue.main.async { [weak self] in
             self?.skipLog.note(reason, appName: appLabel)
@@ -239,6 +244,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         // The notification about a changed keyboard layout can be missed as well.
         inputSource.refresh()
         refreshHiddenTyping()
+        debug.timePasses()
     }
 
     /// "Paused means off": the listener then lets every key go on without a look at it.
@@ -283,6 +289,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         )
         if began {
             // One row in "Not Corrected" when it begins, not one for every look.
+            debug.left(.secureInput)
             skipLog.note(.secureInput, appName: notice.appName.isEmpty ? frontmostAppName : notice.appName)
         }
     }
@@ -449,6 +456,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let hasCtrl = flags.contains(.maskControl)
         let hasAlt = flags.contains(.maskAlternate)
         let hasShift = flags.contains(.maskShift)
+        debug.keyPressed(at: event.timestamp)
         learner.noteKeyDown(event, buffer: buffer, plainLayout: inputSource.isPlainKeyboardLayout)
 
         if mayAct && buffer.isTerminalApp { replacer.terminal.look(in: buffer.appBundleId) }
@@ -555,6 +563,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     lineEnded()
                 }
             }
+            debug.wordStays()
             lineEnded()
             return .pass
         }
@@ -586,6 +595,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 return KeyDecision(answer: .replace(keys, pace: replacer.pace(inTerminal: buffer.isTerminalApp), thenEvent: false)) { [self] in
                     correctedBundleId = activeBundleId
                     lastAutoCorrection = nil
+                    debug.putBack(last.correctedWord, last.originalWord)
                     let toDrop = last.correctedWord.count + last.delimiter.count
                     if let fix = last.ofTheSentence {
                         // It stays as it was typed from now on
@@ -681,6 +691,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 }
             }
 
+            debug.wordStays()
             lastAutoCorrection = nil
             buffer.append(typed)
             inspectFocusedField(pace(afterTyping: typed), preferAXField: !buffer.isTerminalApp)
@@ -699,6 +710,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The keys of a fix are on their way: the record of what was typed follows, and the history.
     private func noteLiveFix(_ span: LiveFix, delimiter: String, in bundleId: String, kind: CorrectionKind = .liveTypo) {
         correctedBundleId = bundleId
+        if kind == .liveTypo { debug.fixed(span) }
         if buffer.text.hasSuffix(span.original) {
             buffer.replaceTrailingWord(oldLength: span.original.count, with: span.replacement, delimiter: delimiter)
         } else {
@@ -724,6 +736,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The key is swallowed, and all later ones wait until the suggestion is in the text.
     private func acceptSuggestion() -> KeyDecision {
         KeyDecision(answer: .swallowAndHold(KeyTap.longestHold)) { [self] in
+            debug.suggestionIsTaken(by: .optionTab)
             applySuggestionNow()
             keyTap?.release()
         }
@@ -775,6 +788,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let last = WordBeforeAMark(endOf: buffer)
         let typedText = last.typed.text
         let streakBefore = corrector.capsLockStreakActive
+        debug.word(typedText, endedBy: delimiter, fixer: corrector)
         let latest = DispatchTime.now() + SecondLook.longestHold
 
         return LiveCorrectionSteps.run(
@@ -834,6 +848,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let inTerminal = buffer.isTerminalApp
         // There all that is known of the line is what was typed. Elsewhere the field says what stands in front of the word.
         if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return .nothingToFix }
+        debug.word(typedText, endedBy: "\r", fixer: corrector)
         let mayFix = { [corrector] in corrector.mayFixBeforeReturn(in: typedText, personalDictionary: dictionary) }
         let latest = DispatchTime.now() + SecondLook.longestHold
 
@@ -846,7 +861,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             },
             decide: { allowed in
                 // Return may choose from the list, and every key changes what it offers
-                allowed.offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
+                allowed.offersAList ? debug.returnMayChoose(behind: allowed.text) : learner.decideBeforeReturn(on: allowed.text) {
                     corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
                 }.map { LiveFix($0, behind: last.marks) }
                     ?? secondLook(in: allowed.text, upTo: last, onScreen: allowed.onScreen, before: latest, beforeReturn: true)
@@ -902,6 +917,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             corrector.resetCapsLockStreak()
             return .closed(.fieldNotReadable)
         }
+        debug.fieldShows(textBeforeCaret)
         // A leading capital at the start of a field only where the field really starts here, and
         // only in multi-line text: not in a search box, address bar, user-name or file-name field.
         return .open((
@@ -921,6 +937,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     }
 
     private func terminalDisplaysTypedLine(_ typed: String, onScreen: String?) -> Bool {
+        debug.terminalShows(onScreen, typed: typed)
         if let onScreen { return KeystrokeBuffer.isTypedTextEchoed(typed, inVisibleTail: onScreen) }
         // This terminal does not expose its text: fall back to what was just run.
         learner.noteLineNotSeenOnScreen(buffer: buffer)
@@ -1045,6 +1062,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         guard caret.kind == .editableText, !caret.offersAList, let text = caret.textBeforeCaret.map(SentenceByItself.plain),
               !AccessibilityContext.lineGoesOnBehindTheCaret()
         else { return nil }
+        debug.fieldShows(text)
         return (text, caret.reachesFieldStart)
     }
 
@@ -1063,7 +1081,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 guard front.text.hasSuffix(since) else { return nil }
                 return SentenceByItself.sentence(atTheEndOf: String(front.text.dropLast(since.count)), typed: asked, isWhole: front.isWhole)
             },
-            ask: { [weak self] in try await self?.proofreadText($0, leavingAlone: justPutBack, isTypingCheck: true) },
+            ask: { [weak self] text in
+                try await self?.debug.askedAhead(text, typed: asked) { try await self?.proofreadText(text, leavingAlone: justPutBack, isTypingCheck: true) }
+            },
             answered: { [weak self] in self?.putTheSentenceRight(ifStillAt: asked, in: bundleId) }
         )
     }
@@ -1071,7 +1091,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The answer is there. If no letter has been typed since, now is the moment with the least to take back; if one has, it is the end of
     /// that word.
     private func putTheSentenceRight(ifStillAt asked: String, in bundleId: String) {
-        guard let limits = sureFixes, byItself.hasAFix(limits), buffer.text == asked, let keyTap else { return }
+        guard let limits = sureFixes else { return }
+        byItself.tellsWhatStays(limits)
+        guard byItself.hasAFix(limits), buffer.text == asked, let keyTap else { return }
         keyTap.whileKeysWait { [weak self] in
             guard let self, self.isStillTyping(behind: asked, in: bundleId), self.buffer.text == asked,
                   let fix = self.sentenceFixBetweenWords(in: bundleId)
@@ -1094,6 +1116,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     }
 
     private func noteSentenceFix(_ fix: SentenceByItself.Fix, delimiter: String, in bundleId: String) {
+        debug.wordStays()
+        for step in fix.steps { debug.byItself(step.word, step.meant) }
         noteLiveFix(fix.keys, delimiter: delimiter, in: bundleId, kind: .grammarFix)
         byItself.noteMade(fix)
     }
@@ -1135,7 +1159,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         } else {
             giveUpCheck()
             let port = llamaManager.port, localModel = self.localModel
-            byItself.askBeforeReturn(about: sentence, before: latest) { text in
+            byItself.askBeforeReturn(about: sentence, before: latest, debug: { [debug, buffer] in debug.askedAtReturn(sentence, typed: buffer.text) }) { text in
                 try await GrammarProofreader.suggestion(
                     for: text, engine: conditions.engine, personalDictionary: conditions.personalDictionary, typoFixer: { $0 },
                     ask: { sent, withExamples in
@@ -1190,6 +1214,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         giveUpCheck()
         // Without the permission nothing is read, even where macOS would still answer until WriteRight
         // is quit.
+        debug.checksNeed(permission: isAccessibilityGranted, isEnabled: settings.isEnabled, suggestions: settings.floatingGrammarPill, model: llamaManager.state.isReady)
         guard isAccessibilityGranted, settings.isEnabled, settings.floatingGrammarPill, llamaManager.state.isReady else { return }
         llamaManager.stayAwake(isWriting: pace.isOfWriting, settings: settings)
 
@@ -1198,6 +1223,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         // applies must not change the word that was put back a moment before.
         let justPutBack = learner.wordsJustPutBack(in: buffer)
 
+        sentenceCheck.debug = debug.check(typed: typed)
         sentenceCheck.begin(
             pace,
             read: { [weak self] toShow in
@@ -1220,12 +1246,15 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     ///   - toShow: something is about to be shown, so it is asked where things are, too.
     private func lookAtField(preferAXField: Bool, typed: String, toShow: Bool) -> SentenceCheck.Look<FieldReading> {
         let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        DebugCheck.looks(at: .app)
         guard !front.isEmpty, front != Bundle.main.bundleIdentifier, !settings.isAppIgnored(front) else { return .leaveAlone }
         // The checks may have been switched off, or the permission taken away, since the last key.
+        DebugCheck.looks(at: .switches)
         guard isAccessibilityGranted, settings.isEnabled, settings.floatingGrammarPill else { return .leaveAlone }
 
         // It says so for a password field and while Secure Input is on, and has read no text then.
         let context = AccessibilityContext.captureFocusedContext(readsPlaces: toShow)
+        DebugCheck.looks(at: .secureField)
         guard !context.isSecureField else { return .leaveAlone }
 
         var draft = typed.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1237,12 +1266,17 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         {
             draft = extracted.sentence
             range = extracted.range
+            debug.fieldShows(draft)
         } else {
+            DebugCheck.looks(at: .commandLine)
             guard !buffer.isShellCommandLine(guardEnabled: settings.smartTerminalCommandGuard) else { return .leaveAlone }
+            DebugCheck.looks(at: .typedSince)
             guard buffer.text == typed, buffer.appBundleId == front else { return .leaveAlone }
             // The keystroke log is used as the draft only where it is known to be text on screen:
             // an echoing terminal, or a real text element whose value just cannot be read. Never
             // for a remote screen, VM window or canvas, where it could be a password.
+            debug.fieldShows(nil)
+            DebugCheck.looks(at: .onScreen)
             if context.isTerminalApp {
                 guard terminalDisplaysTypedLine(typed) else { return .leaveAlone }
             } else {
@@ -1252,6 +1286,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             }
         }
 
+        DebugCheck.looks(at: .dismissed)
         guard draft.count >= 4 else { return .tooShort }
         guard !dismissedOriginals.contains(draft) else { return .leaveAlone }
         return .sentence(draft, FieldReading(context: context, sentenceRange: range))
@@ -1348,6 +1383,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             brokenOff: { [weak self] in self?.suggestionWasBrokenOff(context) }
         )
 
+        debug.applied(suggestion.original, suggestion.corrected, applied)
         if applied {
             if let plan = KeystrokeBuffer.tailReplacementPlan(
                 buffer: currentBuf,
@@ -1472,6 +1508,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             return
         }
         giveUpCheck()
+        // (What a terminal shows of the line it has just been asked about: `terminalDisplaysTypedLine`)
+        if !isBufferReplacement || !context.isTerminalApp { debug.fieldShows(isBufferReplacement ? nil : text) }
         llamaManager.stayAwake(isWriting: true, settings: settings)
         // Every way this ends takes the message away or puts another one in its place
         floatingPill.showToast("Checking…", style: .working, near: context, duration: GivableReply.longestReply)
@@ -1479,7 +1517,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                guard let result = try await self.proofreadText(text) else {
+                guard let result = try await self.debug.askedFor(text, { try await self.proofreadText(text) }) else {
                     let answer = await GrammarProofreader.nothingToOffer(
                         for: text, personalDictionary: self.settings.personalDictionary
                     )
@@ -1533,6 +1571,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     brokenOff: { [weak self] in self?.suggestionWasBrokenOff(applyContext) }
                 )
 
+                self.debug.applied(suggestion.original, suggestion.corrected, applied, by: .askedFor)
                 if applied {
                     if isBufferReplacement {
                         self.buffer.replaceText(with: KeystrokeBuffer.tailReplacementPlan(

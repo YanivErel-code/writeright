@@ -79,6 +79,7 @@ public final class WordLearner {
         now: Date = Date(),
         fixer: () -> (oldLength: Int, original: String, replacement: String)?
     ) -> (oldLength: Int, original: String, replacement: String)? {
+        corrector.debugWord?.reads(text)
         if leavesAsPutBack(text, buffer: buffer, now: now) { return nil }
         guard let span = fixer(), allowsFix(span, computedFrom: text, buffer: buffer, now: now) else { return nil }
         return span
@@ -110,6 +111,7 @@ public final class WordLearner {
         fixer: () -> (oldLength: Int, original: String, replacement: String)?
     ) -> (oldLength: Int, original: String, replacement: String)? {
         unseenLine = nil
+        corrector.debugWord?.reads(text)
         let line = RejectionMemory.place(after: text)
         guard line != lineFixedByReturn, !memory.wordCameBack(atTheEndOf: text), let span = fixer() else { return nil }
         lineFixedByReturn = line

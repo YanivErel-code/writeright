@@ -12,6 +12,8 @@ public final class FastTypoCorrector {
     /// `applyLiveCorrectionsToSentence` ever ask it; `mayCorrectTrailingSpan` and
     /// `wouldCorrectTrailingSpan` never do.
     public var wordJudge: WordChoiceJudge?
+    /// The notes about the word a key has just finished, while the debug log is on.
+    var debugWord: DebugWord?
 
     /// Set while a whole sentence is cleaned in one go: how much the judge may still be asked.
     /// One finished word costs at most one question, which has its own time limit. A pasted text
@@ -605,15 +607,16 @@ public final class FastTypoCorrector {
         personalDictionary: Set<String>,
         closeWords handling: CloseWordsHandling
     ) -> String? {
+        debugWord?.begins()
         guard !word.isEmpty else { return nil }
 
         // Standalone lowercase "i" -> "I", unless the user undid it or keeps "i" as a word of their own
         if word == "i" {
-            return (sessionIgnoredWords.contains("i") || personalDictionary.contains("i")) ? nil : "I"
+            return (sessionIgnoredWords.contains("i") || personalDictionary.contains("i")) ? debugWord?.left(.ownWord) : "I"
         }
 
         // Skip single-character tokens
-        guard word.count >= 2 else { return nil }
+        guard word.count >= 2 else { return debugWord?.left(.oneLetter) }
 
         // Hard skip guards: only ASCII letters and apostrophes
         for scalar in word.unicodeScalars {
@@ -622,13 +625,13 @@ public final class FastTypoCorrector {
             let isLower = (v >= 97 && v <= 122)
             let isApostrophe = (v == 39)
             if !isUpper && !isLower && !isApostrophe {
-                return nil
+                return debugWord?.left(.noWord)
             }
         }
 
         // Skip leading/trailing apostrophe weirdness
         if word.hasPrefix("'") || word.hasSuffix("'") {
-            return nil
+            return debugWord?.left(.apostropheAtTheEdge)
         }
 
         let lower = word.lowercased()
@@ -636,14 +639,14 @@ public final class FastTypoCorrector {
         // Skip ALLCAPS acronyms (length >= 2)
         let lettersOnly = word.filter { $0.isLetter }
         if lettersOnly.count >= 2 && lettersOnly.allSatisfy({ $0.isUppercase }) {
-            return nil
+            return debugWord?.left(.allCapitals)
         }
 
         // Skip camelCase / PascalCase with internal uppercase (e.g., macOS, iPad, camelCase, WriteRight)
         if word.count >= 2 {
             let tail = word.dropFirst()
             if tail.contains(where: { $0.isUppercase }) {
-                return nil
+                return debugWord?.left(.capitalInside)
             }
         }
 
@@ -652,12 +655,12 @@ public final class FastTypoCorrector {
             || sessionIgnoredWords.contains(lower)
             || Self.developerLexicon.contains(lower)
         {
-            return nil
+            return debugWord?.left(Self.developerLexicon.contains(lower) ? .toolName : .ownWord)
         }
 
         // 1. Curated high-confidence slip table
         if let mapped = Self.safeSlips[lower] {
-            guard let meant = handling == .probe ? mapped : wordOfTheTable(mapped, typed: word, in: sentenceContext) else { return nil }
+            guard let meant = handling == .probe ? mapped : wordOfTheTable(mapped, typed: word, in: sentenceContext) else { return debugWord?.left(.tableDoubted) }
             let styled = applyCaseStyle(from: word, to: meant)
             return styled == word ? nil : styled
         }
@@ -670,15 +673,15 @@ public final class FastTypoCorrector {
         // A word typed with a capital letter that the dictionary does not know is far more often a
         // name, a product or a place than a typo. Only the curated table above may change one;
         // silently turning somebody's surname into a different word is the worst thing this can do.
-        if word.first?.isUppercase == true { return nil }
+        if word.first?.isUppercase == true { return debugWord?.left(.capitalInFront) }
 
         // "infact" is two words, and "two partys" are parties: the right one is too far away to be seen here, and a wrong one is near
         // ("intact", "parts"). The check of the sentence sees both.
-        if GrammarGuardData.writtenAsOne[lower] != nil || lower.range(of: "[^aeiou]ys$", options: .regularExpression) != nil { return nil }
+        if GrammarGuardData.writtenAsOne[lower] != nil || lower.range(of: "[^aeiou]ys$", options: .regularExpression) != nil { return debugWord?.left(.twoWords) }
 
         // 2. The spell checker's words, for words >= 3 characters
         let text = Self.text(sentenceContext, endingWith: word)
-        guard word.count >= 3, isMisspelt(word, endOf: text) else { return nil }
+        guard word.count >= 3, isMisspelt(word, endOf: text) else { return debugWord?.left(.knownWord) }
         let close = closeWords(to: word, endOf: text)
         // Besides "there's" and "CEO's" the lists of words have none with an 's, no "government's": the word in front of it is looked
         // at, and what comes in for that has to be one that can have an 's. "Hsa's" is not "has's", and "dont's" not "don't's"
@@ -692,19 +695,21 @@ public final class FastTypoCorrector {
         // The same letters with a capital ("france" -> "France"), where no other word comes first
         if let name = close.caseFix, close.caseFixLeads || close.words.isEmpty { return name }
         // "brex" and "klarna" are companies, and no slip of "bred" and "karma". (With a capital to get, nothing else comes in below)
-        if close.caseFix == nil, CompanyNames.isUnlikeAnyWord(word) { return nil }
+        if close.caseFix == nil, CompanyNames.isUnlikeAnyWord(word) { return debugWord?.left(.companyName) }
         // No slip: the name of a tool, a word in use that only this spell checker lacks, or one of another English ("colour")
         guard let first = close.words.first, !GrammarGuardData.technicalWords.contains(lower), !WordLists.shared.isInUse(lower),
               !isSpelledRight(lower, language: "en_GB")
-        else { return nil }
+        else { return debugWord?.left(close.words.isEmpty ? .nothingClose : .inUse) }
 
         let candidates = Self.contractionByItsLetters(among: close.words, typed: lower).map { [$0] } ?? close.candidates
         if candidates.count >= 2 { decidedBetweenWords = true }
+        debugWord?.mayBe(candidates)
         var verdict = WordChoiceVerdict.unavailable
         if let judge = wordJudge {
             if handling == .probe { return first }
             if let sentence = WordChoiceContext.sentenceInFront(ofTrailingWord: word, in: text) {
                 verdict = ask(judge, which: candidates, after: sentence, insteadOf: word)
+                debugWord?.answered(verdict)
             }
         }
 
@@ -714,24 +719,24 @@ public final class FastTypoCorrector {
             // An answer that is not one of the words asked about is no answer. And where the typed letters are a
             // name, a language model finds it far less probable than "him" or "and", whatever the sentence: its
             // being sure of another word says nothing here.
-            guard candidates.contains(picked), close.caseFix == nil || picked == close.caseFix else { return nil }
+            guard candidates.contains(picked), close.caseFix == nil || picked == close.caseFix else { return debugWord?.left(.otherWord) }
             chosen = picked
         case .likely(let picked):
             // Two readings of the sentence agree: the model's leading word and the first close word of the spell
             // checker's list. That list says nothing about a word the spell checker never offers, or about a name
             // typed without its capital.
-            guard close.unoffered.isEmpty, close.caseFix == nil, picked == first else { return nil }
+            guard close.unoffered.isEmpty, close.caseFix == nil, picked == first else { return debugWord?.left(.onlyLeans) }
             chosen = first
         case .notSure:
-            return nil
+            return debugWord?.left(.notSure)
         case .gaveUp, .unavailable:
             guard close.unoffered.isEmpty, close.caseFix == nil,
                   let plain = Self.plainWord(among: close.words, typed: lower, leavingNoDoubt: verdict == .gaveUp || handling == .decideForGood)
-            else { return nil }
+            else { return debugWord?.left(verdict == .gaveUp ? .noAnswer : .nobodyToAsk) }
             chosen = plain
         }
         // "vnext" is a name and not "next"
-        return Slip.isALetterInFront(of: chosen.lowercased(), typed: lower) ? nil : chosen
+        return Slip.isALetterInFront(of: chosen.lowercased(), typed: lower) ? debugWord?.left(.letterInFront) : chosen
     }
 
     /// Which of the words was meant, or, where there is only one, whether that one was: "saskia" and "bulgogi" have only one word
@@ -764,7 +769,10 @@ public final class FastTypoCorrector {
         else { return mapped }
         let others = closeWords(to: typed, endOf: text).words.filter { $0 != mapped }
         guard !others.isEmpty else { return mapped }
-        switch judge.choose(among: [mapped] + others, after: sentence, insteadOf: nil) {
+        debugWord?.mayBe([mapped] + others)
+        let verdict = judge.choose(among: [mapped] + others, after: sentence, insteadOf: nil)
+        debugWord?.answered(verdict)
+        switch verdict {
         case .sure(let picked) where others.contains(picked): return picked
         case .likely(let picked) where others.contains(picked): return nil
         default: return mapped
@@ -1084,7 +1092,7 @@ public final class FastTypoCorrector {
            PersonalWords.word(in: lastToken, of: personalDictionary) != nil
         {
             streakState = false
-            return nil
+            return debugWord?.left(.ownWord)
         }
         guard let span = trailingSpanFix(
             in: bufferText,
@@ -1095,7 +1103,7 @@ public final class FastTypoCorrector {
         ) else { return nil }
         guard PersonalWords.areKept(from: span.original, in: span.replacement, of: personalDictionary) else {
             streakState = false
-            return nil
+            return debugWord?.left(.ownWord)
         }
         return span
     }
@@ -1197,7 +1205,7 @@ public final class FastTypoCorrector {
                 }
             }
             streakState = false
-            return nil
+            return debugWord?.left(.allCapitals)
         }
 
         // 3. Space-shift rescue for "o t<word>" -> "to <word>" (e.g., "want o tpackge" -> "want to package")

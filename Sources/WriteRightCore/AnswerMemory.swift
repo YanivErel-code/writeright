@@ -91,7 +91,10 @@ public final class SentenceAnswers {
         mayKeep: () -> Bool,
         find: () async throws -> (answer: GrammarCheckResult?, mayGetBetter: Bool)
     ) async throws -> GrammarCheckResult? {
-        if let known = memory.answer(to: text, under: conditions) { return known }
+        if let known = memory.answer(to: text, under: conditions) {
+            DebugCheck.current?.knowsTheAnswer()
+            return known
+        }
         let found = try await find()
         if !found.mayGetBetter, !Task.isCancelled, mayKeep() {
             memory.remember(found.answer, to: text, under: conditions)

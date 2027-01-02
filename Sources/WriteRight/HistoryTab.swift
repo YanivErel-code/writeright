@@ -14,7 +14,7 @@ struct HistoryTab: View {
             ContentUnavailableView {
                 Label("No Fixes Yet", systemImage: "checkmark.bubble")
             } description: {
-                Text("Fixes made since WriteRight was started appear here. They are kept in memory only and never written to disk.")
+                Text("Fixes made since WriteRight was started appear here. " + DebugLog.shared.whereFixesAre)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -37,7 +37,7 @@ struct HistoryTab: View {
                             .accessibilityLabel("Clear history")
                     }
                 } footer: {
-                    footer("Kept in memory only, until WriteRight quits. Never written to disk.")
+                    footer(DebugLog.shared.whereFixesAre)
                 }
 
                 if !controller.skipLog.records.isEmpty {

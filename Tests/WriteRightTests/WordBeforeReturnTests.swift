@@ -297,7 +297,7 @@ final class WordBeforeReturnTests: XCTestCase {
             "if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return .nothingToFix }",
             "heldBackHere: placeLeftAlone(in: bundleId, guardsCommands: true),",
             "inTerminal ? terminalGate(typedText) : editableFieldGate(beforeReturn: true)",
-            "allowed.offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {",
+            "allowed.offersAList ? debug.returnMayChoose(behind: allowed.text) : learner.decideBeforeReturn(on: allowed.text) {",
             "corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)",
         ] { XCTAssertTrue(decision.contains(line), line) }
         XCTAssertTrue(app.contains("AccessibilityContext.caretContext(looksForAList: beforeReturn)"))

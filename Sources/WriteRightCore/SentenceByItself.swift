@@ -35,9 +35,18 @@ public final class SentenceByItself {
         public let keys: LiveFix
         let names: Set<String>
         /// The same, a piece at a time from the front to the back, each made in what the one before it left (`RejectionMemory`).
-        let steps: [LiveFix]
+        public let steps: [LiveFix]
         /// What stands in front of them.
         let front: String
+    }
+
+    /// Why a piece of an answer did not go in, for the debug log.
+    enum Left: String {
+        case unsure = "the model is not certain enough of it, or this kind of change is only offered"
+        case putBack = "put back here before"
+        case tooFarBack = "too far back to change it, or too many keys for a terminal"
+        case notTyped = "not all of it was typed here just now"
+        case textChanged = "the text is not the one the model read any more"
     }
 
     private struct Answer {
@@ -55,8 +64,15 @@ public final class SentenceByItself {
     private var lineChangedByReturn: Int?
     private var failuresInARow = 0
     private var pausedUntil: DispatchTime?
+    /// Told once for each line why a piece of an answer did not go in.
+    public var onLeft: (_ typed: String, _ meant: String, _ why: String) -> Void = { _, _, _ in }
+    private var told: Set<String> = []
 
     public init() {}
+
+    private func leaves(_ pieces: [SentencePiece], _ why: Left) {
+        for piece in pieces where told.insert(piece.name + why.rawValue).inserted { onLeft(piece.typed, piece.meant, why.rawValue) }
+    }
 
     // MARK: Asking ahead
 
@@ -110,20 +126,35 @@ public final class SentenceByItself {
         latest?.pieces.contains { isWanted($0, limits, at: .betweenWords) } ?? false
     }
 
-    private func isWanted(_ piece: SentencePiece, _ limits: SureFixes, at moment: Moment) -> Bool {
-        limits.allow(piece, at: moment) && !takenBack.contains(piece.name) && !putIn.contains(piece.name)
+    /// The answer is there: says of what the model is not certain.
+    public func tellsWhatStays(_ limits: SureFixes) {
+        leaves((latest?.pieces ?? []).filter { $0.wordsBehind > 0 && !limits.allow($0, at: .betweenWords) }, .unsure)
     }
+
+    private func isWanted(_ piece: SentencePiece, _ limits: SureFixes, at moment: Moment) -> Bool {
+        limits.allow(piece, at: moment) && !wasPutBack(piece)
+    }
+
+    private func wasPutBack(_ piece: SentencePiece) -> Bool { takenBack.contains(piece.name) || putIn.contains(piece.name) }
 
     // MARK: Asking at Return
 
     /// The answer about the whole line, if it can be had before `deadline`. Waits for it on this thread: the keys wait as well.
-    /// - Parameter ask: runs on another thread.
+    /// - Parameters:
+    ///   - debug: notes the question, when there is one.
+    ///   - ask: runs on another thread.
     public func askBeforeReturn(
-        about text: String, before deadline: DispatchTime, ask: @escaping @Sendable (String) async throws -> GrammarCheckResult?
+        about text: String, before deadline: DispatchTime, debug: () -> DebugCheck? = { nil },
+        ask: @escaping @Sendable (String) async throws -> GrammarCheckResult?
     ) {
         guard latest?.text != text, Self.isASentence(text), DispatchTime.now() + Self.shortestQuestion < deadline else { return }
         if let pausedUntil, DispatchTime.now() < pausedUntil { return }
-        switch Self.answer(before: deadline, { try await ask(text) }) {
+        let note = debug()
+        defer { note?.returnGoesOn() }
+        switch Self.answer(before: deadline, {
+            guard let note else { return try await ask(text) }
+            return try await note.around(text) { try await ask(text) }
+        }) {
         case .some(let result):
             failuresInARow = 0
             pausedUntil = nil
@@ -169,14 +200,26 @@ public final class SentenceByItself {
         guard let latest, Self.isASentence(line), moment == .betweenWords || mayChange(line, inTerminal: buffer.isTerminalApp),
               let place = text.range(of: latest.text, options: [.backwards, .literal]),
               text[..<place.lowerBound].last.map(\.isWhitespace) ?? true
-        else { return nil }
+        else {
+            if let latest, text.range(of: latest.text, options: [.backwards, .literal]) == nil { leaves(latest.pieces.filter { isWanted($0, limits, at: moment) }, .textChanged) }
+            return nil
+        }
         let behind = text[place.upperBound...]
         guard !behind.contains(where: \.isNewline), behind.first.map({ $0.isWhitespace || ".,!?;:".contains($0) }) ?? true else { return nil }
 
         let checked = Array(latest.text), inFront = String(text[..<place.lowerBound])
         var pieces = latest.pieces.filter { piece in
-            isWanted(piece, limits, at: moment)
-                && !Self.words(of: piece.typed, behind: inFront + String(checked[..<piece.place.lowerBound])).contains { cameBack($0.word, $0.front) }
+            guard limits.allow(piece, at: moment) else {
+                // (With nothing behind it yet it is asked about again)
+                if piece.wordsBehind > 0 || moment == .beforeReturn { leaves([piece], .unsure) }
+                return false
+            }
+            let front = inFront + String(checked[..<piece.place.lowerBound])
+            guard !wasPutBack(piece), !Self.words(of: piece.typed, behind: front).contains(where: { cameBack($0.word, $0.front) }) else {
+                leaves([piece], .putBack)
+                return false
+            }
+            return true
         }
         while let first = pieces.first, let last = pieces.last {
             let whole = Array(SentencePiece.text(latest.text, with: pieces)), rest = checked.count - last.place.upperBound
@@ -193,7 +236,7 @@ public final class SentenceByItself {
                 )
             }
             // What stands further back stays an offer
-            pieces.removeFirst()
+            leaves([pieces.removeFirst()], Self.isShortEnough(fix, at: pace, moment) ? .notTyped : .tooFarBack)
         }
         return nil
     }
@@ -251,6 +294,7 @@ public final class SentenceByItself {
     /// Return goes on.
     public func lineEnded() {
         putIn.removeAll()
+        told.removeAll()
         forget()
     }
 

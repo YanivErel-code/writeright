@@ -135,10 +135,10 @@ final class PermissionGuideTests: XCTestCase {
         // 1. Nothing stored or sent.
         XCTAssertTrue(PermissionGuide.never[0].contains("kept in memory only"))
         readmeSays("Both are kept in memory only.")
-        readmeSays("Nothing you type is logged or sent over the network.")
-        // The one thing that is stored: a word WriteRight learned. The screen and the README name it.
-        XCTAssertTrue(PermissionGuide.never[0].contains("One exception: a word whose correction you rejected is saved for your dictionary"))
-        readmeSays("Nothing you type is written to disk either, with one exception: a word whose correction you rejected is saved")
+        readmeSays("Nothing you type is sent over the network.")
+        // What is stored: a word WriteRight learned, and the debug log while somebody wants it. The screen and the README name it.
+        XCTAssertTrue(PermissionGuide.never[0].contains("Two exceptions: a word whose correction you rejected is saved for your dictionary, and the debug log"))
+        readmeSays("Nothing you type is written to disk either, with two exceptions: a word whose correction you rejected is saved")
         // Also a word that was rejected once and is not learned yet: the README and SECURITY.md say so.
         readmeSays("is kept in the settings with a count and the day and time of the first rejection, for a week at most")
         // 2. Password fields and Secure Input, with the limit the README and SECURITY.md name.

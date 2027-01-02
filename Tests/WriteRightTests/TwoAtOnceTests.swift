@@ -231,4 +231,100 @@ final class TwoAtOnceTests: XCTestCase {
             XCTAssertEqual(another.buffer.text, "")
         }
     }
+
+    // MARK: What the debug log says of it
+
+    private func box(_ typist: Typist, app: String = "com.example.chat") throws -> DebugLogBox {
+        let box = try DebugLogBox(self, isSeen: false)
+        box.app.id = app
+        typist.debug = box.log
+        return box
+    }
+
+    /// Fails without: `byItself` and `wordStays` in `noteSentenceFix`, `onLeft`, and `putBack` at Delete.
+    func testTheLogTellsWhatTheSentenceDid() throws {
+        let (typist, _) = try typist(sure: ["therre": "there"])
+        let box = try box(typist)
+        typist.sentences = sentences(["it": "is"])
+        typist.type("So the key it ")
+        typist.delete()
+        typist.type("not here or therre")
+        typist.pressReturn()
+        XCTAssertEqual(try box.told("word", "fix", "by itself", "put back", fields: ["kind", "done", "by", "from", "to", "why"]), [
+            "by itself, fixed, -, it, is, -",
+            "put back, -, -, is, it, -",
+            "by itself, left, -, it, is, put back here before",
+            "word, fixed, -, -, there, -",
+            "fix, -, the typo fixer, therre, there, -",
+        ])
+    }
+
+    /// Fails without: each of the reasons in `SentenceByItself.fix` and `tellsWhatStays`.
+    func testTheLogTellsWhyAPieceOfTheSentenceStays() throws {
+        func why(app: String = "com.example.chat", _ prepare: (Typist) -> Void = { _ in }, _ text: String = "So the key it not here ") throws -> [String] {
+            let (typist, _) = try typist(app: app)
+            typist.sentences = sentences(["it": "is"])
+            let box = try box(typist, app: app)
+            prepare(typist)
+            typist.type(text)
+            XCTAssertEqual(typist.fixes, [])
+            return try box.told("by itself", fields: ["from", "to", "done", "why"])
+        }
+        XCTAssertEqual(try why({ $0.limits = SureFixes(limits: [:]) }), ["it, is, left, the model is not certain enough of it, or this kind of change is only offered"], "once, and not for every word")
+        XCTAssertEqual(try why(app: terminal, { typist in
+            let all = typist.sentences
+            typist.sentences = { $0.hasSuffix("hanging") ? all?($0) : nil }
+        }, "So the key it not hanging "), ["it, is, left, too far back to change it, or too many keys for a terminal"])
+        XCTAssertEqual(try why({ $0.click(caretAfter: "So the key it ") }, "not here or there "), ["it, is, left, not all of it was typed here just now"])
+    }
+
+    /// The gate of the terminal is content, and the log wants to see the line in one piece: then it says what was done and no word of it.
+    ///
+    /// Fails without: `terminalShows` in the look at a terminal.
+    func testTheLogSaysNothingOfWordsItDidNotSee() throws {
+        let (typist, _) = try typist(app: terminal)
+        typist.sentences = sentences(["it": "is"])
+        let box = try box(typist, app: terminal)
+        typist.screen = { "$ " + $0.split(separator: " ").reversed().joined(separator: " / ") }
+        typist.type("So the key it not here ")
+        XCTAssertEqual(typist.fixes, ["it>is"])
+        XCTAssertEqual(try box.told("by itself", fields: ["done", "from", "to"]), ["fixed, -, -"])
+        for word in ["key", "here"] { XCTAssertFalse(box.text.contains(word), word) }
+    }
+
+    /// Fails without: `looksAgain` in front of `standsInOnePiece`, and its reason.
+    func testTheLogTellsOfAWordWithAMarkAndOfOneTheTerminalBroke() throws {
+        let (typist, _) = try typist(app: terminal, sure: ["befroe": "before"], makes: ["compnies": "companies"])
+        let box = try box(typist, app: terminal)
+        typist.type("did we do this befroe? ")
+        XCTAssertEqual(try box.told("word", "fix", fields: ["kind", "word", "from", "to", "endedBy"]), ["word, befroe, -, before, Space", "fix, -, befroe?, before?, -"])
+        typist.screen = { $0.replacingOccurrences(of: "compnies there", with: "compnies\n    there") }
+        typist.type("we met the compnies there ")
+        XCTAssertEqual(try box.told("second look", fields: ["word", "done", "why"]), ["compnies, left, the terminal does not show it in one piece with the words behind it"])
+    }
+
+    /// The answer that is asked for while somebody types on is the one a check after the pause finds: what the model wrote stands in the line
+    /// of the first. At Return, whether it came in time.
+    ///
+    /// Fails without: `askedAhead`, `askedAtReturn`, `around` and `returnGoesOn`.
+    @MainActor func testTheLogHasTheAnswersThatWereAskedForAhead() async throws {
+        let box = try DebugLogBox(self), text = "So the key it not here"
+        @Sendable func reply(_ text: String, after seconds: Double = 0) async throws -> GrammarCheckResult? {
+            try await GrammarProofreader.suggestion(for: text, engine: .measuredModel(.compactReader), personalDictionary: [], typoFixer: { $0 }, ask: { sent, _ in
+                try await Task.sleep(for: .seconds(seconds))
+                let reply = sent.replacingOccurrences(of: " it ", with: " is ")
+                return .init(content: reply, finishReason: "stop", latencyMs: 1, pieces: [.init(text: reply, logprob: -0.0001)])
+            })
+        }
+        let found = try await box.log.askedAhead(text, typed: text) { try await reply(text) }
+        XCTAssertEqual(found?.corrected, "So the key is not here")
+        _ = try await box.log.askedAhead("So the key is not here", typed: "So the key is not here") { try await reply("So the key is not here") }
+        let byItself = SentenceByItself(), log = box.log
+        byItself.askBeforeReturn(about: text, before: .now() + 20, debug: { log.askedAtReturn(text, typed: text) }) { try await reply($0) }
+        byItself.askBeforeReturn(about: text + " now", before: .now() + 0.1, debug: { log.askedAtReturn(text + " now", typed: text) }) { try await reply($0, after: 5) }
+        XCTAssertEqual(try box.told("check", fields: ["text", "reply", "done"]), [
+            "So the key it not here, So the key is not here, offered", "So the key it not here, So the key is not here, offered",
+            "So the key it not here now, -, no answer in the time that Return waits",
+        ])
+    }
 }

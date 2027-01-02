@@ -228,7 +228,9 @@ public enum GrammarProofreader {
         let worthSending = await offTheCallersActor {
             gate.worthSending(original, personalDictionary) && (sent == original || gate.worthSending(sent, personalDictionary))
         }
+        DebugCheck.current?.sends(worthSending)
         if worthSending, sent.count >= 4, let answer = try await ask(sent, engine.asksWithExamples) {
+            DebugCheck.current?.answered(sent, answer)
             latencyMs = answer.latencyMs
             answered = answer.finishReason != "length"
             fromModel = usableText(of: answer, sent: sent)
@@ -295,6 +297,7 @@ public enum GrammarProofreader {
         ask: (_ text: String, _ withExamples: Bool) async throws -> Answer?
     ) async throws -> GrammarCheckResult? {
         let worthSending = await offTheCallersActor { gate.worthSendingByConfidence(original, personalDictionary) }
+        DebugCheck.current?.sends(worthSending)
         guard worthSending else { return nil }
         var replies: [(gap: String, reply: ReplyConfidence)] = []
         var hasAnswer = false, latencyMs = 0
@@ -308,10 +311,11 @@ public enum GrammarProofreader {
                 try Task.checkCancellation()
                 if let answer = try await ask(part.text, Engine.measuredModel(reader).asksWithExamples) {
                     latencyMs += answer.latencyMs
+                    DebugCheck.current?.answered(part.text, answer)
                     // (A reply that changes nothing is none here. But where the question word was put in, it agrees with that)
                     hasAnswer = hasAnswer || read != original && answer.finishReason != "length"
-                    if let proposal = usableText(of: answer, sent: part.text, keepingFences: true), let pieces = answer.pieces {
-                        reply = ReplyConfidence(pieces: pieces, text: proposal)
+                    if let proposal = usableText(of: answer, sent: part.text, keepingFences: true) {
+                        reply = answer.pieces.flatMap { ReplyConfidence(pieces: $0, text: proposal) } ?? DebugCheck.drops(.noPieces)
                     }
                 }
             }
@@ -393,7 +397,7 @@ public enum GrammarProofreader {
     /// limit is the user's text with the end missing, and a reply that is an answer, a refusal or
     /// the unchanged text is no correction (`LocalGrammarLLM.sanitizeModelOutput`).
     public static func usableText(of answer: Answer, sent: String, keepingFences: Bool = false) -> String? {
-        if answer.finishReason == "length" { return nil }
+        if answer.finishReason == "length" { return DebugCheck.drops(.cutOff) }
         return LocalGrammarLLM.sanitizeModelOutput(answer.content, original: sent, keepingFences: keepingFences)
     }
 
@@ -416,6 +420,7 @@ public enum GrammarProofreader {
     /// Runs `work` on a thread of its own pool and waits for it: the check asks the spell
     /// checker, which must not hold up the actor that draws the interface and reads the keys.
     private static func offTheCallersActor<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
-        await Task.detached(priority: .userInitiated) { work() }.value
+        let debug = DebugCheck.current
+        return await Task.detached(priority: .userInitiated) { DebugCheck.$current.withValue(debug) { work() } }.value
     }
 }

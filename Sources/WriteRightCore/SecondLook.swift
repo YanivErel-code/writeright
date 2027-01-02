@@ -76,12 +76,15 @@ public final class SecondLook {
     public var isReady: Bool { reader.isReady && reader.secondLook != nil }
 
     /// The word that is meant, or nil to leave it.
-    public func meant(by word: Word, before deadline: DispatchTime, isKnown: (String) -> Bool) -> String? {
-        guard let answer = answer(about: word, before: deadline, isKnown: isKnown), answer.probability >= answer.limit else { return nil }
+    public func meant(by word: Word, before deadline: DispatchTime, isKnown: (String) -> Bool, debug: DebugWord? = nil) -> String? {
+        debug?.asksAgain()
+        let answer = answer(about: word, before: deadline, isKnown: isKnown, debug: debug)
+        debug?.answeredAgain(answer)
+        guard let answer, answer.probability >= answer.limit else { return nil }
         return answer.word
     }
 
-    func answer(about word: Word, before deadline: DispatchTime, isKnown: (String) -> Bool) -> Answer? {
+    func answer(about word: Word, before deadline: DispatchTime, isKnown: (String) -> Bool, debug: DebugWord? = nil) -> Answer? {
         guard reader.isReady, let limits = reader.secondLook, DispatchTime.now() + Self.shortestQuestion < deadline else { return nil }
         if reader.serverStart != serverStart {
             serverStart = reader.serverStart
@@ -96,6 +99,7 @@ public final class SecondLook {
         }
         failuresInARow = 0
         pausedUntil = nil
+        debug?.wrote(reply)
         return Self.answer(in: reply, about: word, limits: limits, isKnown: isKnown)
     }
 
@@ -259,17 +263,21 @@ extension WordLearner {
         let inTerminal = buffer.isTerminalApp
         if inTerminal && onScreen == nil { return nil }
         for word in corrector.wordsLeft(in: text, personalDictionary: personalDictionary, inTerminal: inTerminal) where SecondLook.wasTyped(word, in: buffer) {
+            corrector.debugWord?.looksAgain(at: word)
             if inTerminal, let onScreen {
                 let withMarks = SecondLook.Word(typed: word.typed, front: word.front, behind: word.behind + marks)
-                guard SecondLook.standsInOnePiece(withMarks, in: onScreen) else { continue }
+                guard SecondLook.standsInOnePiece(withMarks, in: onScreen) else {
+                    corrector.debugWord?.stays(.brokenOnScreen)
+                    continue
+                }
             }
             var untilWord = buffer
             for _ in word.behind { untilWord.handleBackspace() }
             var fix: LiveFix?
             let find = { () -> (oldLength: Int, original: String, replacement: String)? in
-                guard let meant = second.meant(by: word, before: deadline, isKnown: corrector.isAWordPeopleUse) else { return nil }
+                guard let meant = second.meant(by: word, before: deadline, isKnown: corrector.isAWordPeopleUse, debug: corrector.debugWord) else { return nil }
                 let found = LiveFix(word: word.typed, meant: meant, behind: word.behind + marks)
-                guard found.back <= SecondLook.furthestBack, found.isTypedSoonEnough(at: pace, beforeReturn: beforeReturn) else { return nil }
+                guard found.back <= SecondLook.furthestBack, found.isTypedSoonEnough(at: pace, beforeReturn: beforeReturn) else { return corrector.debugWord?.left(.tooFarBack) }
                 fix = found
                 return (word.typed.count, word.typed, meant)
             }

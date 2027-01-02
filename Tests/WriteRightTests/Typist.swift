@@ -52,6 +52,13 @@ final class Typist {
     var plainKeyboardLayout = true
     /// True: the decision about the next fix takes longer than a key waits, and the word stays as typed.
     var nextFixComesTooLate = false
+    /// The app in front is paused, WriteRight is, or secure keyboard entry is on: no key is looked at.
+    var isLeftAlone = false
+    /// False for a field that takes text and does not tell other apps which.
+    var fieldCanBeRead = true
+    /// What can be read in the field when `field` was typed there: dots, where it takes a password.
+    var shows: (_ typed: String) -> String = { $0 }
+    var debug: DebugLog?
     private(set) var now = Date(timeIntervalSinceReferenceDate: 820_000_000)
     private var lastFix: (original: String, corrected: String, delimiter: String, time: Date, app: String)?
     /// What the keys of the last fix took back and typed.
@@ -72,6 +79,7 @@ final class Typist {
         self.buffer = KeystrokeBuffer(appBundleId: app)
         self.learner = WordLearner(settings: settings, corrector: corrector, isKnownWord: knowsWord)
         learner.onNotice = { [unowned self] in self.notices.append($0) }
+        byItself.onLeft = { [unowned self] in self.debug?.byItself($0, $1, leftBecause: $2) }
     }
 
     var learned: [String] { settings.learnedWords.keys.sorted() }
@@ -154,6 +162,7 @@ final class Typist {
 
     /// One key press, handled in the order of `EventTapController.handleEvent`.
     func keyDown(keyCode: Int64, typed: String?, command: Bool = false, control: Bool = false, option: Bool = false) {
+        if isLeftAlone { return field += typed ?? "" }
         if buffer.appBundleId != app {
             buffer.reset(appBundleId: app)
         }
@@ -210,11 +219,13 @@ final class Typist {
                 if let whole = sentence?.whole ?? span {
                     if let span { make(span, delimiter: "") }
                     if let sentence {
-                        make(sentence.fix.keys, delimiter: "")
+                        tell(sentence.fix)
+                        make(sentence.fix.keys, delimiter: "", ofTheSentence: true)
                         byItself.noteChangedByReturn(line)
                     }
                     lastKeys = (whole.original, whole.replacement)
                 }
+                debug?.wordStays()
                 byItself.lineEnded()
                 lineWasEdited = false
                 buffer.submitLine()
@@ -228,6 +239,7 @@ final class Typist {
             if let last = lastFix, last.app == app, now.timeIntervalSince(last.time) < 4.0 {
                 // Right after a fix: the typed word comes back.
                 lastFix = nil
+                debug?.putBack(last.corrected, last.original)
                 let toDrop = last.corrected.count + last.delimiter.count
                 if let fix = lastSentenceFix {
                     lastSentenceFix = nil
@@ -272,6 +284,7 @@ final class Typist {
             if nextFixComesTooLate {
                 // `EventTapController.correctionCameTooLate`, and then the key is reported once more.
                 nextFixComesTooLate = false
+                debug?.left(.tookTooLong)
                 learner.forgetRecent()
                 learner.noteKey(key, buffer: buffer, now: now)
                 lastFix = nil
@@ -290,6 +303,7 @@ final class Typist {
             askAboutTheSentence(after: typed)
             return
         }
+        if Self.delimiters.contains(typed) { debug?.wordStays() }
         lastFix = nil
         buffer.append(typed)
         field += typed
@@ -315,7 +329,11 @@ final class Typist {
     }
 
     private func textToFix() -> String? {
-        guard buffer.isTerminalApp else { return String(field.suffix(800)) }
+        guard buffer.isTerminalApp else {
+            guard fieldCanBeRead else { return nil }
+            debug?.fieldShows(shows(field))
+            return String(shows(field).suffix(800))
+        }
         if case .open = terminalGate(buffer.text) { return buffer.text }
         return nil
     }
@@ -336,6 +354,7 @@ final class Typist {
         else { return }
         asked.append(text)
         byItself.remember(sentences?(text), about: text)
+        byItself.tellsWhatStays(limits)
         if since.isEmpty, let fix = sentenceFixBetweenWords() { note(fix, delimiter: "") }
     }
 
@@ -352,8 +371,14 @@ final class Typist {
         lastFix = (fix.keys.word, fix.keys.meant, fix.keys.behind + delimiter, now, app)
         lastSentenceFix = fix
         learner.noteSentenceFix(fix, buffer: buffer, now: now)
-        make(fix.keys, delimiter: delimiter)
+        tell(fix)
+        make(fix.keys, delimiter: delimiter, ofTheSentence: true)
         byItself.noteMade(fix)
+    }
+
+    private func tell(_ fix: SentenceByItself.Fix) {
+        debug?.wordStays()
+        for step in fix.steps { debug?.byItself(step.word, step.meant) }
     }
 
     private func sentenceFixBeforeReturn(after span: LiveFix?) -> (fix: SentenceByItself.Fix, whole: LiveFix)? {
@@ -374,7 +399,8 @@ final class Typist {
     }
 
     /// `EventTapController.noteLiveFix`, and the keys of the fix.
-    private func make(_ fix: LiveFix, delimiter: String) {
+    private func make(_ fix: LiveFix, delimiter: String, ofTheSentence: Bool = false) {
+        if !ofTheSentence { debug?.fixed(fix) }
         fixes.append("\(fix.word)>\(fix.meant)")
         if buffer.text.hasSuffix(fix.original) {
             buffer.replaceTrailingWord(oldLength: fix.original.count, with: fix.replacement, delimiter: delimiter)
@@ -406,6 +432,7 @@ final class Typist {
         let inTerminal = buffer.isTerminalApp
         let last = WordBeforeAMark(endOf: buffer), typedText = last.typed.text
         let streakBefore = corrector.capsLockStreakActive
+        debug?.word(typedText, endedBy: delimiter, fixer: corrector)
 
         let outcome: LiveCorrectionSteps.Outcome<LiveFix, String> =
             LiveCorrectionSteps.run(
@@ -436,6 +463,7 @@ final class Typist {
                     }
                 }
             )
+        if case .heldBack(let reason) = outcome { debug?.left(reason) }
         guard case .fix(let fix) = outcome else { return nil }
         return fix
     }
@@ -446,6 +474,7 @@ final class Typist {
         let last = WordBeforeAMark(endOf: buffer)
         let dictionary = settings.personalDictionary, typedText = last.typed.text, inTerminal = buffer.isTerminalApp
         if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return nil }
+        debug?.word(typedText, endedBy: "\r", fixer: corrector)
         let mayFix = { [corrector] in corrector.mayFixBeforeReturn(in: typedText, personalDictionary: dictionary) }
         let outcome: LiveCorrectionSteps.Outcome<LiveFix, String> =
             LiveCorrectionSteps.run(
@@ -454,11 +483,12 @@ final class Typist {
                 firstLook: { mayFix() || mayTakeASecondLook(in: typedText) },
                 gate: { inTerminal ? terminalGate(typedText) : editableFieldGate() },
                 decide: { (allowed: (text: String, fieldStartCapital: Bool)) in
-                    offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
+                    offersAList ? debug?.returnMayChoose(behind: allowed.text) : learner.decideBeforeReturn(on: allowed.text) {
                         corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
                     }.map { LiveFix($0, behind: last.marks) } ?? secondLook(in: allowed.text, upTo: last, beforeReturn: true)
                 }
             )
+        if case .heldBack(let reason) = outcome { debug?.left(reason) }
         guard case .fix(let fix) = outcome else { return nil }
         return fix
     }
@@ -480,6 +510,7 @@ final class Typist {
 
     /// `terminalDisplaysTypedLine`: without the terminal's text, it goes by the last command.
     private func terminalGate(_ typedText: String) -> LiveCorrectionSteps.Gate<(text: String, fieldStartCapital: Bool), String> {
+        debug?.terminalShows(terminalShowsItsText ? screen(field) : nil, typed: typedText)
         if !terminalShowsItsText {
             learner.noteLineNotSeenOnScreen(buffer: buffer)
             guard !buffer.mayPromptForSecret else {
@@ -494,11 +525,12 @@ final class Typist {
     }
 
     private func editableFieldGate() -> LiveCorrectionSteps.Gate<(text: String, fieldStartCapital: Bool), String> {
-        let textBeforeCaret = String(decoding: Array(field.utf16.suffix(240)), as: UTF16.self)
-        guard let typedWord = buffer.trailingWordForCorrection(), textBeforeCaret.hasSuffix(typedWord) else {
+        let textBeforeCaret = String(decoding: Array(shows(field).utf16.suffix(240)), as: UTF16.self)
+        guard fieldCanBeRead, let typedWord = buffer.trailingWordForCorrection(), textBeforeCaret.hasSuffix(typedWord) else {
             corrector.resetCapsLockStreak()
             return .closed("field not readable")
         }
+        debug?.fieldShows(textBeforeCaret)
         return .open((text: textBeforeCaret, fieldStartCapital: isMultiLine && field.utf16.count <= 240))
     }
 }

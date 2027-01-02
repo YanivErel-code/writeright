@@ -147,6 +147,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     func applicationWillTerminate(_ notification: Notification) {
         controller.stop()
         llamaManager.stop()
+        DebugLog.shared.willQuit()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -232,6 +233,7 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         )
         stats.isEnabled = false
         menu.addItem(stats)
+        menu.addDebugLogLine()
 
         if !controller.isAccessibilityGranted {
             let grantItem = NSMenuItem(

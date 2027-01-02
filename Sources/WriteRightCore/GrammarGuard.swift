@@ -311,6 +311,7 @@ public enum GrammarGuard {
                 : reviewWithinBudget(original: original, proposed: proposed, personalDictionary: personalDictionary, latitude: latitude, typoFixes: typoFixes,
                                      kinds: kinds ?? latitude.kinds)
         }
+        DebugCheck.current?.wants(review.changes, tooManyLookups: budget.ranOut, thresholds)
         guard budget.ranOut else { return review }
         // Words the spell checker was not asked about were taken for unknown: no decision made
         // after that point can be relied on, so nothing is offered.

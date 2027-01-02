@@ -5,6 +5,10 @@ import Foundation
 /// break) or "" (the end of the text), and how likely it was.
 enum SureModel {
     static func confidence(in reply: String, _ doubts: [String: Double] = [:], of everything: Double = 1) -> ReplyConfidence? {
+        ReplyConfidence(pieces: pieces(of: reply, doubts, of: everything), text: reply)
+    }
+
+    static func pieces(of reply: String, _ doubts: [String: Double], of everything: Double = 1) -> [ReplyConfidence.Piece] {
         func piece(_ text: String, _ key: String) -> ReplyConfidence.Piece { .init(text: text, logprob: log(doubts[key] ?? everything)) }
         var pieces: [ReplyConfidence.Piece] = []
         for token in GrammarGuard.tokenize(reply) {
@@ -14,7 +18,7 @@ enum SureModel {
             pieces.append(piece((isAlone ? "" : token.gap) + token.lead + token.core, token.core))
             if !token.trail.isEmpty { pieces.append(piece(token.trail, token.trail)) }
         }
-        return ReplyConfidence(pieces: pieces + [piece("", "")], text: reply)
+        return pieces + [piece("", "")]
     }
 
     static func review(
