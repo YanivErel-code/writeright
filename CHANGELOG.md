@@ -8,7 +8,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 **What is certain in a sentence goes in by itself.** "the soup is to hot for the kids" becomes "the soup is too hot for the kids" while you type on, or when you press Return, before the message is sent. Until now it was only offered, and you had to click on it or press `⌥Tab`.
 
-- **Only what the model is certain of.** That is the smaller part. Most grammar stays an offer with a red underline, above all in a short line that is sent at once: "we drove to fast" stays, and "we drove to fast on the way home" is put right (by the model that comes inside; the larger one still asks). Never changed by themselves are a number, a person, and a "not" that would come or go. No word is added or left out, and what may be a name typed small stays.
+- **Only what the model is certain of.** That is the smaller part. Most grammar stays an offer with a red underline, above all in a short line that is sent at once: in "we drove to fast on the way home" the "to" is underlined, and waits for your click or `⌥Tab`. Never changed by themselves are a number, a person, and a "not" that would come or go. No word is added or left out, and what may be a name typed small stays.
 - **A space in the wrong place** is what it is surest of: "the lights ar eon", "the lamp doe snot work". And "ont he shelf" no longer becomes "not he shelf".
 - **`⌫` right after it puts your words back,** and there they stay.
 - The switch is **Settings → Fix grammar as I type**, and it is on at first. The model is asked after every word now, which takes a little more of a battery. Return waits for its answer, 0.15 seconds at most.
