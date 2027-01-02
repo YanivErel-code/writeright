@@ -19,6 +19,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - **What belongs together stays together:** addresses, file names, code, numbers, times, versions, "e.g.", smileys, searches like "label:Work", ratios like "one:many", and every line that looks like a command or a list of tags. A small letter behind a full stop stays too ("example.com").
 - **A word broken at the end of a line** and copied with its hyphen is put together again: "the main haz- ards" becomes "the main hazards".
 - **A mistyped word with a space in front of the mark** is put right: "is there an updtae ?" becomes "is there an update ?".
+- **No letters come twice.** Of a word with a space in it, the one half could hang on the word beside it by a mark. Then the other half was made the whole word: "dinner,qu estion" became "dinner,qu question". Such a word stays as typed now.
 
 Of 2,898 lines with a mistake that people really typed, 1,567 come out entirely right when the suggestions are taken, and 1,542 did before. None is worse, and of 9,440 lines without a mistake not one more is changed. A test that asks for a space behind every mark put 1,500 into 423,648 further lines, and 1 to 6 of those were wrong.
 

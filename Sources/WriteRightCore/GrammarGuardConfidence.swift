@@ -388,6 +388,8 @@ extension GrammarGuard {
             wish.refused = reason
         } else if changeClass == .punctuation {
             wish.refused = .punctuation
+        } else if isAPieceOfAWord(i, of: to.lower, context) {
+            wish.refused = .protected
         } else if isTheOtherWayOfWriting(from.lower, to.lower) {
             wish.refused = .differentWord
         } else if GrammarGuardData.writtenAsSpoken.contains(from.lower) || changeClass == .unknownToKnown && isDrawnOut(from.lower)
@@ -418,6 +420,23 @@ extension GrammarGuard {
             wish.refused = .differentWord
         }
         return wish
+    }
+
+    /// "dinner,qu estion" -> "question", "the probl em,and" -> "problem": the other piece of it hangs on a word with a mark in it, and stays there. Its
+    /// letters would stand in the text twice: "dinner,qu question".
+    private static func isAPieceOfAWord(_ i: Int, of whole: String, _ context: Context) -> Bool {
+        let a = context.a
+        func areInOneLine(_ k: Int) -> Bool { a.indices.contains(k) && a.indices.contains(k - 1) && !a[k].gap.contains(where: \.isNewline) }
+        func isOfAWord(_ character: Character) -> Bool { character.isLetter || character == "'" }
+        if areInOneLine(i), a[i - 1].trail.isEmpty, a[i].lead.isEmpty {
+            let front = a[i - 1].lower, piece = String(front.reversed().prefix(while: isOfAWord).reversed())
+            if !piece.isEmpty, piece != front, whole.hasPrefix(piece), isNearlyTheSame(piece + a[i].lower, whole) { return true }
+        }
+        if areInOneLine(i + 1), a[i].trail.isEmpty, a[i + 1].lead.isEmpty {
+            let piece = a[i + 1].lower.prefix(while: isOfAWord)
+            if !piece.isEmpty, piece != a[i + 1].lower, whole.hasSuffix(piece), isNearlyTheSame(a[i].lower + piece, whole) { return true }
+        }
+        return false
     }
 
     /// The dictionary has it with a capital only.

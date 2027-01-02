@@ -217,6 +217,26 @@ final class GrammarGuardMissingSpaceTests: XCTestCase {
         XCTAssertEqual(offer("is there an updtae ?", "is there an update?", ["update": 0.1]), "is there an updtae ?")
     }
 
+    /// The other piece of a broken word hangs on a mark and stays there, so its letters would stand in the text twice: "dinner,qu question".
+    func testNoLettersComeTwice() {
+        for (typed, reply) in [
+            ("we had dinner,qu estion is what comes", "we had dinner, question is what comes"), ("we had dinner.qu estion is what comes", "we had dinner. question is what comes"),
+            ("see apples/pe ars and a melon", "see apples/pears and a melon"), ("it is at 5,to morrow at the latest", "it is at 5, tomorrow at the latest"),
+            ("we like it,be cause it is new", "we like it, because it is new"), ("we had dinner,q uestoin is what comes", "we had dinner, question is what comes"),
+            // In front of the mark as well
+            ("the probl em,and the rest of it", "the problem, and the rest of it"), ("you are coming toda y,aren't you", "you are coming today, aren't you"),
+            ("we name the sources with in-text notes", "we name the sources within in-text notes"),
+        ] {
+            XCTAssertEqual(offer(typed, reply), typed)
+        }
+        // Without the mark it is put together
+        XCTAssertEqual(offer("we had dinner, qu estion is what comes", "we had dinner, question is what comes"), "we had dinner, question is what comes")
+        XCTAssertEqual(offer("the probl em, and the rest of it", "the problem, and the rest of it"), "the problem, and the rest of it")
+        // A slip beside a code is put right as before, and so is another form in front of one
+        XCTAssertEqual(offer("we read it/them agian and again", "we read it/them again and again"), "we read it/them again and again")
+        XCTAssertEqual(offer("it takes the two and calculate T(n) for them", "it takes the two and calculates T(n) for them"), "it takes the two and calculates T(n) for them")
+    }
+
     func testAWordThatWasBrokenAtTheEndOfALine() {
         XCTAssertEqual(offer("these are the main haz- ards at work", "these are the main hazards at work"), "these are the main hazards at work")
         XCTAssertEqual(offer("what are the main fac- tors?", "what are the main factors?"), "what are the main factors?")
