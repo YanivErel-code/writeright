@@ -70,17 +70,24 @@ public final class UnderlineOverlayPanelController {
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
+        // Gone at once, not faded out over text that is being changed.
+        panel.animationBehavior = .none
         panel.contentView = drawingView
     }
 
-    public func show(spanRects: [CGRect], sentenceHighlightRects: [CGRect] = []) {
+    /// - Parameter tinted: false for the underlines alone, with nothing behind the words.
+    public func show(spanRects: [CGRect], sentenceHighlightRects: [CGRect] = [], tinted: Bool = true) {
         guard !spanRects.isEmpty else {
             hide()
             return
         }
 
         self.spanRects = spanRects
-        self.sentenceHighlightRects = sentenceHighlightRects.isEmpty ? Self.mergeLineRects(spanRects) : sentenceHighlightRects
+        if tinted {
+            self.sentenceHighlightRects = sentenceHighlightRects.isEmpty ? Self.mergeLineRects(spanRects) : sentenceHighlightRects
+        } else {
+            self.sentenceHighlightRects = []
+        }
 
         let allRects = self.spanRects + self.sentenceHighlightRects
         var unionRect = allRects[0]

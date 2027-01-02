@@ -109,6 +109,28 @@ final class GroundLookTests: XCTestCase {
         GroundLook(asker: made, focused: fieldId, field: field, window: window, limit: limit, clock: { made.now })
     }
 
+    /// In a terminal it is known what is written near the line. There the field is not asked where its letters are, which it
+    /// answers for the empty end of a row as well, but something else on top of it still counts.
+    /// Fails without: `written` in the look.
+    func testWhereItIsKnownWhatIsWrittenTheFieldIsNotAskedForItsLetters() {
+        let made = madeUp()
+        let row = CGRect(x: field.minX, y: 300, width: field.width, height: 14)
+        made.characters = [row] // what a terminal says of the sign that ends an empty row
+        let written = WrittenGround(area: row.insetBy(dx: 0, dy: -28), ink: [CGRect(x: row.minX, y: row.minY, width: 200, height: 14)])
+        func look() -> GroundLook<MadeUpWindow> {
+            GroundLook(asker: made, focused: fieldId, field: nil, window: window, written: written, clock: { made.now })
+        }
+        let place = CGRect(x: row.minX + 300, y: row.midY - 13, width: 52, height: 26)
+        XCTAssertEqual(look().occupancy(place), .free)
+        XCTAssertEqual(look().occupancy(place.offsetBy(dx: -150, dy: 0)), .text, "on the words")
+        XCTAssertEqual(look().occupancy(CGRect(x: row.minX + 300, y: 400, width: 52, height: 26)), .free, "elsewhere the field is asked")
+        XCTAssertEqual(
+            GroundLook(asker: made, focused: fieldId, field: nil, window: window, clock: { made.now }).occupancy(place), .text
+        )
+        made.things.append(.init(id: 9, frame: place.insetBy(dx: 10, dy: 0), role: "AXScrollBar"))
+        XCTAssertEqual(look().occupancy(place), .content)
+    }
+
     private let aboveTheField = CGRect(x: 900, y: 540, width: 52, height: 26)
 
     // MARK: - What is free

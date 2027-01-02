@@ -1308,7 +1308,13 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
         var spanRects: [CGRect] = []
         var sentenceHighlightRects: [CGRect] = []
-        if let el = context.element, let baseRange = field.sentenceRange {
+        var around = FieldSurroundings(context: context)
+        if context.isTerminalApp {
+            // `lookAtField` has just seen the terminal show this line. Where it does not say where the line is,
+            // there is the badge in the title bar and no underline.
+            around.line = TerminalScreen.place(of: result.original, flagged: spans.map(\.rangeInSentence), in: around)
+            spanRects = around.line?.flagged ?? []
+        } else if let el = context.element, let baseRange = field.sentenceRange {
             let absRanges = spans.map {
                 NSRange(location: baseRange.location + $0.rangeInSentence.location, length: $0.rangeInSentence.length)
             }
@@ -1345,7 +1351,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             suggestion,
             spanRects: spanRects,
             sentenceHighlightRects: sentenceHighlightRects,
-            around: context
+            around: around
         )
     }
 

@@ -56,6 +56,16 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - What it still leaves: the small model writes "sounds good" for "sounds god", but is not sure enough of it, and wrong changes stand at the same height.
 - The Playground checks such short texts as well.
 
+**Suggestions in a terminal show up where you type.** A suggestion for a line in a terminal had only the badge, in the title bar at the top right of the window, far from the line at the bottom. It was easy to think that sentences are not checked there at all. Now the wrong words get the red underline, as in other apps, and the badge stands right beside the line.
+
+- **The badge** goes to the right of what you typed, else just below or above it or a row or two further, and only where nothing is written and not over the cursor. Where there is no such place it goes into the title bar, as before.
+- **The underline** lies under the word, and nothing red lies on or behind your text. It is drawn only when WriteRight has found your whole line on the screen, letter by letter, also where it goes over several rows or stands in a box that a program draws around it. If the same line is there twice and the cursor does not say which one is yours, or anything is different, there is no underline and the badge is in the title bar.
+- **Both go when the text moves:** with the next key, when you scroll, and when new output pushes the line away or comes under the badge. WriteRight looks for that about three times a second while they are on the screen, which takes one to two thousandths of a second as long as nothing has changed, and brings them back at the line's new place. When a program writes on and on and moves the line again and again (twice within five seconds), the badge goes into the title bar instead of coming and going, and underline and badge return to the line once it has been still for five seconds.
+- **What is read for it:** everything the terminal shows at that moment, up to 6,000 characters, because your line can only be found in it. It is read again at each of those looks and not kept. README and SECURITY.md say so.
+- **Passwords:** nothing of this begins before the terminal has been seen to show what you typed, which it does not do at a password prompt.
+- **In all apps** the underlines and the badge are now gone at once with the next key. Until now they faded out over a fifth of a second.
+- This was measured with Terminal. A terminal that does not tell other apps where its letters are keeps the badge in the title bar.
+
 **A debug log, for finding out why.** Was a word or a sentence not fixed, or fixed wrongly? **Settings → Troubleshooting → Debug log** writes down what WriteRight looks at while you type, what the model said, what was fixed or offered, and the reason for everything that was left.
 
 - It is off unless you switch it on, and it switches itself off after seven days. While it is on, the menu of WriteRight says so, and a click there switches it off.

@@ -69,6 +69,7 @@ public final class GroundLook<Asker: GroundQuestions> {
     private let focused: Asker.Element?
     private let field: CGRect?
     private let window: CGRect?
+    private let written: WrittenGround?
     private let budget: ProbeBudget
     private let clock: () -> TimeInterval
     private var answersByElement: [(element: Asker.Element, role: String?, answer: Occupancy)] = []
@@ -87,6 +88,8 @@ public final class GroundLook<Asker: GroundQuestions> {
     ///   - focused: the element that is typed in; only compared with, never asked.
     ///   - field: the part of it that is on screen.
     ///   - window: its window. Points outside it are not asked about and count as taken.
+    ///   - written: what is known to be written in a part of the field (a terminal). There the
+    ///     field is not asked where its characters are; only whether something else lies on it.
     ///   - limit: how long this look may spend asking.
     ///   - clock: the time now, in seconds.
     public init(
@@ -94,6 +97,7 @@ public final class GroundLook<Asker: GroundQuestions> {
         focused: Asker.Element?,
         field: CGRect?,
         window: CGRect?,
+        written: WrittenGround? = nil,
         limit: TimeInterval = 0.040,
         clock: @escaping () -> TimeInterval,
         keepsTrace: Bool = false
@@ -102,6 +106,7 @@ public final class GroundLook<Asker: GroundQuestions> {
         self.focused = focused
         self.field = field
         self.window = window
+        self.written = written
         self.clock = clock
         self.budget = ProbeBudget(startedAt: clock(), limit: limit)
         self.keepsTrace = keepsTrace
@@ -208,7 +213,7 @@ public final class GroundLook<Asker: GroundQuestions> {
 
         if let focused, asker.isSame(hit, focused) {
             // The field itself: free only where it holds no character.
-            let answer: Occupancy = characterLies(at: point, in: hit) ? .text : .free
+            let answer: Occupancy = written?.isWritten(at: point) ?? characterLies(at: point, in: hit) ? .text : .free
             if keepsTrace { trace.append(Seen(point: point, found: "the field", answer: answer)) }
             return answer
         }

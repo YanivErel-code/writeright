@@ -248,6 +248,8 @@ struct FieldSurroundings {
     /// Where the whole field was and how many characters it held when this was read again
     /// (`readAgain`). What a watch of the field starts from.
     var asRead: FieldWatch?
+    /// In a terminal, the line that is typed, when it was found.
+    var line: TypedLinePlace?
 
     init(pid: pid_t?, element: AXUIElement?, field: CGRect?, window: CGRect?, caret: CGRect?) {
         self.pid = pid
@@ -281,7 +283,8 @@ struct OverlayPlacer {
             flagged: flagged,
             caret: surroundings.caret,
             window: surroundings.window,
-            screen: surroundings.display
+            screen: surroundings.display,
+            line: surroundings.line
         )
     }
 
@@ -294,6 +297,7 @@ struct OverlayPlacer {
             focused: surroundings.element,
             field: scene.field,
             window: scene.window,
+            written: surroundings.line?.written,
             limit: slow ? 0.120 : 0.040,
             clock: { ProcessInfo.processInfo.systemUptime },
             keepsTrace: keepsTrace

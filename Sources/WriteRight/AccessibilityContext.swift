@@ -22,7 +22,8 @@ public struct FocusedContext {
     /// The part of the focused element that is on screen, in AppKit coordinates. A text view
     /// inside a scroll view reports its whole document; this is what of it can be seen. An empty
     /// rectangle (`CGRect.null`) when it is scrolled out of sight; nil when the app does not tell
-    /// the frame, and for a terminal, whose text view is not asked.
+    /// the frame, and for a terminal: there `TerminalScreen` finds the line that is typed, once it
+    /// has been seen on screen.
     public let elementScreenFrame: CGRect?
     /// Where the caret is, when the element tells it.
     public let caretRect: CGRect?

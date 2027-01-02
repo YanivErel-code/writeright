@@ -32,19 +32,23 @@ public struct OverlayScene: Equatable, Sendable {
     public let window: CGRect?
     /// The usable part of the display the field is on: without the menu bar and the Dock.
     public let screen: CGRect
+    /// The line that is typed in a terminal, when it was found in what the terminal shows.
+    public let line: TypedLinePlace?
 
     public init(
         field: CGRect?,
         flagged: [CGRect] = [],
         caret: CGRect? = nil,
         window: CGRect? = nil,
-        screen: CGRect
+        screen: CGRect,
+        line: TypedLinePlace? = nil
     ) {
         self.field = Self.usable(field, least: 10)
         self.flagged = flagged.compactMap { Self.usable($0, least: 1) }
         self.caret = Self.usable(caret, least: 0)
         self.window = Self.usable(window, least: 40)
         self.screen = screen.standardized
+        self.line = line
     }
 
     /// Other apps decide what their frames are. One that is empty, endless or not a number is
@@ -74,7 +78,8 @@ public enum OverlayPieces {
 /// The rule: none of them covers the text field that is being typed in. The badge hugs the field
 /// from outside or stands in the window's title strip, and is never inside the field: when no
 /// such place can be had, there is no badge. A window whose field is not known (a terminal) is
-/// all text field below its title strip.
+/// all text field below its title strip. Only the badge goes there, and only where it is known
+/// what is written around the line that is typed (`candidatesByTheLine`).
 ///
 /// Two exceptions, both asked for by the person at that moment. The card, opened by pointing,
 /// goes outside the field too, and into a field too large to go around only next to the flagged
@@ -89,6 +94,8 @@ public enum OverlayPlacement {
         case above, below, right, left
         /// In the strip of the window above the field (the title bar), at its right end.
         case titleStrip
+        /// In a terminal, on free ground near the line that is typed. The badge only.
+        case besideTheLine
         /// Inside a field that fills the display, where it holds no text. A message only.
         case clearInside
         /// Inside the field although text may lie there: the card at the flagged line, or a
@@ -160,7 +167,8 @@ public enum OverlayPlacement {
     /// Tried in this order, the first place with nothing under it wins: outside the field along
     /// its top edge from the right end leftwards, along its bottom edge, beside its right edge
     /// level with the flagged line, beside its left edge; then the right end of the window's
-    /// title strip. All of them lie inside the window, where the app can say what is there.
+    /// title strip. All of them lie inside the window, where the app can say what is there. In a
+    /// terminal the places near the line that is typed come before all of these.
     ///
     /// When none is free: nil while underlines mark the place (they are the sign then). Without
     /// underlines the first of those places that holds no text is taken, so that one sign shows.
@@ -178,7 +186,8 @@ public enum OverlayPlacement {
         occupancy: (CGRect, Scrutiny) -> Occupancy
     ) -> Result? {
         var memo = Memo()
-        for candidate in candidates(size: size, scene: scene, metrics: metrics, keepOff: keepOff)
+        let nearTheLine = scene.line.map { candidatesByTheLine(size: size, line: $0, metrics: metrics, keepOff: keepOff) } ?? []
+        for candidate in nearTheLine + candidates(size: size, scene: scene, metrics: metrics, keepOff: keepOff)
         where memo.verdict(candidate.frame, .isItFree, occupancy) == .free {
             return Result(frame: candidate.frame, place: candidate.place, isClear: true)
         }
@@ -594,8 +603,14 @@ public enum OverlayPlacement {
         }
 
         let x = clamp(trigger.minX - 6, area.minX, area.maxX - size.width)
-        let below = CGRect(x: x, y: trigger.minY - m.lineGap - size.height, width: size.width, height: size.height)
-        let above = CGRect(x: x, y: trigger.maxY + m.lineGap, width: size.width, height: size.height)
+        // In a terminal the card keeps off every row of the line that is typed, as long as it stays near the trigger.
+        var flagged = trigger
+        if let line = scene.line?.frame, line.union(trigger).height <= m.cardReach { flagged = line.union(trigger) }
+        // In a terminal the badge may stand right there as well: the card goes on past it.
+        let below = past(
+            others, CGRect(x: x, y: flagged.minY - m.lineGap - size.height, width: size.width, height: size.height), .below, m, room: m.lineGap
+        )
+        let above = past(others, CGRect(x: x, y: flagged.maxY + m.lineGap, width: size.width, height: size.height), .above, m, room: m.lineGap)
         let belowFits = contains(area, below)
         let aboveFits = contains(area, above)
         switch (belowFits, aboveFits) {
@@ -608,18 +623,20 @@ public enum OverlayPlacement {
         case (false, true):
             return Result(frame: above, place: .leastText, isClear: false)
         case (false, false):
-            return Result(frame: besideTheTrigger(size, trigger, area, m), place: .leastText, isClear: false)
+            return Result(frame: besideTheTrigger(size, trigger, others, area, m), place: .leastText, isClear: false)
         }
     }
 
     /// For a display with room neither above nor below the flagged line: right of the word, else
     /// left of it, level with it. Only when that fails too is the card pushed onto the display
     /// from below the word, which then lies under it.
-    private static func besideTheTrigger(_ size: CGSize, _ trigger: CGRect, _ area: CGRect, _ m: Metrics) -> CGRect {
+    private static func besideTheTrigger(_ size: CGSize, _ trigger: CGRect, _ others: [CGRect], _ area: CGRect, _ m: Metrics) -> CGRect {
         let y = clamp(trigger.midY - size.height / 2, area.minY, area.maxY - size.height)
-        let right = CGRect(x: trigger.maxX + m.lineGap, y: y, width: size.width, height: size.height)
+        let right = past(others, CGRect(x: trigger.maxX + m.lineGap, y: y, width: size.width, height: size.height), .right, m, room: m.lineGap)
         if contains(area, right) { return right }
-        let left = CGRect(x: trigger.minX - m.lineGap - size.width, y: y, width: size.width, height: size.height)
+        let left = past(
+            others, CGRect(x: trigger.minX - m.lineGap - size.width, y: y, width: size.width, height: size.height), .left, m, room: m.lineGap
+        )
         if contains(area, left) { return left }
         return CGRect(
             x: clamp(trigger.minX - 6, area.minX, area.maxX - size.width),
@@ -665,17 +682,27 @@ public enum OverlayPlacement {
         }
         // Another piece in the way (the badge above the box, when the card opens from a word):
         // the card goes on past it, in the direction it was going.
-        for other in others where other.insetBy(dx: -m.pieceGap, dy: -m.pieceGap).intersects(frame) {
-            switch side {
-            case .above: frame.origin.y = other.maxY + m.clearance
-            case .below: frame.origin.y = other.minY - m.clearance - size.height
-            case .right: frame.origin.x = other.maxX + m.clearance
-            default: frame.origin.x = other.minX - m.clearance - size.width
-            }
-        }
+        frame = past(others, frame, side, m, room: m.clearance)
         guard contains(area, frame),
               !others.contains(where: { $0.intersects(frame) })
         else { return nil }
+        return frame
+    }
+
+    /// The card moved on in the direction it opens in, until none of the other pieces is in its way.
+    private static func past(_ others: [CGRect], _ frame: CGRect, _ side: Place, _ m: Metrics, room: CGFloat) -> CGRect {
+        var frame = frame
+        // One after the other: behind the first there may be a second.
+        for _ in others {
+            for other in others where other.insetBy(dx: -m.pieceGap, dy: -m.pieceGap).intersects(frame) {
+                switch side {
+                case .above: frame.origin.y = other.maxY + room
+                case .below: frame.origin.y = other.minY - room - frame.height
+                case .right: frame.origin.x = other.maxX + room
+                default: frame.origin.x = other.minX - room - frame.width
+                }
+            }
+        }
         return frame
     }
 

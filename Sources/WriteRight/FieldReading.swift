@@ -47,8 +47,8 @@ extension FieldSurroundings {
     /// by the time something is placed, the box may have grown by a line, or its window may be
     /// elsewhere. Frames only, each question with a short time limit, about 50 ms in all.
     ///
-    /// Unchanged when there is nothing to read again (WriteRight's own window, a terminal, whose
-    /// text view is left alone), when the keyboard is in another element by now, and when the
+    /// Unchanged when there is nothing to read again (WriteRight's own window, a terminal, where the
+    /// line is found right before it is shown), when the keyboard is in another element by now, and when the
     /// app does not answer in time.
     func readAgain() -> FieldSurroundings {
         guard AXIsProcessTrusted(), let pid, let element, field != nil else { return self }

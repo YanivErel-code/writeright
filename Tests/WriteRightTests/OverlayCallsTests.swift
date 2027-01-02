@@ -83,3 +83,75 @@ final class OverlayCallsTests: XCTestCase {
         XCTAssertTrue(watcher.contains("let characters = countsCharacters ? reference.characterCount() : nil"))
     }
 }
+
+/// The same for a terminal: the order of the steps there is what keeps a password prompt out of it.
+final class TerminalSignsCallsTests: XCTestCase {
+    /// What is read of a terminal, and how often, is what README and SECURITY.md tell people. A change of the numbers has to be told.
+    func testTheDocumentsSayWhatIsReadInATerminal() throws {
+        XCTAssertEqual(TypedLineLook<MadeUpTerminal>.longestText, 6000)
+        XCTAssertEqual(TypedLineUnrest.tooManyMoves, 2)
+        XCTAssertEqual([TypedLineUnrest.within, TypedLineUnrest.rest], [5, 5])
+        let screen = try RepositoryFiles.code(of: "Sources/WriteRight/TerminalScreen.swift")
+        XCTAssertTrue(screen.contains("static let pace: TimeInterval = 0.35"))
+        XCTAssertTrue(screen.contains("static let slowPace: TimeInterval = 1\n"))
+        XCTAssertTrue(screen.contains("> 60 ? Self.slowPace : Self.pace"))
+
+        let security = try RepositoryFiles.text(of: "SECURITY.md"), readme = try RepositoryFiles.text(of: "README.md")
+        for (name, text) in [("SECURITY.md", security), ("README.md", readme)] {
+            for part in ["at most 6,000 characters", "about three times a second", "once a second after a minute", "not only your line"] {
+                XCTAssertTrue(text.contains(part), "\(name): \(part)")
+            }
+        }
+        XCTAssertTrue(security.contains("reads none of their text for that, and each question has a time limit. **A terminal is the exception:**"))
+        XCTAssertTrue(readme.contains("never their text (a terminal is the exception, see below)"))
+        XCTAssertTrue(readme.contains("twice within five seconds") && readme.contains("still for five seconds"))
+    }
+
+    /// Fails without: the check that the terminal shows the typed line standing in front of everything that looks for the line.
+    func testTheLineIsOnlyLookedForOnceItWasSeenOnScreen() throws {
+        let app = try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift")
+        let look = try XCTUnwrap(RepositoryFiles.part(of: app, from: "private func lookAtField(", to: "private func show("))
+        let seen = try XCTUnwrap(look.range(of: "guard terminalDisplaysTypedLine(typed) else { return .leaveAlone }"))
+        let found = try XCTUnwrap(look.range(of: "return .sentence("))
+        XCTAssertLessThan(seen.lowerBound, found.lowerBound)
+        XCTAssertFalse(look.contains("TerminalScreen"))
+
+        // `show` is only handed what `lookAtField` has passed, in the same turn.
+        XCTAssertEqual(app.components(separatedBy: "TerminalScreen").count, 2, "the line is looked for in one place only")
+        XCTAssertEqual(app.components(separatedBy: "show(result, for: ").count, 2, "and it is called from the check only")
+        let show = try XCTUnwrap(RepositoryFiles.part(of: app, from: "private func show(", to: "floatingPill.presentSuggestion("))
+        XCTAssertTrue(show.contains("if context.isTerminalApp {"))
+        XCTAssertTrue(show.contains("around.line = TerminalScreen.place(of: result.original, flagged: spans.map(\\.rangeInSentence), in: around)"))
+
+        let screen = try RepositoryFiles.code(of: "Sources/WriteRight/TerminalScreen.swift")
+        XCTAssertTrue(screen.contains("guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),"))
+    }
+
+    /// Fails without: each of the calls that take the signs off the terminal's text when it moves, and that keep red off the words.
+    func testTheSignsInATerminalAreWatchedAndStop() throws {
+        let panels = try RepositoryFiles.code(of: "Sources/WriteRight/FloatingPillPanel.swift")
+        let shown = try XCTUnwrap(RepositoryFiles.part(of: panels, from: "func presentSuggestion(", to: "private func badgePlace("))
+        XCTAssertTrue(shown.contains("lineWatcher.watch("))
+        XCTAssertTrue(shown.contains("self?.fieldChanged(to: FieldWatch(frame: now?.frame, characters: nil))"))
+        XCTAssertTrue(shown.contains("tinted: surroundings.line == nil"))
+        // A line that moves again and again: no sign beside it, and the watcher waits for it to rest.
+        XCTAssertTrue(shown.contains("abs(was.maxY - line.frame.maxY) >= 1 { lineWatcher.lineMoved() }"))
+        XCTAssertTrue(shown.contains("let keepsOffTheLine = line != nil && lineWatcher.lineIsRestless"))
+        XCTAssertTrue(shown.contains("if keepsOffTheLine {\n            surroundings.line = nil\n            fieldChanged = false\n        }"))
+        XCTAssertTrue(shown.contains("spans: keepsOffTheLine ? [] : spanRects,"))
+        XCTAssertTrue(shown.contains("waitsForRest: keepsOffTheLine,"))
+        let screen = try RepositoryFiles.code(of: "Sources/WriteRight/TerminalScreen.swift")
+        XCTAssertTrue(screen.contains("if verdict == .lookAgain { return schedule(after: Self.secondLook) }"))
+        let render = try XCTUnwrap(RepositoryFiles.part(of: panels, from: "private func render() {", to: "private func show("))
+        XCTAssertTrue(render.contains("""
+                    if !board.signsOnScreen {
+                        lineWatcher.stop()
+                    }
+            """), "the terminal would be asked for ever")
+        XCTAssertTrue(render.contains("tinted: underlines.tinted"))
+
+        let probe = try RepositoryFiles.code(of: "Sources/WriteRight/OverlayProbe.swift")
+        XCTAssertTrue(probe.contains("line: surroundings.line"))
+        XCTAssertTrue(probe.contains("written: surroundings.line?.written,"))
+    }
+}

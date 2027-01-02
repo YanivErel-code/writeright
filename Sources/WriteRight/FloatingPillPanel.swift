@@ -360,7 +360,7 @@ public final class FloatingPillPanelController {
     /// What is on screen, and what each thing that happens does to it.
     private var board = SignBoard()
     /// The underlines the board may show.
-    private var underlines: (spans: [CGRect], sentence: [CGRect])?
+    private var underlines: (spans: [CGRect], sentence: [CGRect], tinted: Bool)?
 
     private var activeTriggerRect: CGRect?
     private var hoverHideWorkItem: DispatchWorkItem?
@@ -380,6 +380,7 @@ public final class FloatingPillPanelController {
     private var playgroundPointer: PlaygroundPointer?
     private let windowWatcher = WindowFrameWatcher()
     private let fieldWatcher = FieldWatcher()
+    private let lineWatcher = TypedLineWatcher()
     /// The field as it was when it was last found changed. A suggestion is shown only once the
     /// field is the same at two looks in a row.
     private var fieldWhenItChanged: FieldWatch?
@@ -432,6 +433,8 @@ public final class FloatingPillPanelController {
     public init() {
         self.badgeHosting = NSHostingView(rootView: CompactBadgeView(model: model))
         self.badgePanel = Self.makePanel(contentRect: CGRect(x: 0, y: 0, width: 64, height: 38), contentView: badgeHosting)
+        // It goes with the key that is pressed, and macOS would take a fifth of a second to fade it out over the next letters.
+        badgePanel.animationBehavior = .none
 
         self.cardHosting = NSHostingView(rootView: HoverSuggestionCardView(model: model))
         self.cardPanel = Self.makePanel(contentRect: CGRect(x: 0, y: 0, width: 410, height: 150), contentView: cardHosting)
@@ -544,7 +547,11 @@ public final class FloatingPillPanelController {
     private func render() {
         if board.underlinesShown, let underlines {
             if !underlineOverlay.isVisible {
-                underlineOverlay.show(spanRects: underlines.spans, sentenceHighlightRects: underlines.sentence)
+                underlineOverlay.show(
+                    spanRects: underlines.spans,
+                    sentenceHighlightRects: underlines.sentence,
+                    tinted: underlines.tinted
+                )
             }
         } else {
             underlines = nil
@@ -581,6 +588,9 @@ public final class FloatingPillPanelController {
         fieldWatcher.countsCharacters = board.watchesCharacters
         if !board.watchesField {
             fieldWatcher.stop()
+        }
+        if !board.signsOnScreen {
+            lineWatcher.stop()
         }
         if !board.hasSuggestion {
             if model.suggestion != nil {
@@ -630,17 +640,17 @@ public final class FloatingPillPanelController {
 
     // MARK: - Showing a suggestion
 
-    /// Shows the red underlines and the badge for a suggestion in the field of `context`.
+    /// Shows the red underlines and the badge for a suggestion in the field of `asChecked`.
     ///
     /// The badge goes beside the field, never into it (see `OverlayPlacement`); when no place is
     /// free and underlines mark the mistake, there is no badge. The card does not open here: it
     /// waits for the pointer to move onto a flagged word or the badge. While the text is being
     /// scrolled or a mouse button is held, nothing is shown yet.
-    public func presentSuggestion(
+    func presentSuggestion(
         _ suggestion: GrammarSuggestion,
         spanRects: [CGRect],
         sentenceHighlightRects: [CGRect] = [],
-        around context: FocusedContext
+        around asChecked: FieldSurroundings
     ) {
         cancelHoverWork()
         playgroundPointer = nil
@@ -648,13 +658,26 @@ public final class FloatingPillPanelController {
         // The field as it is now. The check took a moment: the box may have grown by a line,
         // its window may have moved, or more text may have come in since the field was read
         // for it. Then the places of its words are those of before, and it is checked again.
-        let asChecked = FieldSurroundings(context: context)
-        let surroundings = asChecked.readAgain()
+        var surroundings = asChecked.readAgain()
+        if let line = surroundings.line {
+            // In a terminal it is the line that moves, with everything above it.
+            surroundings.asRead = FieldWatch(frame: line.frame, characters: nil)
+        }
         var fieldChanged = FieldWatch.moved(from: asChecked.field, to: surroundings.field)
         if let before = fieldWhenItChanged, let now = surroundings.asRead,
            before.hasChanged(frame: now.frame, characters: now.characters)
         {
             fieldChanged = true
+            // A line that has grown because more was typed has not moved: its upper edge is where it was.
+            if let line = surroundings.line, let was = before.frame, abs(was.maxY - line.frame.maxY) >= 1 { lineWatcher.lineMoved() }
+        }
+        let line = surroundings.line
+        let keepsOffTheLine = line != nil && lineWatcher.lineIsRestless
+        if keepsOffTheLine {
+            // A program writes on and on and pushes the line along, and signs beside it would flash. The badge in the
+            // title bar says that there is a suggestion, until the line has come to rest.
+            surroundings.line = nil
+            fieldChanged = false
         }
         fieldWhenItChanged = fieldChanged ? surroundings.asRead : nil
         let arrival = board.suggestionArrives(
@@ -683,13 +706,16 @@ public final class FloatingPillPanelController {
         // Only rectangles that are one line of text, in the part of the field that can be seen,
         // get an underline or a tint.
         let drawable = UnderlineGeometry.drawable(
-            spans: spanRects,
+            spans: keepsOffTheLine ? [] : spanRects,
             sentence: sentenceHighlightRects,
             caret: surroundings.caret,
             within: surroundings.field
         )
         let underlined = !drawable.spans.isEmpty
-        underlines = underlined ? drawable : nil
+        // In a terminal nothing red lies behind the words either: there the text is all the person looks at.
+        underlines = underlined
+            ? (spans: drawable.spans, sentence: drawable.sentence, tinted: surroundings.line == nil)
+            : nil
         if underlineOverlay.isVisible {
             // An earlier suggestion's: `render` draws the new ones.
             underlineOverlay.hide()
@@ -712,7 +738,21 @@ public final class FloatingPillPanelController {
                 self?.surroundingsChanged()
             }
         }
-        watchField(of: surroundings)
+        if let line {
+            lineWatcher.watch(
+                suggestion.original,
+                flagged: suggestion.issueSpans.map(\.rangeInSentence),
+                at: line,
+                in: surroundings,
+                waitsForRest: keepsOffTheLine,
+                badge: { [weak self] in self?.board.badge },
+                onMove: { [weak self] now in
+                    self?.fieldChanged(to: FieldWatch(frame: now?.frame, characters: nil))
+                }
+            )
+        } else {
+            watchField(of: surroundings)
+        }
     }
 
     private func badgePlace(with placer: OverlayPlacer, underlinesShown: Bool) -> OverlayPlacement.Result? {
@@ -759,7 +799,7 @@ public final class FloatingPillPanelController {
     /// While something of WriteRight stands where the field can reach it, the field is looked at
     /// a few times a second (`SignBoard.watchesField`): when it has moved or grown, or got more text
     /// without a key press, the signs go and it is checked again, and a message moves out of its
-    /// way. A terminal's text view is left alone, as everywhere.
+    /// way. In a terminal the line that is typed is watched instead (`TypedLineWatcher`).
     private func watchField(of surroundings: FieldSurroundings) {
         guard board.watchesField, surroundings.field != nil, let pid = surroundings.pid, let element = surroundings.element else {
             return
