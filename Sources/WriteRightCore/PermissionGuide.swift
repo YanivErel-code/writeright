@@ -58,8 +58,8 @@ public enum PermissionGuide {
     public static let doesTitle = "What WriteRight does"
     public static let does: [String] = [
         "Reads the keys you type and the text field you are typing in, to find the current word and sentence.",
-        "Types the correction into that field: a typo as you type, a whole sentence only when you accept its "
-            + "correction or ask for one.",
+        "Types the correction into that field: a typo, and grammar it is certain of, as you type; anything else only when you accept "
+            + "it or ask for it.",
         "Where an app does not allow that, it goes through the clipboard: it copies your selection or pastes the "
             + "sentence, then puts your clipboard back. If no way works, the corrected sentence is left on the "
             + "clipboard. The README has the details."

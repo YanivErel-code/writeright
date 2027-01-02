@@ -74,8 +74,37 @@ public enum HoverGeometry {
 
 public enum WordDiff {
     /// Computes a word-level diff between `original` and `corrected` using LCS,
-    /// returning coalesced segments suitable for inline display.
+    /// returning coalesced segments: no more than what changes. For what a person gets to see there is `shownDiff`.
     public static func diff(original: String, corrected: String) -> [DiffSegment] {
+        merged(pieces(original: original, corrected: corrected))
+    }
+
+    /// The same for the card and the underlines. Where only a space comes in between two words, "pick one:red", there is nothing to see of the
+    /// change, and nothing to underline. So the words on both sides of it are shown as changed: "one:red" to "one: red".
+    public static func shownDiff(original: String, corrected: String) -> [DiffSegment] {
+        let all = pieces(original: original, corrected: corrected)
+        func isSpace(_ piece: (kind: DiffSegment.Kind, text: String)) -> Bool { piece.text.allSatisfy(\.isWhitespace) }
+        func isTypedSpace(_ piece: (kind: DiffSegment.Kind, text: String)) -> Bool { piece.kind != .added && isSpace(piece) }
+        var shown: [(kind: DiffSegment.Kind, text: String)] = []
+        // From one typed space to the next: what was typed as one word
+        for run in all.split(omittingEmptySubsequences: false, whereSeparator: isTypedSpace) {
+            if run.startIndex > all.startIndex { shown.append(all[run.startIndex - 1]) }
+            // (a mark alone is no word: of "alot," only "alot" is shown)
+            let typed = run.indices.filter { run[$0].kind != .added && run[$0].text.contains { $0.isLetter || $0.isNumber } }
+            let isInside = run.indices.contains { k in
+                run[k].kind == .added && isSpace(run[k]) && typed.first.map { $0 < k } == true && typed.last.map { k < $0 } == true
+            }
+            if isInside {
+                shown.append((.removed, run.filter { $0.kind != .added }.map(\.text).joined()))
+                shown.append((.added, run.filter { $0.kind != .removed }.map(\.text).joined()))
+            } else {
+                shown += run
+            }
+        }
+        return merged(shown)
+    }
+
+    private static func pieces(original: String, corrected: String) -> [(kind: DiffSegment.Kind, text: String)] {
         let oldTokens = tokenize(original)
         let newTokens = tokenize(corrected)
 
@@ -95,7 +124,7 @@ public enum WordDiff {
             }
         }
 
-        var raw: [(DiffSegment.Kind, String)] = []
+        var raw: [(kind: DiffSegment.Kind, text: String)] = []
         var i = 0
         var j = 0
         while i < m && j < n {
@@ -119,9 +148,12 @@ public enum WordDiff {
             raw.append((.added, newTokens[j]))
             j += 1
         }
+        return raw
+    }
 
+    private static func merged(_ pieces: [(kind: DiffSegment.Kind, text: String)]) -> [DiffSegment] {
         var merged: [DiffSegment] = []
-        for (kind, token) in raw {
+        for (kind, token) in pieces {
             if let last = merged.last, last.kind == kind {
                 merged[merged.count - 1] = DiffSegment(kind: kind, text: last.text + token)
             } else {
@@ -134,7 +166,7 @@ public enum WordDiff {
     /// Extracts exact UTF-16 `NSRange`s inside `original` for each erroneous/changed span,
     /// trimmed of surrounding whitespace so red underlines sit cleanly beneath characters.
     public static func issueSpans(original: String, corrected: String) -> [IssueSpan] {
-        let segments = diff(original: original, corrected: corrected)
+        let segments = shownDiff(original: original, corrected: corrected)
         let nsOriginal = original as NSString
         var spans: [IssueSpan] = []
         var utf16Cursor = 0

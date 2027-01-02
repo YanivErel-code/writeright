@@ -1371,7 +1371,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let suggestion = GrammarSuggestion(
             original: result.original,
             corrected: result.corrected,
-            diffs: WordDiff.diff(original: result.original, corrected: result.corrected),
+            diffs: WordDiff.shownDiff(original: result.original, corrected: result.corrected),
             issueSpans: spans,
             sentenceRangeInField: field.sentenceRange,
             sourceAppBundleId: context.appBundleId,
@@ -1596,7 +1596,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     return
                 }
                 self.lastLatencyMs = result.latencyMs
-                let diffs = WordDiff.diff(original: result.original, corrected: result.corrected)
+                let diffs = WordDiff.shownDiff(original: result.original, corrected: result.corrected)
                 let spans = WordDiff.issueSpans(original: result.original, corrected: result.corrected)
                 guard !self.returnIsWaiting else { return self.floatingPill.hideAll() } // (the message is being sent)
                 let suggestion = GrammarSuggestion(

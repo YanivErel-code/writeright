@@ -71,6 +71,8 @@ struct DictionaryTab: View {
                 Text(LearnedWordsList.howToTeach)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    // (on macOS 26 the form sets the second line against the right edge)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 

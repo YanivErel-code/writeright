@@ -298,7 +298,7 @@ struct PlaygroundTab: View {
                     session.suggestion = GrammarSuggestion(
                         original: res.original,
                         corrected: res.corrected,
-                        diffs: WordDiff.diff(original: res.original, corrected: res.corrected),
+                        diffs: WordDiff.shownDiff(original: res.original, corrected: res.corrected),
                         issueSpans: absSpans,
                         sentenceRangeInField: baseRange,
                         sourceAppBundleId: Bundle.main.bundleIdentifier,
