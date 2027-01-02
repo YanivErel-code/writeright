@@ -7,13 +7,15 @@ import XCTest
 private func confidence(in reply: String, _ doubts: [String: Double] = [:]) -> ReplyConfidence? { SureModel.confidence(in: reply, doubts) }
 
 private func review(
-    _ typed: String, _ reply: String, _ doubts: [String: Double] = [:], words: Set<String> = [], thresholds: GrammarGuard.Thresholds = .compactReader
+    _ typed: String, _ reply: String, _ doubts: [String: Double] = [:], words: Set<String> = [], thresholds: GrammarGuard.Thresholds = MeasuredModel.newest.thresholds
 ) -> GrammarGuard.Review {
     SureModel.review(typed, reply, doubts, words: words, thresholds: thresholds)
 }
 
-private func offer(_ typed: String, _ reply: String, _ doubts: [String: Double] = [:], words: Set<String> = []) -> String {
-    review(typed, reply, doubts, words: words).text
+private func offer(
+    _ typed: String, _ reply: String, _ doubts: [String: Double] = [:], words: Set<String> = [], thresholds: GrammarGuard.Thresholds = MeasuredModel.newest.thresholds
+) -> String {
+    review(typed, reply, doubts, words: words, thresholds: thresholds).text
 }
 
 final class GrammarGuardConfidenceTests: XCTestCase {
@@ -28,7 +30,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
 
     // MARK: Classes and thresholds
 
-    /// One change of every class: kept when the model was as sure as the table asks for, dropped when it was a
+    /// One change of every class: kept when the model was as sure as its table asks for, dropped when it was a
     /// little less sure.
     func testEveryClassHasItsThreshold() throws {
         let cases: [(Class, typed: String, right: String, word: String)] = [
@@ -55,23 +57,25 @@ final class GrammarGuardConfidenceTests: XCTestCase {
             (.capital, "yesterday i was late", "yesterday I was late", "I"),
             (.capital, "yesterday we met mark there", "yesterday we met Mark there", "Mark"),
         ]
-        for (changeClass, typed, right, word) in cases {
-            let threshold = GrammarGuard.Thresholds.compactReader[changeClass, review(typed, right).changes.first?.reach]
-            let enough = review(typed, right, [word: threshold + 0.001]), tooLittle = review(typed, right, [word: threshold - 0.001])
-            XCTAssertEqual(enough.text, right)
-            XCTAssertEqual(tooLittle.text, typed)
-            for result in [enough, tooLittle] {
-                XCTAssertEqual(result.changes.map(\.changeClass), [changeClass], typed)
-                XCTAssertEqual(try XCTUnwrap(result.changes.first?.confidence), threshold, accuracy: 0.0011, typed)
+        for model in MeasuredModel.allCases {
+            for (changeClass, typed, right, word) in cases {
+                let table = model.thresholds, threshold = SureModel.limits(for: typed, of: model)[changeClass, review(typed, right).changes.first?.reach]
+                let enough = review(typed, right, [word: threshold + 0.001], thresholds: table), tooLittle = review(typed, right, [word: threshold - 0.001], thresholds: table)
+                XCTAssertEqual(enough.text, right, "\(model)")
+                XCTAssertEqual(tooLittle.text, typed, "\(model)")
+                for result in [enough, tooLittle] {
+                    XCTAssertEqual(result.changes.map(\.changeClass), [changeClass], typed)
+                    XCTAssertEqual(try XCTUnwrap(result.changes.first?.confidence), threshold, accuracy: 0.0011, typed)
+                }
+                XCTAssertEqual(tooLittle.changes.map(\.reason), [.notSure], typed)
             }
-            XCTAssertEqual(tooLittle.changes.map(\.reason), [.notSure], typed)
         }
         XCTAssertEqual(Set(cases.map(\.0)), Set(Class.allCases).subtracting([.punctuation]))
     }
 
     /// "At least 0.5" is 0.5 as well.
     func testJustEnoughIsEnough() {
-        var half = GrammarGuard.Thresholds.compactReader
+        var half = MeasuredModel.newest.thresholds
         half[.capital] = 0.5
         half[.joined] = 0.5
         XCTAssertEqual(review("the shop opens on monday", "the shop opens on Monday", ["Monday": 0.5], thresholds: half).text, "the shop opens on Monday")
@@ -85,11 +89,26 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         }
         XCTAssertEqual(GrammarGuard.Thresholds(table: [:])[.capital], GrammarGuard.Thresholds.never, "what is not in the table is not let through")
 
-        var strict = GrammarGuard.Thresholds.compactReader
+        var strict = MeasuredModel.newest.thresholds
         strict[.unknownToKnown] = 0.95
         let typed = "we sat in the gardn", right = "we sat in the garden"
         XCTAssertEqual(review(typed, right, ["garden": 0.9]).text, right)
         XCTAssertEqual(review(typed, right, ["garden": 0.9], thresholds: strict).text, typed)
+    }
+
+    /// The table of the newest model was not fitted limit by limit.
+    ///
+    /// Fails with: one of its limits changed by itself.
+    func testTheNewTableIsTheOneBeforeWithTwiceTheDoubt() {
+        let before = MeasuredModel.compactReader.thresholds, now = MeasuredModel.compactReader3.thresholds
+        func twice(_ limit: Double) -> Double { limit <= 0.5 || limit == GrammarGuard.Thresholds.never ? limit : 1 - 2 * (1 - limit) }
+        for changeClass in Class.allCases {
+            XCTAssertEqual(now[changeClass], twice(before[changeClass]), accuracy: changeClass == .punctuation ? 0 : 1e-9, "\(changeClass)")
+            for reach in GrammarGuard.Reach.allCases {
+                let limit = before[changeClass, reach], expected = reach == .shortWord && changeClass == .unknownToKnown ? limit : twice(limit)
+                if expected == GrammarGuard.Thresholds.never { XCTAssertEqual(now[changeClass, reach], expected) } else { XCTAssertEqual(now[changeClass, reach], expected, accuracy: 1e-9, "\(changeClass) \(reach)") }
+            }
+        }
     }
 
     /// What a calibration needs to know about each change.
@@ -204,11 +223,21 @@ final class GrammarGuardConfidenceTests: XCTestCase {
     /// Every one of them has to be sure enough for its own kind.
     func testOneThatIsNotSureEnoughHoldsAll() {
         let typed = "she want goes home", right = "she wants to go home"
-        XCTAssertEqual(offer(typed, right, ["wants": 0.91, "to": 0.96, "go": 0.91]), right, "each by its own limit, and not all by the highest")
-        for (word, sure) in [("wants", 0.89), ("to", 0.94), ("go", 0.89)] { XCTAssertEqual(offer(typed, right, [word: sure]), typed) }
+        for table in MeasuredModel.allCases.map(\.thresholds) {
+            let form = table[.wordForm], added = table[.wordAdded]
+            XCTAssertLessThan(form + 0.01, added)
+            XCTAssertEqual(
+                offer(typed, right, ["wants": form + 0.01, "to": added + 0.01, "go": form + 0.01], thresholds: table), right, "each by its own limit, and not all by the highest"
+            )
+            for (word, sure) in [("wants", form - 0.01), ("to", added - 0.01), ("go", form - 0.01)] {
+                XCTAssertEqual(offer(typed, right, [word: sure], thresholds: table), typed)
+            }
+            XCTAssertEqual(
+                offer("it was codl nto warm", "it was cold not warm", ["cold": 0.9, "not": table[.meaningTurner] - 0.01], thresholds: table), "it was cold nto warm"
+            )
+        }
         XCTAssertEqual(offer("plz dont sea it", "plz don't see it", ["don't": 0.6, "see": 0.9]), "plz don't see it")
         // A misspelt word is wrong beside any other, and the others are right without it
-        XCTAssertEqual(offer("it was codl nto warm", "it was cold not warm", ["cold": 0.9, "not": 0.8]), "it was cold nto warm")
         XCTAssertEqual(offer("it was codl nto warm", "it was cold not warm", ["cold": 0.3, "not": 0.9]), "it was codl nto warm")
     }
 
@@ -338,7 +367,9 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         ] {
             XCTAssertEqual(offer(typed, reply), right)
             let word = GrammarGuard.tokenize(reply).first { !typed.contains($0.core) }!.core
-            XCTAssertEqual(offer(typed, reply, [word: 0.7]), typed, "it may be a name of its own")
+            for table in MeasuredModel.allCases.map(\.thresholds) {
+                XCTAssertEqual(offer(typed, reply, [word: table[.otherWord] - 0.01], thresholds: table), typed, "it may be a name of its own")
+            }
         }
         for (typed, reply) in [("barbora has the car", "barbara has the car"), ("zsofia is late", "sofia is late"), ("flights to latvija are cheap", "flights to latvian are cheap"), ("we met zorbelin there", "we met zorbelina there"), ("send it to marnek today", "send it to me today")] {
             XCTAssertEqual(offer(typed, reply), typed, "a person, a far one and a name in no dictionary")
@@ -431,8 +462,12 @@ final class GrammarGuardConfidenceTests: XCTestCase {
     /// The one that goes counts as well as the one that comes.
     func testAWordThatTurnsTheMeaningIsNotGivenUpLightly() {
         for (typed, reply, word) in [("we can go", "we car go", "car"), ("she's late", "shed late", "shed"), ("take the next bus", "take the text bus", "text")] {
-            XCTAssertEqual(review(typed, reply, [word: 0.8]).changes.map(\.changeClass), [.meaningTurner])
-            XCTAssertEqual(offer(typed, reply, [word: 0.8]), typed)
+            for table in MeasuredModel.allCases.map(\.thresholds) {
+                let sure = table.forAText(ofWords: 3)[.meaningTurner] - 0.01
+                XCTAssertGreaterThan(sure, table[.otherWord])
+                XCTAssertEqual(review(typed, reply, [word: sure], thresholds: table).changes.map(\.changeClass), [.meaningTurner])
+                XCTAssertEqual(offer(typed, reply, [word: sure], thresholds: table), typed)
+            }
         }
     }
 

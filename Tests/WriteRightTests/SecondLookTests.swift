@@ -353,7 +353,7 @@ final class SecondLookTests: XCTestCase {
     func testTheRequest() throws {
         Server.asked = []
         let scorer = LlamaNextWordScorer(
-            endpoint: { .init(port: 1, apiKey: "k", asking: .inReplyOfTheCompactReader) }, protocolClasses: [Server.self]
+            endpoint: { .init(port: 1, apiKey: "k", asking: MeasuredModel.compactReader.wordAsking) }, protocolClasses: [Server.self]
         )
         let word = SecondLook.Word(typed: "compnies", front: "We met the", behind: " there")
         let reply = try XCTUnwrap(scorer.reply(to: word, deadline: .now() + 5))

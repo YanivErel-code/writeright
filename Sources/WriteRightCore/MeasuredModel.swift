@@ -16,18 +16,22 @@ import Synchronization
 /// with a name and a release of its own. One with limits of its own gets a case of its own here, which `newest` names then. Either
 /// way the file before stays known, and a Lite copy goes on with it until somebody downloads the new one.
 public enum MeasuredModel: String, CaseIterable, Sendable {
-    /// The 0.6B model since version 1.3.8. Its table of words has the 48,000 entries that English needs, and not the 151,936 of
-    /// the original, most of which are for other languages: the file is that much smaller, and so is what it takes of the memory.
+    /// The 0.6B model of versions 1.3.8 and 1.3.9. Its table of words has the 48,000 entries that English needs, and not the 151,936 of
+    /// the original, most of which are for other languages: the file is that much smaller, and so is what it takes of the memory. A Lite
+    /// copy that has it goes on with it, and with the limits that were fitted to it.
     case compactReader
+    /// The same one trained further, since version 1.3.10. It is surer of what is right, so its limits are other ones.
+    case compactReader3
 
     /// The one that comes inside the full app, and that a Lite copy downloads. (`scripts/enter_model.sh` reads this line, for itself and
     /// for `package_dmg.sh` and `publish_release.sh`.) The cases above stand in the order of their age.
-    public static let newest: MeasuredModel = .compactReader
+    public static let newest: MeasuredModel = .compactReader3
 
     /// What the app calls it.
     public var name: String {
         switch self {
-        case .compactReader: return "WriteRight Qwen3 0.6B"
+        // (One name for both: in the window there is one model)
+        case .compactReader, .compactReader3: return "WriteRight Qwen3 0.6B"
         }
     }
 
@@ -35,6 +39,7 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
     var filename: String {
         switch self {
         case .compactReader: return "writeright-qwen3-0.6b-v2.gguf"
+        case .compactReader3: return "writeright-qwen3-0.6b-v3.gguf"
         }
     }
 
@@ -44,6 +49,7 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
     var release: String {
         switch self {
         case .compactReader: return "model-reader-2"
+        case .compactReader3: return "model-reader-3"
         }
     }
 
@@ -51,14 +57,16 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
     var thresholds: GrammarGuard.Thresholds {
         switch self {
         case .compactReader: return .compactReader
+        case .compactReader3: return .compactReader3
         }
     }
 
     /// How sure it has to be of a change that goes in without being asked.
     public var sureFixes: SureFixes {
         switch self {
-        // WITH ANOTHER FILE: fit the table again, as SureFixes.swift says.
         case .compactReader: return .compactReader
+        // WITH ANOTHER FILE: fit the table again, as SureFixes.swift says.
+        case .compactReader3: return .compactReader3
         }
     }
 
@@ -66,6 +74,7 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
     public var wordAsking: WordAsking {
         switch self {
         case .compactReader: return .inReplyOfTheCompactReader
+        case .compactReader3: return .inReplyOfTheCompactReader3
         }
     }
 
@@ -83,12 +92,16 @@ public enum MeasuredModel: String, CaseIterable, Sendable {
         .compactReader: [
             Mark(name: "writeright-qwen3-0.6b-v2.gguf", bytes: 277_922_944, samples: "d1e38a0cc61ffa3dcd48d3f17bb49b4a0ec558e592313a38b7b9ed9dbcc989d1"),
         ],
+        .compactReader3: [
+            Mark(name: "writeright-qwen3-0.6b-v3.gguf", bytes: 277_922_976, samples: "f27b89f1ff6190ffd92d4b5c843a4cf8c163dc675183637b12ce51ff364a4e75"),
+        ],
     ]
 
-    /// SHA-256 over the whole of the newest file: the one that is packed into WriteRight.dmg
+    /// SHA-256 over the whole of the newest file of each: that of `newest` is the one that is packed into WriteRight.dmg
     /// (`scripts/package_dmg.sh` takes no other) and the one that is downloaded (`ModelDownloader`).
     static let wholeFile: [MeasuredModel: String] = [
         .compactReader: "217207d3e2ad3f91b14489f834d5531c7a2be62a525fa7dec1d9983e1fbc56c5",
+        .compactReader3: "baac1d74ae7a2a00205508fde5877a07c2be3b5cc281457be6377d6061a83e14",
     ]
 
     /// What versions 1.3.6 to 1.3.9 downloaded beside it, for those who wanted a larger or a smaller model. No version uses them any

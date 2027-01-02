@@ -76,7 +76,7 @@ final class TextPartTests: XCTestCase {
     private func run(_ text: String, _ replies: [String: (String, end: Double)?]) async throws -> (asked: [String], result: GrammarCheckResult?) {
         var asked: [String] = []
         let result = try await GrammarProofreader.suggestion(
-            for: text, model: .compactReader, personalDictionary: [],
+            for: text, model: .newest, personalDictionary: [],
             ask: { sent in
                 asked.append(sent)
                 guard let known = replies[sent] else { return .init(content: sent, finishReason: "stop", latencyMs: 2, pieces: [.init(text: sent, logprob: 0), .init(text: "", logprob: 0)]) }
@@ -131,7 +131,7 @@ final class TextPartTests: XCTestCase {
         let asked = Counter()
         let check = Task {
             try await GrammarProofreader.suggestion(
-                for: "the boat is late\nthe bridge is wet\nthe lake is cold", model: .compactReader, personalDictionary: [],
+                for: "the boat is late\nthe bridge is wet\nthe lake is cold", model: .newest, personalDictionary: [],
                 ask: { _ in
                     await asked.add()
                     withUnsafeCurrentTask { $0?.cancel() }

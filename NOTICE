@@ -15,9 +15,9 @@ models, in this repository under licenses/).
 
 Qwen3 model weights
 -------------------
-WriteRight.dmg bundles `writeright-qwen3-0.6b-v2.gguf`.
+WriteRight.dmg bundles `writeright-qwen3-0.6b-v3.gguf`.
 WriteRight-Lite.dmg bundles no model. On request it downloads the same file,
-from the release `model-reader-2` of the WriteRight repository.
+from the release `model-reader-3` of the WriteRight repository.
 
   THIS FILE HAS BEEN MODIFIED. It is not the original model. It is a version
   of `Qwen/Qwen3-0.6B` (https://huggingface.co/Qwen/Qwen3-0.6B) that the
@@ -25,9 +25,14 @@ from the release `model-reader-2` of the WriteRight repository.
   quantized GGUF format. The vocabulary was cut as well, from 151,936 entries
   to 48,000.
 
-The release `model-reader-1` of that repository still holds the files that
-versions 1.3.7 to 1.3.9 downloaded, `writeright-qwen3-1.7b-gec-Q4_K_M.gguf`
-and `writeright-qwen3-0.6b-gec-Q4_K_M.gguf`. They are MODIFIED versions of
+The release `model-reader-2` of that repository still holds the file of the
+versions 1.3.8 and 1.3.9, `writeright-qwen3-0.6b-v2.gguf`: the same model before
+its last training, MODIFIED in the same way and under the same licence. A copy
+of WriteRight-Lite that has it may go on using it.
+
+The release `model-reader-1` still holds the files that versions 1.3.7 to 1.3.9
+downloaded, `writeright-qwen3-1.7b-gec-Q4_K_M.gguf` and
+`writeright-qwen3-0.6b-gec-Q4_K_M.gguf`. They are MODIFIED versions of
 `Qwen/Qwen3-1.7B` (https://huggingface.co/Qwen/Qwen3-1.7B) and of the model
 above, made in the same way and under the same licence. Later versions do not
 use them.
@@ -45,9 +50,20 @@ What they were trained on (MODEL.md says how much of each is in the one of now):
     https://opendatacommons.org/licenses/by/1-0/).
   - OpenAssistant Conversations, oasst2 (OpenAssistant contributors,
     https://huggingface.co/datasets/OpenAssistant/oasst2), Apache License 2.0.
-    The lines taken from these two were corrected by two open models:
-    Qwen3.6-35B-A3B (Apache License 2.0) and Gemma 4 26B A4B (Google, Apache
-    License 2.0).
+  - Arena: arena-human-preference-140k, arena-human-preference-100k,
+    search-arena-24k and arena-expert-5k (what people typed: CC BY 4.0), and
+    arena-human-preference-55k (Apache License 2.0), all by LMArena
+    (https://huggingface.co/lmarena-ai). In writeright-qwen3-0.6b-v3.gguf only.
+  - hh-rlhf, the helpful part (https://huggingface.co/datasets/Anthropic/hh-rlhf),
+    Copyright (c) 2022 Anthropic, MIT License. In
+    writeright-qwen3-0.6b-v3.gguf only.
+  - PRISM (H. R. Kirk and others, 2024,
+    https://huggingface.co/datasets/HannahRoseKirk/prism-alignment), what people
+    typed: CC BY 4.0. In writeright-qwen3-0.6b-v3.gguf only.
+    Of these five sources only lines people typed were taken, never an answer of
+    an assistant. They were corrected by two open models, Qwen3.6-35B-A3B
+    (Apache License 2.0) and Gemma 4 26B A4B (Google, Apache License 2.0), and in
+    the last round by the version of Qwen3-1.7B named above.
   - Sentences from Tatoeba (https://tatoeba.org), CC BY 2.0 FR, with slips put
     in for this app.
   - C4_200M, a synthetic dataset for grammatical error correction (F. Stahlberg

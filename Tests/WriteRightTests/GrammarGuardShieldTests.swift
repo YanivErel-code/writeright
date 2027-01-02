@@ -117,8 +117,11 @@ final class GrammarGuardShieldTests: XCTestCase {
             ("she asked to leave", "she was asked to leave"), ("she was asked to leave", "she asked to leave"), ("he was paid 10 euros", "he paid 10 euros"),
             ("will call him later", "you will call him later"),
         ] {
-            XCTAssertEqual(offer(typed, reply, of: 0.8), typed)
-            XCTAssertEqual(offer(typed, reply, of: 0.9), reply)
+            for model in MeasuredModel.allCases {
+                let limit = SureModel.limits(for: typed, of: model)[.meaningTurner]
+                XCTAssertEqual(SureModel.review(typed, reply, of: limit - 0.01, thresholds: model.thresholds).text, typed)
+                XCTAssertEqual(SureModel.review(typed, reply, of: limit, thresholds: model.thresholds).text, reply)
+            }
         }
         assertStays([("I can go now", "can I go now"), ("he will come.", "will he come.")])
         // These say the same as before: a small word like any other

@@ -156,7 +156,7 @@ rm -rf "$FEED_DIR" "$PREVIOUS_DIR"
 mkdir -p "$FEED_DIR" "$PREVIOUS_DIR"
 # Both lookups stop the script when GitHub cannot be asked: carrying on would skip the check below.
 # The one marked "latest" counts, which is where installed copies look, and not the newest: a language
-# model has a release of its own (model-1b-1, model-reader-1, model-reader-2), without an app in it.
+# model has a release of its own (model-1b-1, model-reader-1 to model-reader-3), without an app in it.
 PREVIOUS_TAG="$(gh release list --repo "$REPO" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest -q '[.[] | select(.isLatest)][0].tagName // ""')"
 PREVIOUS_ASSETS=""
 if [[ -n "$PREVIOUS_TAG" ]]; then

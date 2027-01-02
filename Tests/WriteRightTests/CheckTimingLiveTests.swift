@@ -7,7 +7,7 @@ import XCTest
 ///     WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_PORT=18520 \
 ///       swift test --disable-keychain --filter CheckTimingLiveTests
 ///
-/// `WRITERIGHT_LIVE_MODEL` names the model file, and `WRITERIGHT_LIVE_AS=compactReader` says so for one that is
+/// `WRITERIGHT_LIVE_MODEL` names the model file, and `WRITERIGHT_LIVE_AS=compactReader3` says so for one that is
 /// still in training.
 /// It prints the times and holds the model to almost nothing: how fast a check is depends on the Mac.
 /// Reading the field is not in it, because that asks another app.

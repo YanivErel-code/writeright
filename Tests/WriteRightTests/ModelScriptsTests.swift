@@ -11,7 +11,7 @@ final class ModelScriptsTests: XCTestCase {
         addTeardownBlock { [folder] in try? FileManager.default.removeItem(atPath: folder) }
     }
 
-    /// The script and a copy of the source file it reads and writes. Nothing is entered in it.
+    /// The script and a copy of the source file it reads and writes. The newest model is not entered in it, and the ones before are.
     private struct ScriptsFolder {
         let path: String
         var marks: String { path + "/Sources/WriteRightCore/MeasuredModel.swift" }
@@ -26,8 +26,8 @@ final class ModelScriptsTests: XCTestCase {
             try RepositoryFiles.text(of: "scripts/enter_model.sh").write(toFile: script, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script)
             try RepositoryFiles.text(of: "Sources/WriteRightCore/MeasuredModel.swift")
-                .replacingOccurrences(of: #"(?m)^            Mark\(name: .*\n"#, with: "", options: .regularExpression)
-                .replacingOccurrences(of: #"(?m)^        \.compactReader: "[0-9a-f]{64}",\n"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"(?m)^            Mark\(name: "\#(MeasuredModel.newest.filename)".*\n"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"(?m)^        \.\#(MeasuredModel.newest): "[0-9a-f]{64}",\n"#, with: "", options: .regularExpression)
                 .write(toFile: marks, atomically: true, encoding: .utf8)
         }
 
@@ -35,9 +35,9 @@ final class ModelScriptsTests: XCTestCase {
         func call(_ name: String, in release: String) throws {
             var source = try String(contentsOfFile: marks, encoding: .utf8)
             for (old, new) in [(MeasuredModel.newest.filename, name), (MeasuredModel.newest.release, release)] {
-                let line = "        case .compactReader: return \"\(old)\"\n"
+                let line = "        case .\(MeasuredModel.newest): return \"\(old)\"\n"
                 XCTAssertTrue(source.contains(line), line)
-                source = source.replacingOccurrences(of: line, with: "        case .compactReader: return \"\(new)\"\n")
+                source = source.replacingOccurrences(of: line, with: "        case .\(MeasuredModel.newest): return \"\(new)\"\n")
             }
             try source.write(toFile: marks, atomically: true, encoding: .utf8)
         }
@@ -100,7 +100,7 @@ final class ModelScriptsTests: XCTestCase {
             let digits = String(String(bytes).reversed()).enumerated().map { ($0.offset > 0 && $0.offset % 3 == 0 ? "_" : "") + String($0.element) }
             return "            Mark(name: \"\(name)\", bytes: \(String(digits.joined().reversed())), samples: \"\(samples)\"),\n"
         }
-        func whole(_ path: String) throws -> String { "        .compactReader: \"\(try sha256(path))\",\n" }
+        func whole(_ path: String) throws -> String { "        .\(MeasuredModel.newest): \"\(try sha256(path))\",\n" }
 
         let first = try scripts.file("a.gguf", bytes: 5_000_011), second = try scripts.file("b.gguf", bytes: 70_001)
         XCTAssertNotEqual(try scripts.enter("--checksum").status, 0, "packaging stops here")
@@ -108,9 +108,15 @@ final class ModelScriptsTests: XCTestCase {
         XCTAssertEqual(try scripts.enter("--print", first).status, 0)
         XCTAssertEqual(try written(), before)
         XCTAssertEqual(try scripts.enter(first).status, 0)
-        XCTAssertTrue(try written().contains("        .compactReader: [\n" + mark(first, name) + "        ],\n"))
+        XCTAssertTrue(try written().contains("        .\(MeasuredModel.newest): [\n" + mark(first, name) + "        ],\n"))
         XCTAssertTrue(try written().contains(try whole(first)))
         XCTAssertEqual(try scripts.enter("--checksum").output, try sha256(first))
+        // The models before it stay as they are
+        for model in MeasuredModel.allCases where model != .newest {
+            let mark = try XCTUnwrap(MeasuredModel.marks[model]?.last)
+            XCTAssertTrue(try written().contains("samples: \"\(mark.samples)\""), "\(model)")
+            XCTAssertTrue(try written().contains("        .\(model): \"\(try XCTUnwrap(MeasuredModel.wholeFile[model]))\",\n"), "\(model)")
+        }
 
         // A second one never takes its place by accident, and not under the name of the first, which somebody may have
         let once = try written()
@@ -118,15 +124,15 @@ final class ModelScriptsTests: XCTestCase {
             XCTAssertNotEqual(try arguments.count == 1 ? scripts.enter(second).status : scripts.enter("--add", second).status, 0)
             XCTAssertEqual(try written(), once)
         }
-        try scripts.call("the-next-one.gguf", in: "model-reader-3")
+        try scripts.call("the-next-one.gguf", in: "model-reader-4")
         XCTAssertNotEqual(try scripts.enter("--download").status, 0, "the numbers of the first, and the name of the next")
         XCTAssertEqual(try scripts.enter("--add", second).status, 0)
-        XCTAssertTrue(try written().contains("        .compactReader: [\n" + mark(first, name) + mark(second, "the-next-one.gguf") + "        ],\n"))
+        XCTAssertTrue(try written().contains("        .\(MeasuredModel.newest): [\n" + mark(first, name) + mark(second, "the-next-one.gguf") + "        ],\n"))
         XCTAssertTrue(try written().contains(try whole(second)))
         XCTAssertFalse(try written().contains(try whole(first)))
-        XCTAssertEqual(try scripts.enter("--download").output, "the-next-one.gguf \(try XCTUnwrap(ModelDownloader.fileSize(atPath: second))) \(try sha256(second)) model-reader-3")
+        XCTAssertEqual(try scripts.enter("--download").output, "the-next-one.gguf \(try XCTUnwrap(ModelDownloader.fileSize(atPath: second))) \(try sha256(second)) model-reader-4")
         XCTAssertEqual(try scripts.enter("--replace", second).status, 0)
-        XCTAssertTrue(try written().contains("        .compactReader: [\n" + mark(second, "the-next-one.gguf") + "        ],\n"))
+        XCTAssertTrue(try written().contains("        .\(MeasuredModel.newest): [\n" + mark(second, "the-next-one.gguf") + "        ],\n"))
     }
 
     /// Nothing that is another model, whatever it is called: the app would ask it in the wrong way, with limits that are not its own. The
@@ -174,9 +180,9 @@ final class ModelScriptsTests: XCTestCase {
         let script = try RepositoryFiles.text(of: "scripts/enter_model.sh"), mark = "WITH ANOTHER" + " FILE: "
         XCTAssertTrue(script.contains("grep -rn \"\(mark)\" Sources Tests scripts/publish_release.sh"))
         for (file, next) in [
-            ("Sources/WriteRightCore/GrammarGuardConfidence.swift", "static let compactReader ="),
-            ("Sources/WriteRightCore/WordChoiceJudge.swift", "static let inReplyOfTheCompactReader ="),
-            ("Sources/WriteRightCore/MeasuredModel.swift", "case .compactReader: return .compactReader"),
+            ("Sources/WriteRightCore/GrammarGuardConfidence.swift", "static let \(MeasuredModel.newest) ="),
+            ("Sources/WriteRightCore/WordChoiceJudge.swift", "static let inReplyOfTheCompactReader3 ="),
+            ("Sources/WriteRightCore/MeasuredModel.swift", "case .\(MeasuredModel.newest): return .\(MeasuredModel.newest)\n"),
             ("Tests/WriteRightTests/PaperFigures.swift", "static let repaired ="), ("scripts/publish_release.sh", "MODEL_LINE_MS="),
         ] {
             let text = try XCTUnwrap(RepositoryFiles.part(of: RepositoryFiles.text(of: file), from: mark, to: next), file)

@@ -169,7 +169,7 @@ final class TwoAtOnceTests: XCTestCase {
                 for way in Way.allCases where way == .delete || way == .deleteAndAMark && app == terminal || way == .typedAgain && word == "compny" {
                     for rest in ["", "today", "one and the other"] where way != .deleteAndAMark || rest.isEmpty {
                         let (typist, _) = try typist(app: app, sure: [word: meant], makes: [word: meant])
-                        typist.limits = .compactReader
+                        typist.limits = MeasuredModel.newest.sureFixes
                         typist.sentences = sentences([word: meant, word + ".": meant + "."], sure: 0.9999)
                         typist.type("We met at the \(word) ")
                         XCTAssertEqual(typist.fixes, ["\(word)>\(meant)"])
@@ -191,7 +191,7 @@ final class TwoAtOnceTests: XCTestCase {
         for way in [Way.delete, .typedAgain] {
             for waits in [true, false] {
                 let (typist, _) = try typist(sure: ["compny": "company", "therre": "there"])
-                typist.limits = .compactReader
+                typist.limits = MeasuredModel.newest.sureFixes
                 typist.type("We met at the compny ")
                 putBack("compny", by: way, in: typist)
                 if waits {
@@ -444,7 +444,7 @@ final class TwoAtOnceTests: XCTestCase {
                 XCTAssertFalse(reader.asked.contains { half.keys.contains(where: $0.hasSuffix) }, "the second look asks about neither half: \(reader.asked)")
                 let (typist, _) = try typist(app: app, sure: half, makes: half)
                 typist.sentences = sentences(Dictionary(uniqueKeysWithValues: zip(words, right).filter { $0 != $1 }))
-                typist.limits = .compactReader
+                typist.limits = MeasuredModel.newest.sureFixes
                 typist.type(typed)
                 XCTAssertEqual(typist.field, meant)
             }
@@ -458,7 +458,7 @@ final class TwoAtOnceTests: XCTestCase {
         for app in ["com.example.chat", terminal] {
             let (typist, _) = try typist(app: app)
             typist.sentences = sentences(["ar": "are", "eon": "on"])
-            typist.limits = .compactReader
+            typist.limits = MeasuredModel.newest.sureFixes
             typist.type("Now the lights ar eon here ")
             XCTAssertEqual(typist.field, "Now the lights are on here ")
             typist.delete()
@@ -630,7 +630,7 @@ final class TwoAtOnceTests: XCTestCase {
     @MainActor func testTheLogHasTheAnswersThatWereAskedForAhead() async throws {
         let box = try DebugLogBox(self), text = "So the key it not here"
         @Sendable func reply(_ text: String, after seconds: Double = 0) async throws -> GrammarCheckResult? {
-            try await GrammarProofreader.suggestion(for: text, model: .compactReader, personalDictionary: [], ask: { sent in
+            try await GrammarProofreader.suggestion(for: text, model: .newest, personalDictionary: [], ask: { sent in
                 try await Task.sleep(for: .seconds(seconds))
                 let reply = sent.replacingOccurrences(of: " it ", with: " is ")
                 return .init(content: reply, finishReason: "stop", latencyMs: 1, pieces: [.init(text: reply, logprob: -0.0001)])

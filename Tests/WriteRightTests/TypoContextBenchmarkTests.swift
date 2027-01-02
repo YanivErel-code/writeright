@@ -24,7 +24,7 @@ import XCTest
 /// one meant. "Unchanged" is the safe failure.
 ///
 /// `testInstantFixerOnContextCases` runs without a server. The local model's answers were
-/// recorded once (`Fixtures/typo_context_judge_recording_compactReader.json`, made by `testRecordJudgeAnswers`)
+/// recorded once (`Fixtures/typo_context_judge_recording_compactReader3.json`, made by `testRecordJudgeAnswers`)
 /// and are replayed through the real confidence rule, so the test covers everything but the network. It asserts:
 /// - no "clear" case becomes a wrong word and at most `maxClearLeftAsTyped` stay as typed, every "leave alone" case is
 ///   untouched and no "name" becomes another word, with the recorded model and without any model (cases marked
@@ -198,9 +198,18 @@ final class TypoContextBenchmarkTests: XCTestCase {
 
     // MARK: - With the recorded model (no server)
 
-    func testInstantFixerOnContextCases() throws {
+    func testInstantFixerOnContextCases() throws { try replay(.newest) }
+
+    /// A Lite copy may go on with it, and then with the margins that were chosen for it.
+    ///
+    /// Fails without: its own `wordAsking`, and its own recording.
+    func testInstantFixerOnContextCasesWithTheModelBefore() throws {
+        for model in MeasuredModel.allCases where model != .newest { try replay(model) }
+    }
+
+    private func replay(_ model: MeasuredModel) throws {
         let environment = ProcessInfo.processInfo.environment
-        var asking = MeasuredModel.newest.wordAsking
+        var asking = model.wordAsking
         let margins = (environment["WRITERIGHT_TYPO_BENCH_MARGINS"] ?? "").split(separator: ",").compactMap { Double($0) }
         if margins.count >= 2 {
             asking = WordAsking(opening: asking.opening, sureMargin: margins[0], likelyMargin: margins[1], secondLook: asking.secondLook)
@@ -210,7 +219,7 @@ final class TypoContextBenchmarkTests: XCTestCase {
         let cases = try Self.loadCases(from: casesURL)
         try Self.checkCases(cases, fileName: casesURL.lastPathComponent)
 
-        let recordingURL = Self.recordingURL()
+        let recordingURL = Self.recordingURL(of: model)
         let recorded = RecordedScorer(
             (try? JudgeRecording.load(from: recordingURL)) ?? JudgeRecording(model: "", questions: []), asking: asking
         )
@@ -227,7 +236,7 @@ final class TypoContextBenchmarkTests: XCTestCase {
             ]
         )
         print(report.summary)
-        let reportURL = Self.reportURL(suffix: "")
+        let reportURL = Self.reportURL(suffix: model == .newest ? "" : "-\(model)")
         try Self.write(report, to: reportURL)
         print("Written to \(reportURL.path)")
 
@@ -365,7 +374,7 @@ final class TypoContextBenchmarkTests: XCTestCase {
     /// Asks the real model every question the cases lead to and writes the answers down, so that
     /// `testInstantFixerOnContextCases` can replay them. Run it again when the cases, the model or
     /// the way candidates are chosen change:
-    /// `WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_MODEL=model.gguf WRITERIGHT_TYPO_BENCH_RECORDING=Tests/WriteRightTests/Fixtures/typo_context_judge_recording_reader.json swift test --disable-keychain --filter testRecordJudgeAnswers`
+    /// `WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_MODEL=model.gguf WRITERIGHT_TYPO_BENCH_RECORDING=Tests/WriteRightTests/Fixtures/typo_context_judge_recording_compactReader3.json swift test --disable-keychain --filter testRecordJudgeAnswers`
     func testRecordJudgeAnswers() async throws {
         let target = ProcessInfo.processInfo.environment["WRITERIGHT_TYPO_BENCH_RECORDING"] ?? ""
         try XCTSkipUnless(!target.isEmpty, "Set WRITERIGHT_TYPO_BENCH_RECORDING to the file to write")
@@ -477,13 +486,13 @@ final class TypoContextBenchmarkTests: XCTestCase {
         return builtInCasesURL
     }
 
-    static func recordingURL() -> URL {
+    static func recordingURL(of model: MeasuredModel) -> URL {
         if let path = ProcessInfo.processInfo.environment["WRITERIGHT_TYPO_BENCH_RECORDING"], !path.isEmpty {
             return URL(fileURLWithPath: path)
         }
         return URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/typo_context_judge_recording_\(MeasuredModel.newest.rawValue).json")
+            .appendingPathComponent("Fixtures/typo_context_judge_recording_\(model).json")
     }
 
     private static func reportURL(suffix: String) -> URL {

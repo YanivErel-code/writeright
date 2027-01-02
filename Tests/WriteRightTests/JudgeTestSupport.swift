@@ -316,7 +316,7 @@ final class LiveModelServer {
     static let port = ProcessInfo.processInfo.environment["WRITERIGHT_LIVE_PORT"].flatMap(Int.init)
         ?? AppSettings.defaultServerPort + 1
 
-    /// Which version of the model the file is. `WRITERIGHT_LIVE_AS=compactReader` says so for a new training that is not entered yet.
+    /// Which version of the model the file is. `WRITERIGHT_LIVE_AS=compactReader3` says so for a new training that is not entered yet.
     static func measuredModel(environment: [String: String] = ProcessInfo.processInfo.environment) -> MeasuredModel? {
         environment["WRITERIGHT_LIVE_AS"].flatMap(MeasuredModel.init(rawValue:)) ?? MeasuredModel.recognise(atPath: modelPath(environment))
     }

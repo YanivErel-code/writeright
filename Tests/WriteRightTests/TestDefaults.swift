@@ -59,3 +59,8 @@ extension FastTypoCorrector {
         }
     }
 }
+
+extension SecondLook.Limits {
+    /// For tests that are not about the first word of a sentence.
+    init(none: Double, some: Double, much: Double, split: Double) { self.init(none: none, some: some, much: much, split: split, firstWord: 0.98, firstWordIsTwo: 0.95) }
+}

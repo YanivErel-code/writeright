@@ -42,14 +42,17 @@ final class WordChoiceJudgeTests: XCTestCase {
     }
 
     func testCloseWordsWithTheRecordedModel() throws {
-        let recording = try JudgeRecording.load(from: TypoContextBenchmarkTests.recordingURL())
-        let fixer = corrector(with: ModelWordJudge(scorer: RecordedScorer(recording), timeLimit: 30, pauseAfterFailure: 0))
-        XCTAssertEqual(fixed(cake, fixer), "she cut the cake and gave me the biggest piece")
-        XCTAssertEqual(fixed(painting, fixer), "he sold the painting as his finest piece")
-        // Here the model prefers "peace", but only about 60 to 1: likely, not sure. The spell
-        // checker's own first guess for this sentence is "peace" too, and the two together are
-        // enough. What must never come out is "piece".
-        XCTAssertEqual(fixed(war, fixer), "after the war they finally signed the peace")
+        for model in MeasuredModel.allCases {
+            let recording = try JudgeRecording.load(from: TypoContextBenchmarkTests.recordingURL(of: model))
+            XCTAssertEqual(recording.model, model.filename)
+            let fixer = corrector(with: ModelWordJudge(scorer: RecordedScorer(recording, asking: model.wordAsking), timeLimit: 30, pauseAfterFailure: 0))
+            XCTAssertEqual(fixed(cake, fixer), "she cut the cake and gave me the biggest piece")
+            XCTAssertEqual(fixed(painting, fixer), "he sold the painting as his finest piece")
+            // Here the model prefers "peace", but only about 60 to 1: likely, not sure. The spell
+            // checker's own first guess for this sentence is "peace" too, and the two together are
+            // enough. What must never come out is "piece".
+            XCTAssertEqual(fixed(war, fixer), "after the war they finally signed the peace")
+        }
     }
 
     /// The spell checker's first choice is "peace" whatever the sentence; its guess list, which follows the sentence,
@@ -269,6 +272,9 @@ final class WordChoiceJudgeTests: XCTestCase {
         NextWordScore(word: word, firstToken: token, tokenCount: tokens, firstTokenLogProbability: logProbability)
     }
 
+    /// The rule is tried with two margins that stay what they are, whatever the newest model has.
+    private let fiveAndTwoAndAHalf = MeasuredModel.compactReader.wordAsking
+
     func testRuleNeedsAClearLead() {
         let never: (String) -> Double? = { word in
             XCTFail("no need to look up \(word)")
@@ -276,35 +282,35 @@ final class WordChoiceJudgeTests: XCTestCase {
         }
         // About 100,000 to 1
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("piece", 1, -0.0001), score("peace", 2, -11.5)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("piece", 1, -0.0001), score("peace", 2, -11.5)], asking: fiveAndTwoAndAHalf, restOfWord: never),
             .sure("piece")
         )
         // About 60 to 1: the leader is probably right. Not enough to change text on the model's
         // word alone, enough together with the spell checker's first guess.
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("peace", 2, -0.016), score("piece", 1, -4.1)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("peace", 2, -0.016), score("piece", 1, -4.1)], asking: fiveAndTwoAndAHalf, restOfWord: never),
             .likely("peace")
         )
         // Just below and just above the two margins
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -2.49)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -2.49)], asking: fiveAndTwoAndAHalf, restOfWord: never),
             .notSure
         )
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -2.51)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -2.51)], asking: fiveAndTwoAndAHalf, restOfWord: never),
             .likely("then")
         )
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -4.99)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -4.99)], asking: fiveAndTwoAndAHalf, restOfWord: never),
             .likely("then")
         )
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -5.01)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -0.001), score("than", 2, -5.01)], asking: fiveAndTwoAndAHalf, restOfWord: never),
             .sure("then")
         )
         // Nothing measurable at all
         XCTAssertEqual(
-            ModelWordJudge.verdict(scores: [score("then", 1, -.infinity), score("than", 2, -.infinity)], restOfWord: never),
+            ModelWordJudge.verdict(scores: [score("then", 1, -.infinity), score("than", 2, -.infinity)], asking: fiveAndTwoAndAHalf, restOfWord: never),
             .notSure
         )
     }
@@ -313,7 +319,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         var lookedUp: [String] = []
         func verdict(_ scores: [NextWordScore], rest: [String: Double]) -> WordChoiceVerdict {
             lookedUp = []
-            return ModelWordJudge.verdict(scores: scores) { word in
+            return ModelWordJudge.verdict(scores: scores, asking: fiveAndTwoAndAHalf) { word in
                 lookedUp.append(word)
                 return rest[word]
             }
@@ -384,7 +390,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         var delay: TimeInterval = 0
         var calls = 0
         var isReady = true
-        var asking = WordAsking.inReplyOfTheCompactReader
+        var asking = MeasuredModel.newest.wordAsking
         /// How probable whole words are, and which of them were asked about.
         var words: [String: Double] = [:]
         var wordsAsked: [String] = []
@@ -708,7 +714,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         """)
     }
 
-    private func stubbedScorer(port: Int = 18999, key: String = "test-key", asking: WordAsking = .inReplyOfTheCompactReader) -> LlamaNextWordScorer {
+    private func stubbedScorer(port: Int = 18999, key: String = "test-key", asking: WordAsking = MeasuredModel.newest.wordAsking) -> LlamaNextWordScorer {
         LlamaNextWordScorer(
             endpoint: { LlamaNextWordScorer.Endpoint(port: port, apiKey: key, asking: asking) },
             protocolClasses: [StubServer.self]
@@ -781,7 +787,7 @@ final class WordChoiceJudgeTests: XCTestCase {
         }
         XCTAssertEqual(try XCTUnwrap(scorer.wordLogProbability(of: "peeve", after: "the biggest", deadline: .now() + 5)), -7.5, accuracy: 1e-9)
         let prompts = StubServer.requests.filter { $0.url.path == "/completion" }.map { ($0.body["prompt"] as? [Any]) ?? [] }
-        let asked = WordAsking.inReplyOfTheCompactReader.opening + "the biggest"
+        let asked = MeasuredModel.newest.wordAsking.opening + "the biggest"
         XCTAssertEqual(prompts.map { $0.first as? String }, [asked, asked])
         XCTAssertEqual(prompts.map { $0.dropFirst().compactMap { $0 as? Int } }, [[], [78207]])
     }

@@ -194,13 +194,17 @@ final class GrammarGuardMissingSpaceTests: XCTestCase {
     /// It is offered, and hardly ever goes in without being asked: for that the model has to be as sure as of one word written as two.
     func testByItselfItNeedsACertainModel() throws {
         let typed = "we need apples,pears and a melon", right = "we need apples, pears and a melon"
-        func goesIn(_ sure: Double) throws -> Bool {
+        func goesIn(_ sure: Double, _ fixes: SureFixes) throws -> Bool {
             let result = review(typed, right, ["pears": sure])
             let piece = try XCTUnwrap(SentencePiece.pieces(of: GrammarCheckResult(original: typed, corrected: result.text, latencyMs: 1, changes: result.changes)).first)
-            return [.betweenWords, .beforeReturn].contains { SureFixes.compactReader.allow(piece, at: $0) }
+            return [.betweenWords, .beforeReturn].contains { fixes.allow(piece, at: $0) }
         }
-        XCTAssertFalse(try goesIn(0.99))
-        XCTAssertTrue(try goesIn(0.999))
+        for model in MeasuredModel.allCases {
+            let two = try XCTUnwrap(model.sureFixes.limits[.split])
+            XCTAssertGreaterThanOrEqual(two.later, 0.99, "\(model)")
+            XCTAssertFalse(try goesIn(min(two.later, two.oneBehind, two.beforeReturn) - 0.001, model.sureFixes), "\(model)")
+            XCTAssertTrue(try goesIn(max(two.later, two.oneBehind, two.beforeReturn) + 0.001, model.sureFixes), "\(model)")
+        }
     }
 
     // MARK: Marks that stand by themselves

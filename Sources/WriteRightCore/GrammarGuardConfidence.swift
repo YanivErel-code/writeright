@@ -106,7 +106,6 @@ extension GrammarGuard {
         ///
         /// `never`: no confidence the model had made such a change worth its risk. The file of version 1.3.8 keeps these limits: it is the
         /// same model in a smaller file, with fewer words in its table, and was not trained further.
-        // WITH ANOTHER FILE: its limits, and the sentence in README.md about what they were fitted to. This is the one place that holds them.
         public static let compactReader = Thresholds(table: [
             // (two slips and more are set higher than the fit says, by hand: one medicine must not become another, "torsemide" "furosemide")
             // (the nearest spelling is the spell checker's word: how sure the model was of its own does not matter)
@@ -122,6 +121,27 @@ extension GrammarGuard {
             .capital: Limits(0.95),
             .punctuation: Limits(never),
         ], alone: 0.45, short: [.meaningTurner: Limits(0.9, [.mixedUp: 0.6])])
+
+        /// For `MeasuredModel.compactReader3`: the limits above with twice the doubt, 0.8 for 0.9 and 0.98 for 0.99. Those of a half and less are the same ones,
+        /// and so is the one for a short word. With the limits above it put as many lines right as the model before it (179 of 438 and 177, which neither was
+        /// trained on) and changed 5 of 2,470 right ones where that changed 19: it is surer of what is right, and may be believed sooner. One number turned the
+        /// whole table, so there was little to fit to chance.
+        ///
+        /// `alone` and `short` were fitted by themselves, to single words and lines as in a chat.
+        // WITH ANOTHER FILE: its limits, and the sentence in README.md about what they were fitted to.
+        public static let compactReader3 = Thresholds(table: [
+            .unknownToKnown: Limits(0.35, [.shortWord: 0.7, .edgeSlip: 0.9, .twoSlips: 0.96, .threeSlips: 0.96, .further: never, .listed: 0.5, .nearest: 0]),
+            .otherWord: Limits(0.7, [.twoSlips: 0.98, .threeSlips: 0.98, .further: 0.98]),
+            .meaningTurner: Limits(0.8, [.twoSlips: 0.98, .threeSlips: 0.98, .further: 0.98]),
+            .wordForm: Limits(0.8),
+            .wordAdded: Limits(0.9),
+            .wordRemoved: Limits(0.9),
+            .joined: Limits(0.6),
+            .split: Limits(0.7),
+            .apostrophe: Limits(0.5),
+            .capital: Limits(0.9),
+            .punctuation: Limits(never),
+        ], alone: 0.75, short: [.meaningTurner: Limits(0.94, [.mixedUp: 0.6])])
     }
 
     // MARK: The review

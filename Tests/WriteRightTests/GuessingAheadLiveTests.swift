@@ -5,7 +5,7 @@ import XCTest
 /// everything as it is, with a real model server. Also for a new training before it is entered in
 /// `MeasuredModel`. Opt-in like every live test:
 ///
-///     WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_PORT=18520 WRITERIGHT_LIVE_MODEL=/path/to/model.gguf WRITERIGHT_LIVE_AS=compactReader \
+///     WRITERIGHT_LIVE_TESTS=1 WRITERIGHT_LIVE_PORT=18520 WRITERIGHT_LIVE_MODEL=/path/to/model.gguf WRITERIGHT_LIVE_AS=compactReader3 \
 ///       swift test --disable-keychain --filter GuessingAheadLiveTests
 ///
 /// It takes that port and the next one. `WRITERIGHT_LIVE_LINES` names a file with more texts, one in each line.

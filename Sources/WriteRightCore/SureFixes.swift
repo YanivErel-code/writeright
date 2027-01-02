@@ -128,7 +128,7 @@ public struct SureFixes: Equatable, Sendable {
     //
     // which types the lines, asks the model at every moment the app would ask it, and prints the table to put here. The bar: of what goes in
     // by itself at least 20 right for each wrong one, and at most 1 in 500 right lines changed, on lines the table was not fitted on.
-    // A kind that is missing did not meet it: the forms of words ("question" > "questions"), words that are added or
+    // A kind that is missing did not meet it. With the first of the models here: the forms of words ("question" > "questions"), words that are added or
     // removed, and another word with a meaning of its own ("levee" > "level"). Capitals and punctuation at the ends of
     // a sentence are not pieces at all (`SentencePiece`). Nothing goes in with no word behind it yet: then the sentence can still go on in
     // too many ways.
@@ -147,4 +147,19 @@ public struct SureFixes: Equatable, Sendable {
         .split: Limits(never, 0.9979, 0.997, beforeReturn: 0.9979),
         .meaningTurner: Limits(never, 0.9965, 0.995, beforeReturn: 0.9965),
     ], slippedSpace: Limits(never, 0.85, 0.85, beforeReturn: 0.8725))
+
+    // For the model after it, fitted on 6,435 such lines. On 2,097 others, 908 of them right as typed: 117 right and 2 wrong, one right line changed
+    // (the model before with its table: 96, 4 and none). Slipped spaces again in 720 lines, half to fit on and half others.
+    //
+    // Words that say who, how many, which way or no have half the doubt the fitting gave them: with 0.985 "is sho coming with us" became "is she
+    // coming with us" by itself. Another word with a meaning of its own did not meet the bar with this model either (3 of 908 right lines changed).
+    // The form of a word did, where the model is next to certain.
+    static let compactReader3 = SureFixes(limits: [
+        .unknownToKnown: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
+        .apostrophe: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
+        .joined: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
+        .split: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
+        .meaningTurner: Limits(never, 0.99475, 0.9925, beforeReturn: 0.99475),
+        .wordForm: Limits(never, 0.99965, 0.9995, beforeReturn: 0.99965),
+    ], slippedSpace: Limits(never, 0.96, 0.96, beforeReturn: 0.966))
 }

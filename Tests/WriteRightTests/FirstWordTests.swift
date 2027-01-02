@@ -87,7 +87,7 @@ final class FirstWordTests: XCTestCase {
 
     /// The model leaves a name, or makes another one of it, or a word it is not sure of.
     ///
-    /// Fails without: `isKnown` for what it wrote, and the higher limit for a first word whose letters say little (`sureOfAFirstWord`).
+    /// Fails without: `isKnown` for what it wrote, and the higher limit for a first word whose letters say little (`Limits.firstWord`).
     func testANameStays() throws {
         let (typist, reader) = try typist(["Saskia is": "Saskia is", "Jonn is": "John is", "Chag sameach": "Change sameach", "Zzaskia is": "Zzaskia is"])
         reader.probability = 0.95
@@ -120,7 +120,7 @@ final class FirstWordTests: XCTestCase {
     /// "Young husband called me" is no "Younghusband called me": a surname is often made of two words. With a capital in front
     /// the model has to be surer of that than of "alot" inside a sentence.
     ///
-    /// Fails without: `sureThatAFirstWordIsTwo`.
+    /// Fails without: `Limits.firstWordIsTwo`.
     func testANameIsNotTakenApart() throws {
         let (typist, reader) = try typist(["Younghusband called": "Young husband called", "Thankyou for": "Thank you for"])
         reader.probability = 0.94

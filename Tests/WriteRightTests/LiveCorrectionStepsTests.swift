@@ -101,7 +101,7 @@ final class LiveCorrectionStepsTests: XCTestCase {
 
     // MARK: - When the model may be asked
 
-    private let server = LlamaNextWordScorer.Endpoint(port: 18999, apiKey: "key-of-this-start", asking: .inReplyOfTheCompactReader)
+    private let server = LlamaNextWordScorer.Endpoint(port: 18999, apiKey: "key-of-this-start", asking: MeasuredModel.newest.wordAsking)
 
     @MainActor
     func testNobodyIsAskedWhileGrammarSuggestionsAreOff() {

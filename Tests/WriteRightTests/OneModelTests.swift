@@ -99,11 +99,66 @@ final class OneModelTests: XCTestCase {
         }
     }
 
-    // MARK: - The next training
+    // MARK: - The model before, and the next one
+
+    /// The model of 1.3.8 and 1.3.9 in a Lite copy: it goes on, held to the limits that were fitted to it, and nobody can tell by its name. A
+    /// click on Download brings the new one with its own.
+    ///
+    /// Fails without: its case in `MeasuredModel`, its place in front of the newest one, and the limits being asked of the one that runs.
+    func testALiteCopyGoesOnWithTheModelBeforeAndItsOwnLimits() async throws {
+        for model in MeasuredModel.allCases where model != .newest {
+            let stand = try StandInServer(self), old = try stand.put(model.filename, in: stand.models), spec = try stand.download()
+            _ = try await start(stand, download: spec)
+            let manager = stand.manager!
+            stand.assertUses(old)
+            XCTAssertEqual(manager.measuredModel, model)
+            XCTAssertEqual(manager.wordJudgeEndpoint?.asking, model.wordAsking)
+            XCTAssertEqual(manager.newerModel, spec)
+            XCTAssertFalse(stand.has(Self.now), "nothing is downloaded by itself")
+
+            await manager.press(.download, downloader: ModelDownloader(modelsDirectory: stand.models))
+            await manager.clearingOut?.value
+            stand.assertUses(stand.models + "/" + Self.now)
+            XCTAssertEqual(manager.measuredModel, .newest)
+            XCTAssertEqual(manager.wordJudgeEndpoint?.asking, MeasuredModel.newest.wordAsking)
+            XCTAssertNil(manager.newerModel)
+            XCTAssertFalse(stand.has(model.filename), "no longer used")
+        }
+    }
+
+    /// A full copy has the new one inside after the update, and the one a Lite copy had downloaded goes: under the same conditions as the earlier ones.
+    ///
+    /// Fails without: the files of every model in `ModelPlace.published`, and the samples being looked at.
+    func testAFullCopyStartsTheNewOneAndDeletesTheModelBefore() async throws {
+        for model in MeasuredModel.allCases where model != .newest {
+            let stand = try StandInServer(self), inside = try stand.put(Self.now, in: stand.resources)
+            try stand.put(model.filename, in: stand.models)
+            _ = try await start(stand)
+            stand.assertUses(inside)
+            XCTAssertEqual(stand.manager.measuredModel, .newest)
+            XCTAssertNil(stand.manager.newerModel)
+            XCTAssertFalse(stand.has(model.filename))
+
+            var other = StandInServer.contents(model.filename)
+            other[other.count - 1] ^= 1
+            try stand.put(model.filename, in: stand.models, contents: other)
+            XCTAssertEqual(stand.place().clearOut(inUse: inside), 0)
+            XCTAssertTrue(stand.has(model.filename), "the name and the size alone are not enough")
+        }
+    }
+
+    /// With both there the new one counts, and the model before is deleted.
+    func testOfBothTheNewOneIsTaken() async throws {
+        let stand = try StandInServer(self), new = try stand.put(Self.now, in: stand.models)
+        for model in MeasuredModel.allCases where model != .newest { try stand.put(model.filename, in: stand.models) }
+        _ = try await start(stand, download: try stand.download())
+        stand.assertUses(new)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: stand.models), [Self.now])
+    }
 
     /// Fails without: `isNewest` and `newerModel`.
     func testALiteCopyGoesOnWithTheVersionBeforeUntilSomebodyClicks() async throws {
-        let next = "writeright-qwen3-0.6b-v3.gguf"
+        let next = "writeright-qwen3-0.6b-v4.gguf"
         let stand = try StandInServer(self), before = try stand.put(Self.now, in: stand.models)
         try stand.publish(next)
         let spec = try stand.download()
@@ -314,7 +369,7 @@ final class OneModelTests: XCTestCase {
 
     /// Fails without: the server going on with the file it has open, and the next start looking for what is there then.
     func testWhenTheAppIsReplacedWhileItRuns() async throws {
-        let stand = try StandInServer(self), old = try stand.put(Self.now, in: stand.resources), next = "writeright-qwen3-0.6b-v3.gguf"
+        let stand = try StandInServer(self), old = try stand.put(Self.now, in: stand.resources), next = "writeright-qwen3-0.6b-v4.gguf"
         try stand.publish(next)
         _ = try await start(stand)
         stand.assertUses(old)

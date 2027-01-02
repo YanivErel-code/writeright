@@ -39,10 +39,10 @@ final class MeasuredModelTests: XCTestCase {
         other[8_999_999] ^= 1
         let sameSize = try write(other, MeasuredModel.newest.filename)
         let longer = try write(data + Data([0]), "longer.gguf")
-        let marks = [MeasuredModel.compactReader: [try mark(measured)]]
+        let marks = [MeasuredModel.newest: [try mark(measured)]]
 
-        XCTAssertEqual(MeasuredModel.recognise(atPath: measured, among: marks), .compactReader)
-        XCTAssertEqual(MeasuredModel.recognise(atPath: copy, among: marks), .compactReader)
+        XCTAssertEqual(MeasuredModel.recognise(atPath: measured, among: marks), .newest)
+        XCTAssertEqual(MeasuredModel.recognise(atPath: copy, among: marks), .newest)
         XCTAssertNil(MeasuredModel.recognise(atPath: sameSize, among: marks), "the size and the name alone are not enough")
         XCTAssertNil(MeasuredModel.recognise(atPath: longer, among: marks))
         XCTAssertNil(MeasuredModel.recognise(atPath: folder.appendingPathComponent("gone.gguf").path, among: marks))
@@ -53,7 +53,7 @@ final class MeasuredModelTests: XCTestCase {
     /// The first and the last bytes and pieces all over the file are looked at.
     func testAChangeAtTheStartInTheMiddleOrAtTheEndIsSeen() throws {
         let data = contents(MeasuredModel.sampleCount * MeasuredModel.sampleBytes * 2)
-        let marks = [MeasuredModel.compactReader: [try mark(try write(data, "a.gguf"))]]
+        let marks = [MeasuredModel.newest: [try mark(try write(data, "a.gguf"))]]
         let step = (data.count - MeasuredModel.sampleBytes) / (MeasuredModel.sampleCount - 1)
         for place in [0, step * 20 + 5, step * 40 + 5, data.count - 1] {
             var changed = data
@@ -66,8 +66,8 @@ final class MeasuredModelTests: XCTestCase {
     func testAFileThatIsReplacedIsReadAgain() throws {
         let data = contents(500_000)
         let path = try write(data, "model.gguf")
-        let marks = [MeasuredModel.compactReader: [try mark(path)]]
-        XCTAssertEqual(MeasuredModel.recognise(atPath: path, among: marks), .compactReader)
+        let marks = [MeasuredModel.newest: [try mark(path)]]
+        XCTAssertEqual(MeasuredModel.recognise(atPath: path, among: marks), .newest)
         try FileManager.default.removeItem(atPath: path)
         _ = try write(contents(500_000, seed: 9), "model.gguf")
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 5)], ofItemAtPath: path)
@@ -81,8 +81,8 @@ final class MeasuredModelTests: XCTestCase {
         let path = try write(data, "model.gguf")
         let setDate = { (date: Date) in try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: path) }
         try setDate(old)
-        let marks = [MeasuredModel.compactReader: [try mark(path)]]
-        XCTAssertEqual(MeasuredModel.recognise(atPath: path, among: marks), .compactReader)
+        let marks = [MeasuredModel.newest: [try mark(path)]]
+        XCTAssertEqual(MeasuredModel.recognise(atPath: path, among: marks), .newest)
         // Written over in place, with a later date
         let handle = try XCTUnwrap(FileHandle(forWritingAtPath: path))
         try handle.write(contentsOf: contents(500_000, seed: 9))
@@ -99,7 +99,7 @@ final class MeasuredModelTests: XCTestCase {
     func testALinkIsTheFileItLeadsTo() throws {
         let path = try write(contents(500_000), "model.gguf"), link = folder.appendingPathComponent("link.gguf").path
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: path)
-        XCTAssertEqual(MeasuredModel.recognise(atPath: link, among: [.compactReader: [try mark(path)]]), .compactReader)
+        XCTAssertEqual(MeasuredModel.recognise(atPath: link, among: [.newest: [try mark(path)]]), .newest)
     }
 
     func testEveryFileHasItsOwnMark() {
@@ -123,6 +123,30 @@ final class MeasuredModelTests: XCTestCase {
             ModelDownloader.model?.url.absoluteString,
             "https://github.com/YanivErel-code/writeright/releases/download/\(MeasuredModel.newest.release)/\(MeasuredModel.newest.filename)"
         )
+    }
+
+    /// The model of 1.3.8 and 1.3.9, as it was published: a Lite copy may have it for a long time.
+    ///
+    /// Fails with: any of its numbers changed, or the limits of another one.
+    func testTheModelBeforeIsWhatItWas() {
+        let model = MeasuredModel.compactReader
+        XCTAssertEqual(MeasuredModel.marks[model], [.init(
+            name: "writeright-qwen3-0.6b-v2.gguf", bytes: 277_922_944, samples: "d1e38a0cc61ffa3dcd48d3f17bb49b4a0ec558e592313a38b7b9ed9dbcc989d1"
+        )])
+        XCTAssertEqual(MeasuredModel.wholeFile[model], "217207d3e2ad3f91b14489f834d5531c7a2be62a525fa7dec1d9983e1fbc56c5")
+        XCTAssertEqual([model.filename, model.release, model.name], ["writeright-qwen3-0.6b-v2.gguf", "model-reader-2", MeasuredModel.newest.name])
+        let table = model.thresholds
+        XCTAssertEqual(
+            [GrammarGuard.ChangeClass.unknownToKnown, .otherWord, .meaningTurner, .wordForm, .wordAdded, .wordRemoved, .joined, .split, .apostrophe, .capital].map { table[$0] },
+            [0.35, 0.85, 0.9, 0.9, 0.95, 0.95, 0.8, 0.85, 0.5, 0.95]
+        )
+        XCTAssertEqual([table[.unknownToKnown, .edgeSlip], table[.unknownToKnown, .twoSlips], table[.unknownToKnown, .listed], table[.otherWord, .twoSlips]], [0.95, 0.98, 0.75, 0.99])
+        XCTAssertEqual([table.alone, table.forAText(ofWords: 4)[.meaningTurner, .mixedUp]], [0.45, 0.6])
+        XCTAssertEqual(model.sureFixes.limits[.unknownToKnown], .init(2, 0.9979, 0.997, beforeReturn: 0.9979))
+        XCTAssertEqual(model.sureFixes.limits[.meaningTurner], .init(2, 0.9965, 0.995, beforeReturn: 0.9965))
+        XCTAssertEqual(model.sureFixes.slippedSpace, .init(2, 0.85, 0.85, beforeReturn: 0.8725))
+        XCTAssertEqual([model.wordAsking.sureMargin, model.wordAsking.likelyMargin], [5, 2.5])
+        XCTAssertEqual(model.wordAsking.secondLook, SecondLook.Limits(none: 0.6, some: 0.8, much: 0.98, split: 0.7, firstWord: 0.98, firstWordIsTwo: 0.95))
     }
 
     /// Nothing is asked before it is ready, and it is asked about single words in the way it was measured with.

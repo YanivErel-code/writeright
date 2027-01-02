@@ -84,10 +84,22 @@ public struct WordAsking: Hashable, Sendable {
     /// that is right here comes first. The bare sentence leaves it in doubt. Shown the typed word
     /// as well it goes by the letters and not by the sentence, and makes "flight" of "they got into a flght".
     /// Of the 460 words of TypoContextBenchmarkTests with several close ones it settles 317 right and 5 wrong.
-    // WITH ANOTHER FILE: its margins (WRITERIGHT_TYPO_BENCH_MARGINS tries others), and its answers recorded (testRecordJudgeAnswers).
+    /// Of a first word it was up to 0.92 sure that a surname is two, and more than 0.95 in 41 of 45 lines that began with two words written as one
+    /// ("Thankyou", "Everytime").
     public static let inReplyOfTheCompactReader = WordAsking(
-        opening: "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n", sureMargin: 5, likelyMargin: 2.5, secondLook: SecondLook.Limits(none: 0.6, some: 0.8, much: 0.98, split: 0.7)
+        opening: openingOfAReply, sureMargin: 5, likelyMargin: 2.5,
+        secondLook: SecondLook.Limits(none: 0.6, some: 0.8, much: 0.98, split: 0.7, firstWord: 0.98, firstWordIsTwo: 0.95)
     )
+
+    /// For `MeasuredModel.compactReader3`, which is asked the same way. Words lie less far apart with it ("piece" is 2.4 ahead of "peace" in "she
+    /// cut the cake and gave me the biggest"), and it is as often right where they do: of the same 460 words it settles 336 right and 5 wrong.
+    // WITH ANOTHER FILE: its margins (WRITERIGHT_TYPO_BENCH_MARGINS tries others), and its answers recorded (testRecordJudgeAnswers).
+    public static let inReplyOfTheCompactReader3 = WordAsking(
+        opening: openingOfAReply, sureMargin: 4, likelyMargin: 1.5,
+        secondLook: SecondLook.Limits(none: 0.75, some: 0.8, much: 0.95, split: 0.8, firstWord: 0.95, firstWordIsTwo: 0.97)
+    )
+
+    private static let openingOfAReply = "<|im_start|>user\n<|im_end|>\n<|im_start|>assistant\n"
 }
 
 /// The questions `ModelWordJudge` asks a language model. They return nil when there is no

@@ -226,7 +226,7 @@ final class LaunchHardeningTests: XCTestCase {
     func testDownloadIsPinnedToOneReleaseAndChecksum() throws {
         let spec = try XCTUnwrap(ModelDownloader.model)
         XCTAssertFalse(spec.url.absoluteString.contains("/latest/"), "That address moves with every version")
-        XCTAssertTrue(spec.url.absoluteString.hasSuffix("/releases/download/model-reader-2/" + spec.filename))
+        XCTAssertTrue(spec.url.absoluteString.hasSuffix("/releases/download/model-reader-3/" + spec.filename))
         XCTAssertEqual(spec.url.scheme, "https")
         XCTAssertEqual(spec.sha256.count, 64)
         XCTAssertGreaterThan(spec.sizeBytes, 100_000_000)

@@ -56,6 +56,8 @@ final class StandInServer {
 
     /// The versions of the model that exist for this test, the oldest first, and the files of earlier models: a few bytes each, with marks of their own.
     private(set) var versions: [MeasuredModel.Mark] = []
+    /// The models before it that are still known, each with its one file.
+    private(set) var before: [MeasuredModel: [MeasuredModel.Mark]] = [:]
     private(set) var earlier: [MeasuredModel.Mark] = []
     /// What is in the newest version.
     private var newestContents = StandInServer.contents(StandInServer.now)
@@ -75,6 +77,7 @@ final class StandInServer {
         try Self.program(graphics: graphics, main: main, log: log).write(toFile: binary, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary)
         versions = [try mark(Self.now)]
+        for model in MeasuredModel.allCases where model != .newest { before[model] = [try mark(model.filename)] }
         earlier = try MeasuredModel.earlierFiles.map { try mark($0.name) }
     }
 
@@ -107,7 +110,7 @@ final class StandInServer {
     func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: models + "/" + name) }
 
     func place(download: DownloadableModelSpec? = nil, tidiesUp: Bool = true) -> ModelPlace {
-        ModelPlace(resources: resources, models: models, marks: [.newest: versions], earlierFiles: earlier, download: download, tidiesUp: tidiesUp)
+        ModelPlace(resources: resources, models: models, marks: before.merging([.newest: versions]) { $1 }, earlierFiles: earlier, download: download, tidiesUp: tidiesUp)
     }
 
     /// The newest version as a download, from a file on this Mac.

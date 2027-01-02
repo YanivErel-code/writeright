@@ -9,9 +9,9 @@ enum PaperFigures {
     // WITH ANOTHER FILE: its figures. The tests name the papers that still have the old ones. By hand, in README.md and CHANGELOG.md: which
     // kinds of mistakes it finds and misses, how many of the changed right lines do harm, and its memory in the column "Memory".
     /// Of the 1,644 lines with mistakes, those in which every mistake is put right, and of the 1,787 right lines, those that are changed.
-    static let repaired = 916, changed = 29
+    static let repaired = 996, changed = 24
     /// Of the 905 lines that had no part in any decision.
-    static let repairedOfTheLastExam = 496
+    static let repairedOfTheLastExam = 539
     /// What its process takes while somebody writes, the file included.
     static let memory = "510 MB"
 }

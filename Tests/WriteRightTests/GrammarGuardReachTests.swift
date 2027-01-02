@@ -8,7 +8,7 @@ final class GrammarGuardReachTests: XCTestCase {
     typealias Class = GrammarGuard.ChangeClass
     typealias Reach = GrammarGuard.Reach
 
-    private let standard = GrammarGuard.Thresholds.compactReader
+    private let standard = MeasuredModel.newest.thresholds
 
     /// The misspelt and the rare words of these tests, with the lists macOS had for them on one evening. Its lists change, and what is
     /// made of one must not (`Lexicon.handedIn`). One test asks the Mac it runs on.
@@ -402,10 +402,10 @@ final class GrammarGuardReachTests: XCTestCase {
             ("hse has the red lamp", "he has the red lamp"), ("hse has the red lamp", "she has the red lamp"), ("shhe has the red lamp", "he has the red lamp"), ("we saw hre at noon", "we saw her at noon"),
             ("we saw oyur lamp", "we saw your lamp"), ("a cup ofr tea", "a cup of tea"), ("a letter fom her", "a letter from her"),
         ] {
-            let result = review(typed, reply, of: standard[.meaningTurner] - 0.01)
+            let limits = SureModel.limits(for: typed), result = review(typed, reply, of: limits[.meaningTurner] - 0.01)
             XCTAssertEqual(result.text, typed)
             XCTAssertEqual(result.changes.map(\.changeClass), [.meaningTurner], typed)
-            let limit = standard[.meaningTurner, try XCTUnwrap(result.changes.first).reach]
+            let limit = limits[.meaningTurner, try XCTUnwrap(result.changes.first).reach]
             XCTAssertEqual(review(typed, reply, of: limit + 0.001).text, reply)
         }
         // Further off a misspelt word is no more than that, and "never" stays "never"
@@ -422,10 +422,10 @@ final class GrammarGuardReachTests: XCTestCase {
             ("nine o clock is fine", "nine of clock is fine"), ("plan o is ready", "plan on is ready"), ("let n = 5 here", "let in = 5 here"), ("count from n to 9", "count from in to 9"),
             ("press s or t now", "press is or t now"), ("the letter \"n\" is missing", "the letter \"in\" is missing"), ("a cup o tea", "a cup of tea"),
         ] {
-            let result = review(typed, reply, of: standard[.meaningTurner] - 0.01)
+            let result = review(typed, reply, of: SureModel.limits(for: typed)[.meaningTurner] - 0.01)
             XCTAssertEqual(result.text, typed)
             XCTAssertEqual(result.changes.map(\.changeClass), [.meaningTurner], typed)
         }
-        XCTAssertEqual(review("a cup o tea", "a cup of tea", of: standard[.meaningTurner] + 0.01).text, "a cup of tea")
+        XCTAssertEqual(review("a cup o tea", "a cup of tea", of: SureModel.limits(for: "a cup o tea")[.meaningTurner] + 0.01).text, "a cup of tea")
     }
 }

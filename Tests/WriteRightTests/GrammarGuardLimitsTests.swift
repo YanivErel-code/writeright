@@ -43,7 +43,7 @@ final class GrammarGuardLimitsTests: XCTestCase {
 
         Lexicon.shared.forgetEverything()
         let limited = GrammarGuard.review(
-            original: original, proposed: proposed, personalDictionary: [], dictionaryQuestions: 10, confidence: SureModel.confidence(in: proposed), thresholds: .compactReader
+            original: original, proposed: proposed, personalDictionary: [], dictionaryQuestions: 10, confidence: SureModel.confidence(in: proposed), thresholds: MeasuredModel.newest.thresholds
         )
         // Each of the ten words is asked about in American and in British English at most
         XCTAssertLessThanOrEqual(Lexicon.shared.questions, 20)

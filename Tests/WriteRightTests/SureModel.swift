@@ -21,9 +21,14 @@ enum SureModel {
         return pieces + [piece("", "")]
     }
 
+    /// The limits a text is held to: a line of a few words has some of its own.
+    static func limits(for text: String, of model: MeasuredModel = .newest) -> GrammarGuard.Thresholds {
+        model.thresholds.forAText(ofWords: GrammarGuard.tokenize(text).count)
+    }
+
     static func review(
         _ typed: String, _ reply: String, _ doubts: [String: Double] = [:], of everything: Double = 1, words: Set<String> = [],
-        thresholds: GrammarGuard.Thresholds = .compactReader
+        thresholds: GrammarGuard.Thresholds = MeasuredModel.newest.thresholds
     ) -> GrammarGuard.Review {
         GrammarGuard.review(
             original: typed, proposed: reply, personalDictionary: words, confidence: confidence(in: reply, doubts, of: everything), thresholds: thresholds
