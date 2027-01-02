@@ -375,7 +375,7 @@ extension GrammarGuard {
         // "gemrany" -> "germany": the dictionary knows it with a capital only. (The spell checker's own word comes with its capital.)
         let isANameWithItsCapital = !isAContraction && changeClass == .unknownToKnown && context.reaches[i] != .nearest
             && !isAWord(to.core, for: from.core, context) && GrammarGuardData.placesAndPeoples.contains(to.lower)
-        let word = isOnlyMoved ? straightened(to.core) : isANameWithItsCapital ? capitalisingFirstLetter(to.lower) : written(to.core, for: isOfTheWordI ? "" : from.core)
+        let word = isOnlyMoved ? straightened(to.core) : isANameWithItsCapital ? capitalisingFirstLetter(to.lower) : written(to.core, for: isOfTheWordI ? "" : capitalsToKeep(at: i, for: to.core, context))
         let reasons: [ChangeClass: Reason] = [.unknownToKnown: .spelling, .wordForm: .wordForm, .apostrophe: .apostrophe]
         // (a sign that is no word at all, "&" or an emoji, is named as it stands)
         var wish = Wish(
@@ -609,7 +609,7 @@ extension GrammarGuard {
 
     private static func joined(_ i: Int, _ j: Int, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
         let first = context.a[i], second = context.a[i + 1], to = context.b[j]
-        let word = written(to.core, for: first.core)
+        let word = written(to.core, for: capitalsToKeep(at: i, for: to.core, context))
         var wish = Wish(
             from: first.text + second.gap + second.text, to: word, word: word, changeClass: .joined, confidence: confidence.ofWords(j...j), reason: .joined
         )

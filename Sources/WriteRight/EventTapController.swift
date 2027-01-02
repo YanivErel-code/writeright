@@ -716,7 +716,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// learner has not found that the person put this word back here before.
     private func liveCorrection(afterDelimiter delimiter: String, in bundleId: String) -> LiveCorrection {
         // In a terminal a dot, colon or comma is far more often part of a file name, host, URL or
-        // token than the end of a sentence, so only Space ends a word there.
+        // token than the end of a sentence, so only Space ends a word there. Once it follows, a word
+        // in front of such a mark is looked at as well (`WordBeforeAMark`).
         if buffer.isTerminalApp && delimiter != " " { return .nothingToFix }
         // "i.e.", "e.g.", "a.m.": a single letter followed by a dot is an abbreviation, not a word
         if delimiter == ".", (buffer.trailingToken?.count ?? 0) <= 1 { return .nothingToFix }
@@ -724,7 +725,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let dictionary = settings.personalDictionary
         let heldBack = placeLeftAlone(in: bundleId, guardsCommands: settings.smartTerminalCommandGuard)
         let inTerminal = buffer.isTerminalApp
-        let typedText = buffer.text
+        let last = WordBeforeAMark(endOf: buffer)
+        let typedText = last.typed.text
         let streakBefore = corrector.capsLockStreakActive
         let latest = DispatchTime.now() + SecondLook.longestHold
 
@@ -751,14 +753,16 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             // The learner first: a word the person put back here is left alone, and the model is not
             // asked about it. It also sees every fix before it is made, the ones the model chose too.
             decide: { allowed in
-                learner.decide(on: allowed.text, buffer: buffer) {
-                    corrector.correctTrailingSpan(
-                        in: allowed.text,
-                        allowFieldStartCapitalization: allowed.fieldStartCapital,
-                        personalDictionary: dictionary,
-                        resumingCapsLockStreak: streakBefore
-                    )
-                }.map(LiveFix.init) ?? secondLook(in: allowed.text, onScreen: allowed.onScreen, before: latest)
+                learner.earlier(by: last.marks.count) {
+                    learner.decide(on: allowed.text, buffer: last.typed) {
+                        corrector.correctTrailingSpan(
+                            in: allowed.text,
+                            allowFieldStartCapitalization: allowed.fieldStartCapital,
+                            personalDictionary: dictionary,
+                            resumingCapsLockStreak: streakBefore
+                        )
+                    }.map { LiveFix($0, behind: last.marks) } ?? secondLook(in: allowed.text, upTo: last, onScreen: allowed.onScreen, before: latest)
+                }
             }
         )
     }
@@ -778,7 +782,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         // With an input method the keys pressed are not the text
         guard inputSource.isPlainKeyboardLayout else { return .nothingToFix }
         let dictionary = settings.personalDictionary
-        let typedText = buffer.text
+        let last = WordBeforeAMark(endOf: buffer)
+        let typedText = last.typed.text
         let inTerminal = buffer.isTerminalApp
         // There all that is known of the line is what was typed. Elsewhere the field says what stands in front of the word.
         if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return .nothingToFix }
@@ -796,7 +801,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 // Return may choose from the list, and every key changes what it offers
                 allowed.offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
                     corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
-                }.map(LiveFix.init) ?? secondLook(in: allowed.text, onScreen: allowed.onScreen, before: latest, beforeReturn: true)
+                }.map { LiveFix($0, behind: last.marks) }
+                    ?? secondLook(in: allowed.text, upTo: last, onScreen: allowed.onScreen, before: latest, beforeReturn: true)
             }
         )
     }
@@ -809,10 +815,12 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     }
 
     /// The last of the steps, when the word just finished stays as it is.
-    private func secondLook(in text: String, onScreen: String?, before latest: DispatchTime, beforeReturn: Bool = false) -> LiveFix? {
+    private func secondLook(
+        in text: String, upTo last: WordBeforeAMark, onScreen: String?, before latest: DispatchTime, beforeReturn: Bool = false
+    ) -> LiveFix? {
         secondLook.flatMap {
             learner.secondLook(
-                in: text, buffer: buffer, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
+                in: text, buffer: last.typed, marks: last.marks, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
                 before: latest, onScreen: onScreen, beforeReturn: beforeReturn
             )
         }

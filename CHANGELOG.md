@@ -16,6 +16,13 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - To save looking them up again, the last eight words that no dictionary knew are kept, in memory only. They go when you switch WriteRight or the instant fixer off and when Secure Input begins, and nothing typed where a terminal does not show it gets among them.
 - The Playground looks a second time as well.
 
+**In a terminal a word is corrected behind its mark too.** "did we do this befroe?" and "see you tommorow, then" stayed as they were typed, because there only a space ends a word and the last piece was then "befroe?" and no word. Everywhere else the mark itself ends the word. Now the word is corrected when the space or Return follows, and the mark is typed again behind it.
+
+- File names, hosts, addresses, versions, flags, "e.g.", "etc.", "..." and smileys stay as they are, and a line that reads as a command is left alone as before. In front of a comma, a colon or a semicolon a sentence has to stand, because lists of names and code have those as well; only a slip that can mean nothing else ("thansk, that is fine") is corrected at the beginning of a line too. (A line with a `;` in it counts as a command, as before, so nothing is corrected there unless **Leave terminal commands alone** is off.)
+- In 6,435 lines people really typed, this puts 55 more words right and changes 6 wrongly, 3 of them words that were wrong before as well (with the larger model 58 and 5); in about 20 others only a capital changes ("lebanon?" becomes "Lebanon?"). Nothing that was put right before is lost, and in other apps not one of the lines comes out differently. Half of these corrections take 12 keys or fewer, a quarter of a second in a terminal, and none takes more than 25.
+
+**A capital no longer goes over from "I" to another word.** In "he left his keys I the kitchen" the suggestion was "In the kitchen", with the capital of the "I" that had stood there. It is "in the kitchen" now, and "a", "it" or "me" the same way, unless the word begins a sentence. So it is for a single "A" ("it was A apple") and for "I'll" ("he felt I'll").
+
 ## 1.3.8
 
 **A small model inside again: a third of the memory, a quarter of the download.**

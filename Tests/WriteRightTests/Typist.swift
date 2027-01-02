@@ -279,7 +279,7 @@ final class Typist {
         if delimiter == ".", (buffer.trailingToken?.count ?? 0) <= 1 { return nil }
         let dictionary = settings.personalDictionary
         let inTerminal = buffer.isTerminalApp
-        let typedText = buffer.text
+        let last = WordBeforeAMark(endOf: buffer), typedText = last.typed.text
         let streakBefore = corrector.capsLockStreakActive
 
         let outcome: LiveCorrectionSteps.Outcome<LiveFix, String> =
@@ -299,14 +299,16 @@ final class Typist {
                     inTerminal ? terminalGate(typedText) : editableFieldGate()
                 },
                 decide: { (allowed: (text: String, fieldStartCapital: Bool)) in
-                    learner.decide(on: allowed.text, buffer: buffer, now: now) {
-                        corrector.correctTrailingSpan(
-                            in: allowed.text,
-                            allowFieldStartCapitalization: allowed.fieldStartCapital,
-                            personalDictionary: dictionary,
-                            resumingCapsLockStreak: streakBefore
-                        )
-                    }.map(LiveFix.init) ?? secondLook(in: allowed.text)
+                    learner.earlier(by: last.marks.count) {
+                        learner.decide(on: allowed.text, buffer: last.typed, now: now) {
+                            corrector.correctTrailingSpan(
+                                in: allowed.text,
+                                allowFieldStartCapitalization: allowed.fieldStartCapital,
+                                personalDictionary: dictionary,
+                                resumingCapsLockStreak: streakBefore
+                            )
+                        }.map { LiveFix($0, behind: last.marks) } ?? secondLook(in: allowed.text, upTo: last)
+                    }
                 }
             )
         guard case .fix(let fix) = outcome else { return nil }
@@ -316,7 +318,8 @@ final class Typist {
     /// `EventTapController.correctionBeforeReturn`, in the same way.
     private func correctionBeforeReturn() -> LiveFix? {
         guard plainKeyboardLayout else { return nil }
-        let dictionary = settings.personalDictionary, typedText = buffer.text, inTerminal = buffer.isTerminalApp
+        let last = WordBeforeAMark(endOf: buffer)
+        let dictionary = settings.personalDictionary, typedText = last.typed.text, inTerminal = buffer.isTerminalApp
         if inTerminal && !WordBeforeReturn.mayBeFixed(in: typedText) { return nil }
         let mayFix = { [corrector] in corrector.mayFixBeforeReturn(in: typedText, personalDictionary: dictionary) }
         let outcome: LiveCorrectionSteps.Outcome<LiveFix, String> =
@@ -328,7 +331,7 @@ final class Typist {
                 decide: { (allowed: (text: String, fieldStartCapital: Bool)) in
                     offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
                         corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
-                    }.map(LiveFix.init) ?? secondLook(in: allowed.text, beforeReturn: true)
+                    }.map { LiveFix($0, behind: last.marks) } ?? secondLook(in: allowed.text, upTo: last, beforeReturn: true)
                 }
             )
         guard case .fix(let fix) = outcome else { return nil }
@@ -341,10 +344,10 @@ final class Typist {
         )
     }
 
-    private func secondLook(in text: String, beforeReturn: Bool = false) -> LiveFix? {
+    private func secondLook(in text: String, upTo last: WordBeforeAMark, beforeReturn: Bool = false) -> LiveFix? {
         secondLook.flatMap {
             learner.secondLook(
-                in: text, buffer: buffer, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
+                in: text, buffer: last.typed, marks: last.marks, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
                 before: .now() + 60, onScreen: buffer.isTerminalApp && terminalShowsItsText ? screen(field) : nil, beforeReturn: beforeReturn, now: now
             )
         }

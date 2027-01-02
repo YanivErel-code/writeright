@@ -820,7 +820,7 @@ final class WordLearningTests: XCTestCase {
         // No fix is made without asking: the fixer is called in one place, inside the learner's
         // decision, which is the last step for a terminal and for a text field alike.
         let lastStep = try position(of: "decide: { allowed in")
-        let learnerDecides = try position(of: "learner.decide(on: allowed.text, buffer: buffer) {")
+        let learnerDecides = try position(of: "learner.decide(on: allowed.text, buffer: last.typed) {")
         let fixerIsAsked = try position(of: "corrector.correctTrailingSpan(")
         XCTAssertLessThan(lastStep, learnerDecides)
         XCTAssertLessThan(learnerDecides, fixerIsAsked)

@@ -92,10 +92,15 @@ public final class WordLearner {
         now: Date,
         fixer: () -> (oldLength: Int, original: String, replacement: String)?
     ) -> (oldLength: Int, original: String, replacement: String)? {
-        // A line that could not be compared with the screen is the same line there
+        earlier(by: typedSince) { decide(on: text, buffer: buffer, now: now, fixer: fixer) }
+    }
+
+    /// Runs `decide` for the line as it was `typedSince` characters ago. A line that could not be compared with the screen is the same
+    /// line there. (`WordBeforeAMark` needs it as well.)
+    public func earlier<Found>(by typedSince: Int, _ decide: () -> Found) -> Found {
         if let unseen = unseenLine { unseenLine = (unseen.app, unseen.run, unseen.length - typedSince) }
         defer { if let unseen = unseenLine { unseenLine = (unseen.app, unseen.run, unseen.length + typedSince) } }
-        return decide(on: text, buffer: buffer, now: now, fixer: fixer)
+        return decide()
     }
 
     /// The same for the word in front of Return (`WordBeforeReturn`), after that key was noted. A word the person put back is left alone

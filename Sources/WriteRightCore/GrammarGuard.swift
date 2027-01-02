@@ -916,7 +916,7 @@ public enum GrammarGuard {
             let reason = joinIsARepair(i, j, context)
             piece.changes = [Change(from: typed, to: b[j].core, kept: reason == .joined, reason: reason)]
             if reason == .joined {
-                let word = matchingCapitals(of: a[i].core, in: b[j].lower)
+                let word = matchingCapitals(of: capitalsToKeep(at: i, for: b[j].core, context), in: b[j].lower)
                 piece.repaired = a[i].lead + word + a[i + 1].trail
                 piece.isRepair = true
                 piece.joinedWith = i + 1
@@ -1139,7 +1139,7 @@ public enum GrammarGuard {
         if from.lower != to.lower {
             let verdict = judgeWord(i, j, &context)
             if verdict.kept {
-                word = matchingCapitals(of: from.core, in: verdict.word)
+                word = matchingCapitals(of: capitalsToKeep(at: i, for: to.core, context), in: verdict.word)
                 piece.isRepair = true
                 piece.wordChange = verdict.reason
                 piece.repairedWord = verdict.word

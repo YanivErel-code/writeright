@@ -202,7 +202,8 @@ extension LlamaNextWordScorer: ReplyReading {
     }
 }
 
-/// An instant fix: a word and what it becomes, and the text behind it that is typed anew with it (`SecondLook`), as a rule none.
+/// An instant fix: a word and what it becomes, and the text behind it that is typed anew with it (`SecondLook`, `WordBeforeAMark`), as a
+/// rule none.
 public struct LiveFix: Equatable, Sendable {
     public let word: String
     public let meant: String
@@ -214,8 +215,8 @@ public struct LiveFix: Equatable, Sendable {
         self.behind = behind
     }
 
-    public init(_ span: (oldLength: Int, original: String, replacement: String)) {
-        self.init(word: span.original, meant: span.replacement)
+    public init(_ span: (oldLength: Int, original: String, replacement: String), behind: String = "") {
+        self.init(word: span.original, meant: span.replacement, behind: behind)
     }
 
     /// What stands in front of the caret, and what will.
@@ -238,23 +239,27 @@ extension WordLearner {
     /// - Parameters:
     ///   - text: what stands in front of the caret.
     ///   - buffer: what was typed. A word that is not in it was not typed just now.
+    ///   - marks: what closed the last word since, in a terminal (`WordBeforeAMark`). Neither `text` nor `buffer` has it; it is typed anew too.
     ///   - onScreen: in a terminal, the last of what it shows. Without that nothing is looked at again there: see `standsInOnePiece`.
     ///   - beforeReturn: the line is about to be sent. Then only where the word in front of Return would be fixed as well.
     public func secondLook(
-        in text: String, buffer: KeystrokeBuffer, asking second: SecondLook, for corrector: FastTypoCorrector,
+        in text: String, buffer: KeystrokeBuffer, marks: String = "", asking second: SecondLook, for corrector: FastTypoCorrector,
         personalDictionary: Set<String>, before deadline: DispatchTime, onScreen: String? = nil, beforeReturn: Bool = false, now: Date = Date()
     ) -> LiveFix? {
         guard second.isReady, DispatchTime.now() + SecondLook.shortestQuestion < deadline, !beforeReturn || WordBeforeReturn.mayBeFixed(in: text) else { return nil }
         let inTerminal = buffer.isTerminalApp
         if inTerminal && onScreen == nil { return nil }
         for word in corrector.wordsLeft(in: text, personalDictionary: personalDictionary, inTerminal: inTerminal) where SecondLook.wasTyped(word, in: buffer) {
-            if inTerminal, let onScreen, !SecondLook.standsInOnePiece(word, in: onScreen) { continue }
+            if inTerminal, let onScreen {
+                let withMarks = SecondLook.Word(typed: word.typed, front: word.front, behind: word.behind + marks)
+                guard SecondLook.standsInOnePiece(withMarks, in: onScreen) else { continue }
+            }
             var untilWord = buffer
             for _ in word.behind { untilWord.handleBackspace() }
             var fix: LiveFix?
             let find = { () -> (oldLength: Int, original: String, replacement: String)? in
                 guard let meant = second.meant(by: word, before: deadline, isKnown: corrector.isAWordPeopleUse) else { return nil }
-                let found = LiveFix(word: word.typed, meant: meant, behind: word.behind)
+                let found = LiveFix(word: word.typed, meant: meant, behind: word.behind + marks)
                 guard found.back <= SecondLook.furthestBack, !buffer.isTerminalApp || found.keys <= SecondLook.mostKeysInATerminal else { return nil }
                 fix = found
                 return (word.typed.count, word.typed, meant)
@@ -264,7 +269,8 @@ extension WordLearner {
                 ? decideBeforeReturn(on: textUntilWord, fixer: find)
                 : decideEarlier(on: textUntilWord, buffer: untilWord, typedSince: word.behind.count, now: now, fixer: find)
             if let fix, allowed != nil {
-                if !beforeReturn { wordInFrontChanged(fix, in: text, buffer: buffer) }
+                // (without the marks, as `text` and `buffer` are)
+                if !beforeReturn { wordInFrontChanged(LiveFix(word: fix.word, meant: fix.meant, behind: word.behind), in: text, buffer: buffer) }
                 return fix
             }
         }
