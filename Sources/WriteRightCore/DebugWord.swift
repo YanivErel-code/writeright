@@ -34,7 +34,7 @@ public final class DebugWord: @unchecked Sendable {
         case putBackBefore = "put back here before"
         case sameWord = "the model wrote the same word, or none that may come in"
         case noReply = "the model did not answer in time"
-        case tooFarBack = "too far back to change it, or too many keys for a terminal"
+        case tooFarBack = "too far back to change it, too many keys for a terminal, or a mention in between"
         case brokenOnScreen = "the terminal does not show it in one piece with the words behind it"
     }
 

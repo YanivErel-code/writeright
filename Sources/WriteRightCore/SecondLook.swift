@@ -245,8 +245,12 @@ public struct LiveFix: Equatable, Sendable {
     /// How many keys that takes, with those that are typed.
     var keys: Int { back + replacement.count - inCommon }
     /// Whether they are out soon enough (`CorrectionKeys.longestTyping`), by how fast the program takes them.
+    ///
+    /// In Messages somebody is mentioned with "@" and their name. Taken back and typed again that would be letters and nothing more, so a
+    /// fix in front of it does not go in by itself there. (A suggestion leaves the mention alone: `TextChange`.)
     func isTypedSoonEnough(at pace: KeyPace, beforeReturn: Bool = false) -> Bool {
-        CorrectionKeys.typingTime(back: back, letters: keys - back, at: pace, beforeReturn: beforeReturn) <= CorrectionKeys.longestTyping + 1e-9
+        if pace == .appForIPad, original.contains("@") { return false }
+        return CorrectionKeys.typingTime(back: back, letters: keys - back, at: pace, beforeReturn: beforeReturn) <= CorrectionKeys.longestTyping + 1e-9
     }
     private var inCommon: Int { zip(word, meant).prefix { $0 == $1 }.count }
 }

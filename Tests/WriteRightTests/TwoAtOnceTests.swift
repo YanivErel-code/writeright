@@ -387,6 +387,28 @@ final class TwoAtOnceTests: XCTestCase {
         }
     }
 
+    /// A fix types what stands behind it again, and in Messages a mention is more than its letters. So in front of one the sentence stays an
+    /// offer there, and behind it it is put right as ever. (The second look at a word goes back over no mention in any app.)
+    ///
+    /// Fails without: "@" in `isTypedSoonEnough`.
+    func testAMentionIsNotTypedAgainInAnAppForTheIPad() throws {
+        for (typed, forIPad, elsewhere) in [
+            ("So the key it @sam not there ", "So the key it @sam not there ", "So the key is @sam not there "),
+            ("So @sam the key it not there ", "So @sam the key is not there ", "So @sam the key is not there "),
+            ("We met the compnies @sam there ", "We met the compnies @sam there ", "We met the compnies @sam there "),
+            ("Hey @sam we met the compnies there ", "Hey @sam we met the companies there ", "Hey @sam we met the companies there "),
+        ] {
+            for isMadeForIPad in [true, false] {
+                let (typist, _) = try typist(makes: ["compnies": "companies"])
+                typist.isMadeForIPad = isMadeForIPad
+                typist.sentences = sentences(["it": "is"])
+                typist.limits = SureFixes(limits: [.meaningTurner: .init(2, 0.9, 0.9, beforeReturn: 0.9)])
+                typist.type(typed)
+                XCTAssertEqual(typist.field, isMadeForIPad ? forIPad : elsewhere)
+            }
+        }
+    }
+
     // MARK: What the debug log says of it
 
     private func box(_ typist: Typist, app: String = "com.example.chat") throws -> DebugLogBox {
@@ -429,7 +451,7 @@ final class TwoAtOnceTests: XCTestCase {
         XCTAssertEqual(try why(app: terminal, { typist in
             let all = typist.sentences
             typist.sentences = { $0.hasSuffix("hanging") ? all?($0) : nil }
-        }, "So the key it not hanging "), ["it, is, left, too far back to change it, or too many keys for a terminal"])
+        }, "So the key it not hanging "), ["it, is, left, too far back to change it, too many keys for a terminal, or a mention in between"])
         XCTAssertEqual(try why({ $0.click(caretAfter: "So the key it ") }, "not here or there "), ["it, is, left, not all of it was typed here just now"])
     }
 

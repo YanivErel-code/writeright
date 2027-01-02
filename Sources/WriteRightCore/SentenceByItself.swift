@@ -43,7 +43,7 @@ public final class SentenceByItself {
     enum Left: String {
         case unsure = "the model is not certain enough of it, or this kind of change is only offered"
         case putBack = "put back here before"
-        case tooFarBack = "too far back to change it, or too many keys for a terminal"
+        case tooFarBack = "too far back to change it, too many keys for a terminal, or a mention in between"
         case notTyped = "not all of it was typed here just now"
         case textChanged = "the text is not the one the model read any more"
     }
