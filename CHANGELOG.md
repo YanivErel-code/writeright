@@ -6,10 +6,10 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 **More is put right without a key to press.** Of 2,400 lines people really typed, 739 have a mistake in them. 310 of those now come out right by themselves, and 235 did in 1.3.8. In a terminal it is 302, and was 205. Of the 1,661 lines without a mistake, 19 are changed, and 17 were (in a terminal 17, and 13 were).
 
-**What is certain in a sentence goes in by itself.** "the key it not in the box" becomes "the key is not in the box" while you type on, or when you press Return, before the message is sent. Until now it was only offered, and you had to click on it or press `⌥Tab`.
+**What is certain in a sentence goes in by itself.** "the soup is to hot for the kids" becomes "the soup is too hot for the kids" while you type on, or when you press Return, before the message is sent. Until now it was only offered, and you had to click on it or press `⌥Tab`.
 
-- **Only what the model is certain of.** That is the smaller part. Most grammar stays an offer with a red underline, above all in a short line that is sent at once: "we drove to fast" stays, and "we drove to fast on the way home" is put right. Never changed by themselves are a number, a person, and a "not" that would come or go. No word is added or left out, and what may be a name typed small stays.
-- **A space in the wrong place** is what it is surest of: "the lights ar eon", "the lamp doe snot work".
+- **Only what the model is certain of.** That is the smaller part. Most grammar stays an offer with a red underline, above all in a short line that is sent at once: "we drove to fast" stays, and "we drove to fast on the way home" is put right (by the model that comes inside; the larger one still asks). Never changed by themselves are a number, a person, and a "not" that would come or go. No word is added or left out, and what may be a name typed small stays.
+- **A space in the wrong place** is what it is surest of: "the lights ar eon", "the lamp doe snot work". And "ont he shelf" no longer becomes "not he shelf".
 - **`⌫` right after it puts your words back,** and there they stay.
 - The switch is **Settings → Fix grammar as I type**, and it is on at first. The model is asked after every word now, which takes a little more of a battery. Return waits for its answer, 0.15 seconds at most.
 
@@ -17,7 +17,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 **In a terminal:**
 
-- **Corrections are there at once** in zsh, bash, fish, vim and nano, and in the current versions of `claude`, `codex` and `gemini`: WriteRight no longer pauses after each of its keys there. Other programs, `codex` from npm, and everything over `ssh` keep the pause, because some programs lose keys without it.
+- **Corrections are there at once** in zsh, bash, fish, vim and nano, and in the current versions of `claude`, `codex` and `gemini`: WriteRight no longer pauses after each of its keys there. In zsh a corrected word stands there after about 0.04 seconds, where it took 0.15. Other programs, `codex` from npm, and everything over `ssh` keep the pause, because some programs lose keys without it.
 - **A word is corrected in front of a mark too:** "did we do this befroe?"
 - **Suggestions show up where you type.** The wrong words are underlined, and the badge stands beside your line and no longer in the corner of the window. To find your line, WriteRight reads the text the terminal shows. A terminal that does not say where its letters are keeps the badge in the corner.
 
@@ -34,7 +34,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 **A debug log, for finding out why.** Was a word fixed wrongly, or left? Switch on **Settings → Troubleshooting → Debug log** and type it again: the log says what WriteRight looked at, what the model answered, and why it did what it did. It is off unless you switch it on, and switches itself off after seven days. It writes what you type to a file on your Mac and sends it nowhere. It leaves out password fields, paused apps, and what a terminal does not show.
 
-**Smaller things.** "he left his keys I the kitchen" becomes "in the kitchen" and no longer "In the kitchen". The underlines and the badge are gone at once with your next key, and do not fade out any more.
+**Smaller things.** What is offered for "he left his keys I the kitchen" is "in the kitchen" and no longer "In the kitchen". The underlines and the badge are gone at once with your next key, and do not fade out any more.
 
 ## 1.3.8
 

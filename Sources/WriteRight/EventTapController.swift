@@ -513,10 +513,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         if hasCmd || hasCtrl {
             // One that may go to another tab: with Command, and Control-Tab.
             if hasCmd || keyCode == 48 { replacer.terminal.forget() }
+            let emptiesTheLine = buffer.isTerminalApp && hasCtrl && !hasCmd && (keyCode == 8 || keyCode == 32)
             if buffer.isTerminalApp {
                 // Ctrl+C and Ctrl+U leave an empty prompt. Any other shortcut (history search, paste,
                 // word kills, completion) leaves a line this app has not seen in full.
-                if hasCtrl && !hasCmd && (keyCode == 8 || keyCode == 32) {
+                if emptiesTheLine {
                     buffer.startFreshLine()
                 } else {
                     buffer.invalidateLine()
@@ -528,6 +529,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             giveUpCheck()
             // (Saving and copying change nothing)
             if hasCtrl || keyCode != 1 && keyCode != 8 { lineWasEdited = true }
+            if emptiesTheLine { anotherTextBegins() }
             floatingPill.hideAll()
             // After Cmd+V paste or Cmd+Z undo in a regular app, re-check the field cleanly
             if hasCmd && (keyCode == 9 || keyCode == 6) {
@@ -846,6 +848,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let typedText = last.typed.text
         let streakBefore = corrector.capsLockStreakActive
         debug.word(typedText, endedBy: delimiter, fixer: corrector)
+        // (Whatever becomes of it. The log has nothing of a command but that it was one.)
+        if let heldBack, inTerminal { debug.left(heldBack) }
         let latest = DispatchTime.now() + SecondLook.longestHold
         let lettersSettleAFirstWord = FastTypoCorrector.lettersSettleAFirstWord(
             before: last.marks.isEmpty ? delimiter : String(last.marks.prefix(1)), isLookedAtAgain: looksAgain
@@ -1131,9 +1135,20 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         return (text, caret.reachesFieldStart)
     }
 
+    /// Behind a shortcut: all that stands in the field was typed since, as after Command-A and Delete. Then the line is a new one. Looked for
+    /// at its first words only, and not where the field is slow to read.
+    /// - Parameter key: the one that is being handled. It is not in the field yet.
+    private func fieldWasEmptied(before key: String) -> Bool {
+        guard !buffer.isTerminalApp, !sentenceCheck.readingIsSlow, buffer.text.split(whereSeparator: \.isWhitespace).count < 3,
+              let front = sentenceCheck.lookAtAWord({ textToFix() }), front.isWhole
+        else { return false }
+        return SentenceByItself.isAllTyped(front.text, typed: buffer.text, key: key)
+    }
+
     /// The word is finished, and the key goes on: asks about the sentence, and puts in what is sure of the answer.
     private func askAboutTheSentence(after typed: String) {
         let bundleId = buffer.appBundleId, asked = buffer.text
+        if lineWasEdited, sureFixes != nil, fieldWasEmptied(before: typed) { anotherTextBegins() }
         guard sureFixes != nil, typed == " " || !buffer.isTerminalApp,
               mayFixTheSentence(in: bundleId, guardsCommands: settings.smartTerminalCommandGuard)
         else { return }

@@ -208,10 +208,10 @@ final class SentenceByItselfTests: XCTestCase {
         func isSlipped(_ typed: String, _ meant: String) -> Bool {
             SentencePiece(place: 0..<typed.count, typed: typed, meant: meant, changes: [], wordsBehind: 0, wordInFront: "").isASlippedSpace
         }
-        for (typed, meant) in [("wa sot", "was not"), ("wa snot", "was not"), ("wa slate", "was late"), ("wit hthe", "with the"), ("an dimprove", "and improve")] {
+        for (typed, meant) in [("wa sot", "was not"), ("wa snot", "was not"), ("wa slate", "was late"), ("wit hthe", "with the"), ("an dimprove", "and improve"), ("fo rth ekids", "for the kids")] {
             XCTAssertTrue(isSlipped(typed, meant), "\(typed) > \(meant)")
         }
-        for (typed, meant) in [("air port", "airport"), ("doe not", "was not"), ("it not", "is not"), ("no wait", "not really"), ("want go", "want to go"), ("the the", "the")] {
+        for (typed, meant) in [("air port", "airport"), ("doe not", "was not"), ("it not", "is not"), ("no wait", "not really"), ("want go", "want to go"), ("the the", "the"), ("its fo rthe", "it for the")] {
             XCTAssertFalse(isSlipped(typed, meant), "\(typed) > \(meant)")
         }
         for (typed, isFixed) in [("wa sot", true), ("wa snot", true), ("wasnt", false)] {

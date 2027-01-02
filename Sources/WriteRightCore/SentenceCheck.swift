@@ -162,11 +162,11 @@ public final class SentenceCheck {
     }
 
     /// The app was slow to hand its text over the last time.
-    var readingIsSlow: Bool { max(lookAheadTook, lookAtAWordTook) > Self.longestLookAhead }
+    public var readingIsSlow: Bool { max(lookAheadTook, lookAtAWordTook) > Self.longestLookAhead }
 
     /// Reads the field at the end of a word, and remembers how long that took. After a slow one the next look of a check finds out whether
     /// it still is.
-    func lookAtAWord<Found>(_ read: () -> Found) -> Found {
+    public func lookAtAWord<Found>(_ read: () -> Found) -> Found {
         let began = clock.now()
         defer { lookAtAWordTook = clock.now() - began }
         return read()

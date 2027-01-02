@@ -51,7 +51,7 @@ public final class DebugLog: ObservableObject, @unchecked Sendable {
     /// What was found about the last fix, and about the last text somebody asked about: more may have been typed since.
     private var fixWas: DebugHidden?, askedWas: DebugHidden?
     private var keyTime: UInt64 = 0
-    private var lastNoCheck: (why: String, app: DebugApp, at: Date)?
+    private var lastNoCheck: (why: String, app: DebugApp, at: Date)?, lastHidden: (why: String, app: DebugApp, at: Date)?
     private var screen = DebugScreen()
     private var fixedBy = DebugFixer.badge
 
@@ -242,9 +242,19 @@ public final class DebugLog: ObservableObject, @unchecked Sendable {
                 waiting.removeFirst()
                 writer.noteUnseen()
             }
-        } else {
+        } else if hidden == nil || done.isFixed || isFirstInARow(done) {
             writer.write(done, hidden)
+        } else {
+            writer.noteUnseen()
         }
+    }
+
+    /// Of words that are left without being seen there is one line until ten seconds go by without one. A line for each would tell how many
+    /// words a hidden passphrase has, and how fast they were typed.
+    private func isFirstInARow(_ word: DebugWord) -> Bool {
+        let why = word.heldBack?.title ?? "", last = lastHidden
+        lastHidden = (why, word.app, word.time)
+        return last.map { $0.why != why || $0.app != word.app || word.time.timeIntervalSince($0.at) >= 10 } ?? true
     }
 
     /// `text` has passed the check in front of the model. If it is known to stand on screen, words that waited for that and are in it can be

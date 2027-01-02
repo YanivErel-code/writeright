@@ -20,6 +20,7 @@ public final class DebugWord: @unchecked Sendable {
         case toolName = "the name of a tool"
         case companyName = "the name of a company"
         case twoWords = "two words written as one, or a plural in -ys: left to the check of the sentence"
+        case slippedSpace = "the space beside it may be in the wrong place: left to the check of the sentence"
         case inUse = "a word people use, though the spell checker does not know it"
         case nothingClose = "no word is close to it"
         case tableDoubted = "the model leans to another word than the one of the table"

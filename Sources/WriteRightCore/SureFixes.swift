@@ -28,19 +28,31 @@ public struct SureFixes: Equatable, Sendable {
 
     func allow(_ piece: SentencePiece, at moment: SentenceByItself.Moment) -> Bool {
         guard !piece.changes.isEmpty, piece.changes.contains(where: { $0.changeClass != .capital }) else { return false }
-        let isSlipped = piece.isASlippedSpace, lettersSayIt = isSlipped && piece.hasTheSameLetters
+        let isSlipped = piece.isASlippedSpace
         return piece.changes.allSatisfy { change in
             if change.changeClass == .capital { return true }
-            guard let kind = change.changeClass, let limits = isSlipped ? slippedSpace ?? limits[kind] : limits[kind], let sure = change.confidence,
-                  isSlipped || !Self.addsOrRemovesAWord(change), lettersSayIt || !Self.turnsTheMeaning(change)
-            else { return false }
-            let isSure = switch moment {
-            case .beforeReturn: sure >= limits.beforeReturn
-            case .betweenWords: sure >= (piece.wordsBehind == 0 ? limits.atOnce : piece.wordsBehind == 1 ? limits.oneBehind : limits.later)
-            }
+            guard let sure = change.confidence, let needed = needs(change, in: piece, at: moment) else { return false }
             // (last, because it asks the dictionary)
-            return isSure && (isSlipped || !Self.mayTakeAName(change))
+            return sure >= needed && (isSlipped || !Self.mayTakeAName(change))
         }
+    }
+
+    /// How sure the model has to be of `piece` for it to go in now. Nil where it never does, however sure the model is.
+    func needs(_ piece: SentencePiece, at moment: SentenceByItself.Moment) -> Double? {
+        let all = piece.changes.filter { $0.changeClass != .capital }.map { needs($0, in: piece, at: moment) }
+        return all.contains(nil) ? nil : all.compactMap { $0 }.max()
+    }
+
+    private func needs(_ change: GrammarGuard.Change, in piece: SentencePiece, at moment: SentenceByItself.Moment) -> Double? {
+        let isSlipped = piece.isASlippedSpace
+        guard let kind = change.changeClass, let limits = isSlipped ? slippedSpace ?? limits[kind] : limits[kind],
+              isSlipped || !Self.addsOrRemovesAWord(change), isSlipped && piece.hasTheSameLetters || !Self.turnsTheMeaning(change)
+        else { return nil }
+        let needed = switch moment {
+        case .beforeReturn: limits.beforeReturn
+        case .betweenWords: piece.wordsBehind == 0 ? limits.atOnce : piece.wordsBehind == 1 ? limits.oneBehind : limits.later
+        }
+        return needed > 1 ? nil : needed
     }
 
     private static func words(_ text: String) -> [String] {

@@ -18,11 +18,12 @@ public struct SentencePiece: Equatable, Sendable {
     let wordInFront: String
 
     /// The space between two words was hit a letter too early or too late ("wa slate" -> "was late"), with at most one letter wrong besides
-    /// ("wa sot" -> "was not"). Two words that are both off by this are no accident, so the model need not be as sure as elsewhere.
+    /// ("wa sot" -> "was not"). Two words that are both off by this are no accident, so the model need not be as sure as elsewhere. Where a
+    /// third word is in it, the letter may be one of that: "its fo rthe" is not "it for the".
     var isASlippedSpace: Bool {
         let typed = Self.words(typed), meant = Self.words(meant)
         guard typed.count > 1, typed.count == meant.count, typed.map(\.count) != meant.map(\.count), typed[0] != meant[0], typed.last != meant.last else { return false }
-        return FastTypoCorrector.damerauLevenshteinDistance(typed.joined(), meant.joined()) <= 1
+        return FastTypoCorrector.damerauLevenshteinDistance(typed.joined(), meant.joined()) <= (typed.count == 2 ? 1 : 0)
     }
 
     /// Only the spaces are others: then the letters say what was meant, also where that is a "not" ("doe snot").

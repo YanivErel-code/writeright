@@ -176,7 +176,6 @@ public final class FastTypoCorrector {
         "knwo": "know",
         "konw": "know",
         "nto": "not",
-        "ont": "not",
         "ahve": "have",
         "hvae": "have",
         "hsa": "has",
@@ -658,6 +657,14 @@ public final class FastTypoCorrector {
             return debugWord?.left(Self.developerLexicon.contains(lower) ? .toolName : .ownWord)
         }
 
+        // One half of two words, as in "fo rthe" and "ont he"
+        let sentence = Self.text(sentenceContext, endingWith: word)
+        if SlippedSpace.mayHaveALetterOfTheNext(lower) || SlippedSpace.lacksItsFirstLetter(in: Self.lastWord(of: sentence.dropLast(word.count)), lower),
+           isMisspelt(word, endOf: sentence)
+        {
+            return debugWord?.left(.slippedSpace)
+        }
+
         // 1. Curated high-confidence slip table
         if let mapped = Self.safeSlips[lower] {
             guard let meant = handling == .probe ? mapped : wordOfTheTable(mapped, typed: word, in: sentenceContext) else { return debugWord?.left(.tableDoubted) }
@@ -832,6 +839,8 @@ public final class FastTypoCorrector {
     private static func text(_ sentenceContext: String, endingWith word: String) -> String {
         sentenceContext.hasSuffix(word) ? sentenceContext : sentenceContext.isEmpty ? word : sentenceContext + " " + word
     }
+
+    static func lastWord(of text: Substring) -> String { text.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? "" }
 
     private static func range(of word: String, endOf text: String) -> NSRange {
         let length = (word as NSString).length

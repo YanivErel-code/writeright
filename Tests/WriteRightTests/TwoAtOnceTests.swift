@@ -409,6 +409,125 @@ final class TwoAtOnceTests: XCTestCase {
         }
     }
 
+    // MARK: A space that was hit too early or too late
+
+    /// Each half looks like a slip of its own. "ont he" became "not he", which turned the sentence round, and "fo rthe" became "fo the".
+    ///
+    /// Fails without: each condition of `SlippedSpace`.
+    func testWhichLettersBelongToTheWordBeside() {
+        for (front, word) in [("fo", "rthe"), ("on", "eof"), ("whe", "nto"), ("fo", "rkids"), ("i", "nthe"), ("the", "yare")] {
+            XCTAssertTrue(SlippedSpace.lacksItsFirstLetter(in: front, word), "\(front) \(word)")
+        }
+        for (front, word) in [
+            ("to", "othe"), ("i", "tthe"), ("do", "nto"), ("i", "tink"), ("hi", "ther"), ("the", "compnies"), ("", "rthe"), ("qz", "rthe"), ("fo", "rqz"), ("(fo", "rthe"),
+        ] {
+            XCTAssertFalse(SlippedSpace.lacksItsFirstLetter(in: front, word), "\(front) \(word)")
+        }
+        for (word, behind) in [("ont", "he shelf"), ("ist", "he"), ("ofa", "n hour")] { XCTAssertTrue(SlippedSpace.hasALetterOfTheNext(word, behind: behind), word) }
+        for (word, behind) in [("ont", "worry"), ("ont", ""), ("ont", "the shelf"), ("compt", "he"), ("allt", "hese")] { XCTAssertFalse(SlippedSpace.hasALetterOfTheNext(word, behind: behind), word) }
+        for (word, mayHave) in [("ont", true), ("ist", true), ("thatt", false), ("compt", false), ("onr", false), ("at", false)] {
+            XCTAssertEqual(SlippedSpace.mayHaveALetterOfTheNext(word), mayHave, word)
+        }
+    }
+
+    /// Fails without: `SlippedSpace` in `correctWord` and in `wordsLeft`, and with "ont" in the built-in list.
+    func testASlippedSpaceIsNotHalfMended() throws {
+        for app in ["com.example.chat", terminal] {
+            for (typed, half, meant) in [
+                ("We put the book ont he shelf ", ["ont": "not", "on": "on"], "We put the book on the shelf "),
+                ("We did it fo rthe kids ", ["rthe": "the"], "We did it for the kids "), ("It was on eof those days ", ["eof": "of"], "It was one of those days "),
+            ] {
+                let words = typed.split(separator: " ").map(String.init), right = meant.split(separator: " ").map(String.init)
+                let (left, reader) = try typist(app: app, sure: half, makes: half)
+                left.type(typed)
+                XCTAssertEqual(left.field, typed)
+                XCTAssertFalse(reader.asked.contains { half.keys.contains(where: $0.hasSuffix) }, "the second look asks about neither half: \(reader.asked)")
+                let (typist, _) = try typist(app: app, sure: half, makes: half)
+                typist.sentences = sentences(Dictionary(uniqueKeysWithValues: zip(words, right).filter { $0 != $1 }))
+                typist.limits = .compactReader
+                typist.type(typed)
+                XCTAssertEqual(typist.field, meant)
+            }
+        }
+    }
+
+    /// Put back, it stays so in that place and is put right in another sentence.
+    ///
+    /// Fails without: the first word alone in `RejectionMemory.words(of:in:)`.
+    func testASlippedSpacePutBackStaysInItsPlaceOnly() throws {
+        for app in ["com.example.chat", terminal] {
+            let (typist, _) = try typist(app: app)
+            typist.sentences = sentences(["ar": "are", "eon": "on"])
+            typist.limits = .compactReader
+            typist.type("Now the lights ar eon here ")
+            XCTAssertEqual(typist.field, "Now the lights are on here ")
+            typist.delete()
+            XCTAssertEqual(typist.field, "Now the lights ar eon here ")
+            typist.type("and there ")
+            typist.pressReturn(sendsTheMessage: true)
+            XCTAssertEqual(typist.lastLine, "Now the lights ar eon here and there ")
+            typist.type("Now the fans ar eon here ")
+            XCTAssertEqual(typist.field, "Now the fans are on here ")
+            typist.pressReturn(sendsTheMessage: true)
+            typist.type("But the lights ar eon here ")
+            XCTAssertEqual(typist.field, "But the lights ar eon here ")
+        }
+    }
+
+    /// Where no letter of the next word is in it, it is put right a word later. And "nto" is "not" at once, unless the "n" belongs in front.
+    func testOntAndNtoAreStillPutRight() throws {
+        let (typist, _) = try typist(makes: ["ont": "not"])
+        typist.type("Please do ont ")
+        XCTAssertEqual(typist.field, "Please do ont ")
+        typist.type("worry ")
+        XCTAssertEqual(typist.field, "Please do not worry ")
+        let (both, _) = try self.typist(sure: ["hese": "these"], makes: ["allt": "all"])
+        both.type("We took allt hese books ")
+        XCTAssertEqual(both.field, "We took all these books ")
+        typist.type("and do nto ")
+        XCTAssertEqual(typist.field, "Please do not worry and do not ")
+        typist.type("ask whe nto ")
+        XCTAssertEqual(typist.field, "Please do not worry and do not ask whe nto ")
+    }
+
+    // MARK: A line that was emptied
+
+    /// Command-A and Delete in a field, Control-U or Control-C in a terminal: what is typed then is a line like any other. Where something is
+    /// left in front of the caret, or comes there, the line stays one that was changed.
+    ///
+    /// Fails without: `isAllTyped`, and `anotherTextBegins` behind those two keys.
+    func testAnEmptiedLineIsANewOne() throws {
+        let typed = "So the key it not there ", meant = "So the key is not there "
+        for (left, field) in [("", meant), ("We waited. ", "We waited. " + typed), ("so ", "so " + typed)] {
+            let (typist, _) = try typist()
+            typist.sentences = sentences(["it": "is"])
+            typist.limits = SureFixes(limits: [.meaningTurner: .init(2, 0.9, 0.9, beforeReturn: 0.9)])
+            typist.type("We waited for the bus ")
+            typist.shortcut(keyCode: 0, fieldAfter: left)
+            typist.type(typed)
+            XCTAssertEqual(typist.field, field)
+        }
+        for (key, field) in [(Int64(32), meant), (8, meant), (13, typed)] {
+            let (typist, _) = try typist(app: terminal)
+            typist.sentences = sentences(["it": "is"])
+            typist.limits = SureFixes(limits: [.meaningTurner: .init(2, 0.9, 0.9, beforeReturn: 0.9)])
+            typist.type("We waited for the bus ")
+            typist.keyDown(keyCode: key, typed: "u", control: true)
+            typist.field = ""
+            typist.type(typed)
+            XCTAssertEqual(typist.field, field, "key \(key)")
+        }
+        let app = try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift")
+        for line in [
+            "if emptiesTheLine { anotherTextBegins() }", "let emptiesTheLine = buffer.isTerminalApp && hasCtrl && !hasCmd && (keyCode == 8 || keyCode == 32)",
+            "if lineWasEdited, sureFixes != nil, fieldWasEmptied(before: typed) { anotherTextBegins() }",
+            "let front = sentenceCheck.lookAtAWord({ textToFix() }), front.isWhole", "return SentenceByItself.isAllTyped(front.text, typed: buffer.text, key: key)",
+        ] { XCTAssertTrue(app.contains(line), line) }
+        XCTAssertTrue(SentenceByItself.isAllTyped("the key", typed: "the key ", key: " "))
+        XCTAssertTrue(SentenceByItself.isAllTyped("the\u{00A0}key ", typed: "the key ", key: " "))
+        XCTAssertFalse(SentenceByItself.isAllTyped("x the key", typed: "the key ", key: " "))
+    }
+
     // MARK: What the debug log says of it
 
     private func box(_ typist: Typist, app: String = "com.example.chat") throws -> DebugLogBox {
@@ -447,12 +566,36 @@ final class TwoAtOnceTests: XCTestCase {
             XCTAssertEqual(typist.fixes, [])
             return try box.told("by itself", fields: ["from", "to", "done", "why"])
         }
-        XCTAssertEqual(try why({ $0.limits = SureFixes(limits: [:]) }), ["it, is, left, the model is not certain enough of it, or this kind of change is only offered"], "once, and not for every word")
+        XCTAssertEqual(try why({ $0.limits = SureFixes(limits: [:]) }), ["it, is, left, this kind of change is only offered"], "once, and not for every word")
+        XCTAssertEqual(try why({ $0.limits = SureFixes(limits: [.meaningTurner: .init(2, 2, 2, beforeReturn: 2)]) }), ["it, is, left, this kind of change is only offered"])
+        let only = { (needed: Double) in SureFixes(limits: [.meaningTurner: .init(2, needed, needed, beforeReturn: needed)]) }
+        XCTAssertEqual(try why({ $0.limits = only(0.9995) }), ["it, is, left, to go in by itself, which needs more than an offer, the model has to be sure to 0.9995"])
+        XCTAssertEqual(try why({ typist in
+            typist.sentences = self.sentences(["it": "is"], sure: 0.96)
+            typist.limits = only(0.975)
+        }), ["it, is, left, to go in by itself, which needs more than an offer, the model has to be sure to 0.975"])
+        XCTAssertEqual(try why({ typist in
+            typist.sentences = self.sentences(["lou": "you"])
+            typist.limits = SureFixes(limits: Dictionary(uniqueKeysWithValues: GrammarGuard.ChangeClass.allCases.map { ($0, .init(2, 0.9, 0.9, beforeReturn: 0.9)) }))
+        }, "So we told lou about the trip "), ["lou, you, left, it may take a name for another word"])
         XCTAssertEqual(try why(app: terminal, { typist in
             let all = typist.sentences
             typist.sentences = { $0.hasSuffix("hanging") ? all?($0) : nil }
         }, "So the key it not hanging "), ["it, is, left, too far back to change it, too many keys for a terminal, or a mention in between"])
         XCTAssertEqual(try why({ $0.click(caretAfter: "So the key it ") }, "not here or there "), ["it, is, left, not all of it was typed here just now"])
+    }
+
+    /// Nothing was changed in a command, and the log says that it was one: once, and no word of it. It may have a password in it.
+    ///
+    /// Fails without: `left` for a word that is held back where no fix was due.
+    func testTheLogTellsOfACommand() throws {
+        let (typist, _) = try typist(app: terminal)
+        let box = try box(typist, app: terminal)
+        typist.type("git comit -m wip ")
+        typist.debug?.wordStays()
+        XCTAssertEqual(try box.told("word", fields: ["word", "done", "why"]), ["-, left, Looked like a command"])
+        for word in ["git", "comit", "wip"] { XCTAssertFalse(box.text.contains(word), word) }
+        XCTAssertTrue(try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift").contains("if let heldBack, inTerminal { debug.left(heldBack) }"))
     }
 
     /// The gate of the terminal is content, and the log wants to see the line in one piece: then it says what was done and no word of it.

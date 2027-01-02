@@ -381,7 +381,10 @@ extension FastTypoCorrector {
             let behind = tokens.suffix(count).map { " " + $0 }.joined()
             guard behind.count < SecondLook.furthestBack else { return nil }
             let untilWord = String(text.dropLast(behind.count))
-            guard mayBeASlip(typed, endOf: untilWord, behind: behind, personalDictionary: personalDictionary) else { return nil }
+            guard mayBeASlip(typed, endOf: untilWord, behind: behind, personalDictionary: personalDictionary),
+                  !SlippedSpace.lacksItsFirstLetter(in: Self.lastWord(of: untilWord.dropLast(typed.count)), typed),
+                  !SlippedSpace.hasALetterOfTheNext(typed, behind: String(behind.dropFirst()))
+            else { return nil }
             return SecondLook.Word(typed: typed, front: WordChoiceContext.sentenceInFront(ofTrailingWord: typed, in: untilWord) ?? "", behind: behind)
         }
     }

@@ -593,11 +593,12 @@ public struct RejectionMemory {
         if kept.count > 200 { kept.removeFirst(kept.count - 200) }
     }
 
-    /// The words of a fix of the sentence, each behind the one in front of it.
+    /// The words of a fix of the sentence, each behind the one in front of it. Where they are to stay until WriteRight quits (`app` is nil),
+    /// of two words with a slipped space only the first: "ar" stands in front of "eon" in every sentence.
     private static func words(of fix: SentenceByItself.Fix, in app: String?) -> [Kept] {
         let text = fix.front + fix.keys.original
         return fix.steps.flatMap { step in
-            SentenceByItself.words(of: step.word, behind: String(text.dropLast(step.original.count)))
+            SentenceByItself.words(of: step.word, behind: String(text.dropLast(step.original.count))).prefix(app == nil ? 1 : .max)
                 .map { Kept(word: $0.word.lowercased(), behind: lastWord(of: $0.front), app: app) }
         }
     }

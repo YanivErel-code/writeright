@@ -201,12 +201,18 @@ final class DebugLogSessionTests: XCTestCase {
     /// A terminal shows nothing at a password prompt, and the keys are seen all the same. Nothing of them is in the file: not a word that
     /// looks like a slip, not one the fixer left by itself, not one that stands in the next line that is seen.
     ///
-    /// Fails without: the waiting, or the look at the record of keys in `settle`.
+    /// And there is one line for all of them: one for each would tell how many words there are.
+    ///
+    /// Fails without: the waiting, or the look at the record of keys in `settle`, or `isFirstInARow`.
     func testAHiddenPrompt() async throws {
         let desk = try DebugLogDesk(self, app: terminal), typist = desk.typist
         typist.terminalShowsItsText = false
         await desk.type("sudo ls\n")
         await desk.type("teh Zyxwv Quuxly teh ")
+        await desk.wait(6)
+        await desk.type("adn teh ")
+        await desk.wait(6)
+        await desk.type("teh ")
         await desk.wait(1)
         typist.pressReturn()
         typist.terminalShowsItsText = true
@@ -217,7 +223,7 @@ final class DebugLogSessionTests: XCTestCase {
         let text = desk.box.text
         for word in ["Quuxly", "\"Zyxwv\"", "sudo"] { XCTAssertFalse(text.contains(word), word) }
         XCTAssertTrue(text.contains("Zyxwvs"))
-        XCTAssertTrue(try words(desk).contains("-, Space, left, -, Typed words were not on screen"))
+        XCTAssertEqual(try words(desk).filter { $0.contains("Typed words were not on screen") }, ["-, Space, left, -, Typed words were not on screen"])
     }
 
     /// A terminal that does not let other apps read its text. WriteRight takes what is typed there for ordinary typing unless a command that

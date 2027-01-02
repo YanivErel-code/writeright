@@ -41,7 +41,10 @@ public final class SentenceByItself {
 
     /// Why a piece of an answer did not go in, for the debug log.
     enum Left: String {
-        case unsure = "the model is not certain enough of it, or this kind of change is only offered"
+        /// Behind it, how sure the model has to be (`SureFixes.needs`).
+        case unsure = "to go in by itself, which needs more than an offer, the model has to be sure to"
+        case onlyOffered = "this kind of change is only offered"
+        case mayBeAName = "it may take a name for another word"
         case putBack = "put back here before"
         case tooFarBack = "too far back to change it, too many keys for a terminal, or a mention in between"
         case notTyped = "not all of it was typed here just now"
@@ -66,8 +69,19 @@ public final class SentenceByItself {
 
     public init() {}
 
-    private func leaves(_ pieces: [SentencePiece], _ why: Left) {
-        for piece in pieces where told.insert(piece.name + why.rawValue).inserted { onLeft(piece.typed, piece.meant, why.rawValue) }
+    private func leaves(_ pieces: [SentencePiece], _ why: Left, _ needed: Double? = nil) {
+        for piece in pieces where told.insert(piece.name + why.rawValue).inserted {
+            onLeft(piece.typed, piece.meant, why.rawValue + (needed.map { " " + String(format: "%.4g", $0) } ?? ""))
+        }
+    }
+
+    /// The limits do not let it in.
+    private func leaves(_ piece: SentencePiece, _ limits: SureFixes, at moment: Moment) {
+        switch limits.needs(piece, at: moment) {
+        case nil: leaves([piece], .onlyOffered)
+        case let needed? where piece.changes.contains { $0.changeClass != .capital && $0.confidence ?? 0 < needed }: leaves([piece], .unsure, needed)
+        default: leaves([piece], .mayBeAName)
+        }
     }
 
     // MARK: Asking ahead
@@ -130,7 +144,7 @@ public final class SentenceByItself {
 
     /// The answer is there: says of what the model is not certain.
     public func tellsWhatStays(_ limits: SureFixes) {
-        leaves((latest?.pieces ?? []).filter { $0.wordsBehind > 0 && !limits.allow($0, at: .betweenWords) }, .unsure)
+        for piece in latest?.pieces ?? [] where piece.wordsBehind > 0 && !limits.allow(piece, at: .betweenWords) { leaves(piece, limits, at: .betweenWords) }
     }
 
     // MARK: Asking at Return
@@ -208,7 +222,7 @@ public final class SentenceByItself {
         var pieces = latest.pieces.filter { piece in
             guard limits.allow(piece, at: moment) else {
                 // (With nothing behind it yet it is asked about again)
-                if piece.wordsBehind > 0 || moment == .beforeReturn { leaves([piece], .unsure) }
+                if piece.wordsBehind > 0 || moment == .beforeReturn { leaves(piece, limits, at: moment) }
                 return false
             }
             let front = inFront + String(checked[..<piece.place.lowerBound])
@@ -340,6 +354,9 @@ public final class SentenceByItself {
     private static func isOfAWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
 
     /// A space that does not break is a space, as web pages put one at the end of a line.
+    /// `text`, which begins where the field does, is what was typed, with or without the last key.
+    public static func isAllTyped(_ text: String, typed: String, key: String) -> Bool { [plain(text), plain(text + key)].contains(plain(typed)) }
+
     public static func plain(_ text: String) -> String { text.replacingOccurrences(of: "\u{00A0}", with: " ") }
 
     private static func straightened(_ text: String) -> String { GrammarGuard.straightened(plain(text)) }

@@ -208,6 +208,7 @@ final class Typist {
             }
             lastFix = nil
             lineWasEdited = true
+            if buffer.isTerminalApp && control && !command && (keyCode == 8 || keyCode == 32) { anotherTextBegins() }
             return
         }
 
@@ -347,6 +348,11 @@ final class Typist {
     }
 
     private func askAboutTheSentence(after typed: String) {
+        if lineWasEdited, sentences != nil, !buffer.isTerminalApp, buffer.text.split(whereSeparator: \.isWhitespace).count < 3,
+           let front = textToFix(), front.count < 800, SentenceByItself.isAllTyped(front, typed: buffer.text, key: typed)
+        {
+            anotherTextBegins()
+        }
         guard typed == " " || !buffer.isTerminalApp, mayFixTheSentence(guardsCommands: settings.smartTerminalCommandGuard) else { return }
         openQuestion = (buffer.text, lettersUntilTheAnswer)
         if lettersUntilTheAnswer == 0 { theAnswerComes() }
@@ -441,6 +447,7 @@ final class Typist {
         let last = WordBeforeAMark(endOf: buffer), typedText = last.typed.text
         let streakBefore = corrector.capsLockStreakActive
         debug?.word(typedText, endedBy: delimiter, fixer: corrector)
+        if let reason = buffer.commandGuardReason(guardEnabled: settings.smartTerminalCommandGuard) { debug?.left("\(reason)") }
         let lettersSettleAFirstWord = FastTypoCorrector.lettersSettleAFirstWord(
             before: last.marks.isEmpty ? delimiter : String(last.marks.prefix(1)), isLookedAtAgain: secondLook?.isReady == true
         )
