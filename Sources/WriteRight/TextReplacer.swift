@@ -26,9 +26,12 @@ public final class TextReplacer {
 
     // MARK: Keys
 
+    /// Who reads what is typed in the terminal in front. Looked at with every key that may be corrected at.
+    var terminal = TerminalProgram()
+
     /// The pause between two keys, WriteRight's own and those of the person that waited behind them.
     func pace(inTerminal: Bool) -> TimeInterval {
-        inTerminal ? CorrectionKeys.terminalPace : 0
+        inTerminal ? terminal.pace().betweenKeys : 0
     }
 
     /// The keys that turn `old`, right before the cursor, into `new`; nil when macOS cannot make
@@ -42,23 +45,25 @@ public final class TextReplacer {
     private var layoutKeys: [Character: LayoutKey] { KeyboardLayoutKeyCodes.typingKeys() }
 
     private func ownKeys(_ keys: [CorrectionKey], inTerminal: Bool, beforeReturn: Bool = false) -> [OwnKey]? {
-        let pauses = CorrectionKeys.pauses(behind: keys.count, inTerminal: inTerminal, beforeReturn: beforeReturn)
-        let own = zip(keys, pauses).compactMap { key, pause in
+        let timed = CorrectionKeys.timed(keys, at: inTerminal ? terminal.pace() : .app, beforeReturn: beforeReturn)
+        let own = timed.compactMap {
             ownKey(
-                keyCode: key.keyCode,
-                flags: key.shift ? .maskShift : [],
-                text: key.text,
-                pauseAfter: pause
+                keyCode: $0.key.keyCode,
+                flags: $0.key.shift ? .maskShift : [],
+                text: $0.key.text,
+                pauseAfter: $0.pauseAfter,
+                returnAfter: $0.returnAfter
             )
         }
-        return own.count == keys.count ? own : nil
+        return own.count == timed.count ? own : nil
     }
 
     private func ownKey(
         keyCode: CGKeyCode,
         flags: CGEventFlags,
         text: String? = nil,
-        pauseAfter: TimeInterval
+        pauseAfter: TimeInterval,
+        returnAfter: TimeInterval = 0
     ) -> OwnKey? {
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
@@ -71,7 +76,7 @@ public final class TextReplacer {
                 event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             }
         }
-        return OwnKey(KeyTap.OwnKey(down: down, up: up), pauseAfter: pauseAfter)
+        return OwnKey(KeyTap.OwnKey(down: down, up: up), pauseAfter: pauseAfter, returnAfter: returnAfter)
     }
 
     /// Sends the keys of a suggestion. `afterwards` is run with true when the last of them is sent,
@@ -85,7 +90,7 @@ public final class TextReplacer {
         if let last = keys.popLast() {
             var key = last.key
             key.afterwards = afterwards
-            keys.append(OwnKey(key, pauseAfter: last.pauseAfter))
+            keys.append(OwnKey(key, pauseAfter: last.pauseAfter, returnAfter: last.returnAfter))
         }
         return send(keys, pace(inTerminal: inTerminal))
     }
@@ -249,7 +254,8 @@ public final class TextReplacer {
             let typing = usePaste ? [] : CorrectionKeys.typing(suffix, layout: layoutKeys)
             // All that is typed meanwhile waits for these keys. Not for longer than this.
             guard let keys = ownKeys(deleting + typing, inTerminal: context.isTerminalApp),
-                  keys.reduce(0, { $0 + $1.pauseAfter }) <= Self.longestDelivery
+                  keys.reduce(0, { $0 + $1.pauseAfter }) <= Self.longestDelivery,
+                  !context.isTerminalApp || deleting.count <= Self.mostBackspacesInATerminal
             else { return false }
             if usePaste {
                 return pasteViaClipboardPreservingContents(
@@ -273,9 +279,13 @@ public final class TextReplacer {
     }
 
     /// A suggestion that would take longer than this to type is copied to the clipboard instead: all
-    /// that is typed meanwhile waits. In a terminal that is one whose first change lies more than
-    /// about 75 characters before the cursor.
+    /// that is typed meanwhile waits. In a terminal where the keys go one by one that is one whose
+    /// first change lies more than about 75 characters before the cursor.
     private static let longestDelivery: TimeInterval = 1.5
+
+    /// Nor is it typed where the keys go at once: more than this was not tried there, and a
+    /// terminal line holds about a thousand keys nobody has read yet.
+    private static let mostBackspacesInATerminal = 75
 
     /// The app in front handles Command-V and Command-A in a round of its own: a browser asks the
     /// page first. A key right behind them could be taken before the text is in.

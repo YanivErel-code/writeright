@@ -14,7 +14,8 @@ import Foundation
 /// - Every other key goes on at once when nothing is in front of it.
 /// - Nothing waits for long. A question that is not answered within `patience` is given up: the key
 ///   goes on as it was typed, and until the late answer has arrived no further question is asked.
-/// - Where a program cannot take keys as fast as they can be sent, `pace` puts a pause between them.
+/// - Where a program cannot take keys as fast as they can be sent, `pace` puts a pause between them (`KeyPace`), and Return keeps its
+///   distance from them.
 /// - A key held down repeats by itself. A repeat that cannot go on at once is left out: the repeats
 ///   can come faster than the pauses let them go, and what piles up would go on arriving after the
 ///   key was let go (Backspace would delete on).
@@ -39,10 +40,13 @@ public struct KeyDelivery<Event, Key> {
         public let key: Key
         /// Nothing follows this key sooner than this many seconds after it.
         public let pauseAfter: TimeInterval
+        /// And no Return sooner than this, neither after this key nor after one of the person's that waited behind it.
+        public let returnAfter: TimeInterval
 
-        public init(_ key: Key, pauseAfter: TimeInterval = 0) {
+        public init(_ key: Key, pauseAfter: TimeInterval = 0, returnAfter: TimeInterval = 0) {
             self.key = key
             self.pauseAfter = pauseAfter
+            self.returnAfter = returnAfter
         }
     }
 
@@ -74,7 +78,7 @@ public struct KeyDelivery<Event, Key> {
         case own(Own)
         case event(Event, Kind)
         case asked(Event, number: Int, giveUpAt: TimeInterval, rest: TimeInterval)
-        /// Decided: goes on as it is. Nothing follows it sooner than `rest`.
+        /// Decided: goes on as it is. Nothing follows it sooner than `rest`, which only Return has.
         case settled(Event, rest: TimeInterval)
     }
 
@@ -87,6 +91,11 @@ public struct KeyDelivery<Event, Key> {
     private var items: [Item] = []
     private var notBefore: TimeInterval = 0
     private var pace: TimeInterval = 0
+    /// Return goes out no sooner than this: letters that go out by themselves, close together, can be taken for a pasted text, and Return
+    /// behind them for a part of it. The message is not sent then.
+    private var returnNotBefore: TimeInterval = 0
+    /// How far Return keeps away from what goes out now.
+    private var returnAfter: TimeInterval = 0
     private var lastPressAt: TimeInterval = -1000
     private var holdUntil: TimeInterval?
     private var lastNumber = 0
@@ -113,6 +122,7 @@ public struct KeyDelivery<Event, Key> {
     public mutating func arrive(_ event: Event, _ kind: Kind, isRepeat: Bool = false, at now: TimeInterval) -> [Step] {
         if isIdle(at: now) {
             pace = 0
+            returnAfter = 0
         } else if isRepeat {
             return []
         }
@@ -186,9 +196,12 @@ public struct KeyDelivery<Event, Key> {
             switch first {
             case .event where holding:
                 return steps
+            case .settled(_, let rest) where rest > 0 && now < returnNotBefore:
+                return steps
             case .own(let own):
                 items.removeFirst()
                 steps.append(.send(own.key))
+                returnAfter = own.returnAfter
                 pressed(at: now, pause: own.pauseAfter)
             case .settled(let event, let rest):
                 items.removeFirst()
@@ -203,7 +216,8 @@ public struct KeyDelivery<Event, Key> {
                 pressed(at: now, pause: pace)
             case .event(let event, let kind): // a question
                 if givenUp != nil {
-                    items[0] = .event(event, .press)
+                    steps.append(.report(event))
+                    items[0] = .settled(event, rest: kind == .returnKey ? restBehindReturn : 0)
                     continue
                 }
                 lastNumber += 1
@@ -227,6 +241,7 @@ public struct KeyDelivery<Event, Key> {
         switch first {
         case .event: next = max(next, holdUntil ?? next)
         case .asked(_, _, let giveUpAt, _): next = max(next, giveUpAt)
+        case .settled(_, let rest) where rest > 0: next = max(next, returnNotBefore)
         case .own, .settled: break
         }
         return next - now
@@ -253,6 +268,7 @@ public struct KeyDelivery<Event, Key> {
     private mutating func pressed(at now: TimeInterval, pause: TimeInterval) {
         lastPressAt = now
         notBefore = now + pause
+        returnNotBefore = max(returnNotBefore, now + returnAfter)
     }
 
     private mutating func keepPace(_ pace: TimeInterval, at now: TimeInterval) {
@@ -282,23 +298,67 @@ public struct CorrectionKey: Equatable, Sendable {
 }
 
 public enum CorrectionKeys {
-    /// The pause between two keys in a terminal. Programs in a terminal read bytes, and the text
-    /// field of a common toolkit for such programs works each key out from the text it last drew: of
-    /// two Backspaces that arrive between two drawings it counts one. Measured with that field, how
+    /// The pause between two keys in a terminal where nobody knows how the program takes them (`KeyPace`). Programs in a terminal read
+    /// bytes, and the text field of a common toolkit for such programs works each key out from the text it last drew: of
+    /// two Backspaces that arrive between two drawings it counts one. Measured with that field in a real terminal, how
     /// many of 1,238 keys were read together with the one before: 118 with 15 ms between them (and
     /// 2 of 40 lines wrong), 19 with 18 ms, 5 with 20 ms, 2 with 25 ms.
     public static let terminalPace: TimeInterval = 0.020
 
     /// The pause between the last letter of a correction and the Return behind it, in a terminal. Programs there take a Return that
     /// comes right behind a letter for part of a pasted text and make a new line of it: some when both arrive in one piece, which
-    /// happens while they draw, some when less than 30 ms lie between the two.
+    /// happens while they draw, some when less than 30 ms lie between the two (one of three chats: 27 of 27 messages were not sent after
+    /// 10 ms, 18 of 24 after 30, none of 22 after 40).
     public static let pauseBeforeReturn: TimeInterval = 0.060
+
+    /// The same where the program counts the letters: two or more that come within 8 ms are a pasted text for it, and so is a Return up to
+    /// 120 ms behind them (18 of 18 messages were not sent after 120 ms, none of 26 after 150).
+    public static let pauseBehindTogether: TimeInterval = 0.240
 
     /// How long nothing follows each of `count` keys of a correction.
     public static func pauses(behind count: Int, inTerminal: Bool, beforeReturn: Bool) -> [TimeInterval] {
         guard inTerminal else { return Array(repeating: 0, count: count) }
         return (1...max(count, 1)).prefix(count).map { beforeReturn && $0 == count ? pauseBeforeReturn : terminalPace }
     }
+
+    /// A key with the pauses behind it, as in `KeyDelivery.Own`.
+    public struct Timed: Equatable, Sendable {
+        public let key: CorrectionKey
+        public let pauseAfter: TimeInterval
+        public let returnAfter: TimeInterval
+    }
+
+    /// The keys as they are sent at this pace.
+    /// - Parameter beforeReturn: they go in front of a Return, which waits for them. Then the letters come one by one where nobody knows
+    ///   the program: behind letters that came together it would have to wait four times as long.
+    public static func timed(_ keys: [CorrectionKey], at pace: KeyPace, beforeReturn: Bool) -> [Timed] {
+        let sent = pace == .oneByOne(inPieces: true) && !beforeReturn ? lettersTogether(in: keys) : keys
+        let pauses = pauses(behind: sent.count, inTerminal: pace.betweenKeys > 0, beforeReturn: beforeReturn)
+        let returnAfter: TimeInterval
+        switch pace {
+        case .app: returnAfter = 0
+        case .together(let pause): returnAfter = pause
+        case .oneByOne: returnAfter = sent.count < keys.count ? pauseBehindTogether : pauseBeforeReturn
+        }
+        return zip(sent, pauses).map { Timed(key: $0, pauseAfter: $1, returnAfter: returnAfter) }
+    }
+
+    /// The letters in one key press that types them all. A program in a terminal gets them in one piece and puts them in at once, as it
+    /// does with a pasted word: that takes one pause and not one for each, and none of them can be lost between two drawings.
+    private static func lettersTogether(in keys: [CorrectionKey]) -> [CorrectionKey] {
+        var together: [CorrectionKey] = []
+        for key in keys {
+            if let text = key.text, let before = together.last?.text, before.utf16.count + text.utf16.count <= longestPiece {
+                together[together.count - 1] = CorrectionKey(keyCode: 0, text: before + text)
+            } else {
+                together.append(key)
+            }
+        }
+        return together
+    }
+
+    /// In UTF-16 units. macOS cuts off what is longer than 20.
+    private static let longestPiece = 12
 
     /// Keys somebody would press to turn `old`, right before the cursor, into `new`. What both begin
     /// with is left alone.

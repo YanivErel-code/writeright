@@ -232,6 +232,108 @@ final class KeyDeliveryTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(CorrectionKeys.terminalPace, 0.02)
     }
 
+    // MARK: How close the keys go out, and Return behind them
+
+    private func timed(_ old: String, _ new: String, _ pace: KeyPace, beforeReturn: Bool = false) -> [String] {
+        CorrectionKeys.timed(CorrectionKeys.replacing(old, with: new, layout: us), at: pace, beforeReturn: beforeReturn).map {
+            "\($0.key.text ?? "<") \(Int(($0.pauseAfter * 1000).rounded())) \(Int(($0.returnAfter * 1000).rounded()))"
+        }
+    }
+
+    /// Key, pause behind it, and how long no Return comes behind it.
+    ///
+    /// Fails without: `lettersTogether`, its `!beforeReturn`, `betweenKeys`, `returnAfter` in `timed`.
+    func testAProgramThatIsKnownGetsTheKeysAtOnceAndAnyOtherOneByOne() {
+        XCTAssertEqual(timed("recieve", "receive", .app), ["< 0 0", "< 0 0", "< 0 0", "< 0 0", "e 0 0", "i 0 0", "v 0 0", "e 0 0"])
+        XCTAssertEqual(timed("calender", "calendar", .together(beforeReturn: 0.06)), ["< 0 60", "< 0 60", "a 0 60", "r 0 60"])
+        XCTAssertEqual(timed("calender", "calendar", .together(beforeReturn: 0.24), beforeReturn: true), ["< 0 240", "< 0 240", "a 0 240", "r 0 240"])
+        XCTAssertEqual(timed("calender", "calendar", .oneByOne(inPieces: true)), ["< 20 240", "< 20 240", "ar 20 240"])
+        XCTAssertEqual(timed("calender", "calendar", .oneByOne(inPieces: false)), ["< 20 60", "< 20 60", "a 20 60", "r 20 60"])
+        for inPieces in [true, false] {
+            XCTAssertEqual(timed("calender", "calendar", .oneByOne(inPieces: inPieces), beforeReturn: true), ["< 20 60", "< 20 60", "a 20 60", "r 60 60"])
+            XCTAssertEqual(timed("teh", "te", .oneByOne(inPieces: inPieces)), ["< 20 60"], "no letter at all")
+        }
+        XCTAssertEqual([KeyPace.app, .together(beforeReturn: 0.06), .oneByOne(inPieces: true), .oneByOne(inPieces: false)].map(\.betweenKeys), [0, 0, 0.02, 0.02])
+    }
+
+    /// A piece is no longer than macOS takes, no letter is cut in two, and it is no key of the keyboard: a program must not take it for one.
+    ///
+    /// Fails without: `longestPiece`.
+    func testLettersInOnePieceAreAllThere() {
+        let long = "the quick brown fox 👩‍👩‍👧 jumps over"
+        let keys = CorrectionKeys.timed(CorrectionKeys.replacing("x", with: long, layout: us), at: .oneByOne(inPieces: true), beforeReturn: false).map(\.key)
+        XCTAssertTrue(keys[0].isBackspace)
+        XCTAssertEqual(keys.dropFirst().compactMap(\.text).joined(), long)
+        XCTAssertLessThanOrEqual(keys.count, 5)
+        for key in keys.dropFirst() {
+            XCTAssertTrue(key.text!.utf16.count <= 12 && key.keyCode == 0 && !key.shift, "\(key)")
+        }
+    }
+
+    /// Return is pressed right behind a word that is being mended, or behind a letter that waited for that.
+    ///
+    /// Fails without: `returnNotBefore` in `steps(at:)` and in `secondsToNextStep`, `returnAfter` for the keys behind the fix, and the
+    /// question that is not asked any more (`givenUp`).
+    func testReturnKeepsItsDistanceFromAWordThatWasMended() {
+        for (pace, rest) in [(KeyPace.app, 0), (.together(beforeReturn: 0.06), 0.06), (.together(beforeReturn: 0.24), 0.24), (.oneByOne(inPieces: true), 0.24), (.oneByOne(inPieces: false), 0.06)] {
+            for letterBetween in [false, true] {
+                for busy in [false, true] {
+                    var delivery = Delivery(patience: 0.5), now: TimeInterval = 1, out: [(key: String, at: TimeInterval)] = [], noted: [String] = [], asked = 0
+                    func take(_ steps: [Delivery.Step]) {
+                        for step in steps {
+                            switch step {
+                            case .send(let key): out.append((key.text ?? "<", now))
+                            case .pass(let event): out.append((event.text, now))
+                            case .report(let event): noted.append(event.text)
+                            case .ask(let event, let number):
+                                asked = number
+                                if event.text == "return" { XCTAssertTrue(delivery.answer(number, with: .pass, at: now)); take(delivery.steps(at: now)) }
+                            }
+                        }
+                    }
+                    take(delivery.arrive(Pressed(text: " "), .question, at: now))
+                    let keys = CorrectionKeys.timed(CorrectionKeys.replacing("calender", with: "calendar", layout: us), at: pace, beforeReturn: false)
+                    let own = keys.map { Delivery.Own($0.key, pauseAfter: $0.pauseAfter, returnAfter: $0.returnAfter) }
+                    XCTAssertTrue(delivery.answer(asked, with: .replace(own, pace: pace.betweenKeys, thenEvent: true), at: now))
+                    if letterBetween { take(delivery.arrive(Pressed(text: "x"), .press, at: now)) }
+                    if busy { // another question nobody answers, so that Return is not asked about
+                        take(delivery.arrive(Pressed(text: "?"), .question, at: now))
+                    }
+                    take(delivery.arrive(Pressed(text: "return"), .returnKey, at: now))
+                    take(delivery.arrive(Pressed(text: "b"), .press, at: now))
+                    var turns = 0
+                    while let next = delivery.secondsToNextStep(at: now), turns < 100 { now += next; take(delivery.steps(at: now)); turns += 1 }
+                    XCTAssertLessThan(turns, 100, "the clock is set for a moment at which nothing can be done")
+
+                    let text = out.map(\.key).joined(separator: " "), name = "\(pace), letter \(letterBetween), busy \(busy)"
+                    XCTAssertTrue(text.hasSuffix((letterBetween ? "  x" : " ") + (busy ? " ?" : "") + " return b"), "\(name): \(text)")
+                    guard let place = out.firstIndex(where: { $0.key == "return" }), place + 1 < out.count else { return XCTFail("Return is lost: \(name)") }
+                    // (with no pause all of it is over before the "?" is pressed, half a second before it goes out)
+                    let overBefore = busy && letterBetween && pace.betweenKeys == 0
+                    if !overBefore { XCTAssertGreaterThanOrEqual(out[place].at - out[place - 1].at, rest - 1e-9, name) }
+                    if !busy { XCTAssertEqual(out[place].at - out[place - 1].at, max(rest, pace.betweenKeys), accuracy: 1e-9, name) }
+                    XCTAssertEqual(out[place + 1].at - out[place].at, 0.02, accuracy: 1e-9, name)
+                    XCTAssertEqual(noted.filter { $0 == "return" }.count, busy ? 1 : 0, "told of once: \(name)")
+                }
+            }
+        }
+    }
+
+    /// Somebody who types on and presses Return later does not wait for anything.
+    ///
+    /// Fails without: `returnAfter = 0` when nothing waits any more.
+    func testReturnDoesNotWaitWhenTheFixIsLongOver() {
+        var delivery = Delivery(patience: 0.5)
+        _ = delivery.arrive(Pressed(text: " "), .question, at: 1)
+        XCTAssertTrue(delivery.answer(1, with: .replace([.init(.backspace, returnAfter: 0.24)], pace: 0, thenEvent: true), at: 1))
+        XCTAssertEqual(delivery.steps(at: 1).count, 2)
+        XCTAssertEqual(delivery.arrive(Pressed(text: "a"), .press, at: 1.2).count, 2)
+        _ = delivery.arrive(Pressed(text: "return"), .returnKey, at: 1.25)
+        XCTAssertTrue(delivery.answer(2, with: .pass, at: 1.25))
+        XCTAssertEqual(delivery.steps(at: 1.25).count, 1, "a letter typed by hand is no part of the fix")
+        XCTAssertEqual(delivery.secondsToNextStep(at: 1.25), nil)
+    }
+
     // MARK: A key is held down
 
     /// Backspace is held down behind a long corrected word in a terminal, with a key repeat faster

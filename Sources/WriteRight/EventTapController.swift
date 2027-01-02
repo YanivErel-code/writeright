@@ -347,6 +347,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         frontmostBundleId = app.bundleIdentifier ?? ""
         frontmostAppName = app.localizedName ?? "App"
         buffer.startSomewhere(appBundleId: frontmostBundleId)
+        replacer.terminal.forget()
         lastAutoCorrection = nil
         giveUpCheck()
         floatingPill.hideAll()
@@ -396,6 +397,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             return
         }
         buffer.startSomewhere(appBundleId: activeBundleId)
+        replacer.terminal.forget()
         lastAutoCorrection = nil
         giveUpCheck()
         floatingPill.hideAll()
@@ -430,6 +432,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
         if buffer.appBundleId != activeBundleId {
             buffer.startSomewhere(appBundleId: activeBundleId)
+            replacer.terminal.forget()
             frontmostBundleId = activeBundleId
             frontmostAppName = NSWorkspace.shared.frontmostApplication?.localizedName ?? "App"
         }
@@ -441,6 +444,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let hasAlt = flags.contains(.maskAlternate)
         let hasShift = flags.contains(.maskShift)
         learner.noteKeyDown(event, buffer: buffer, plainLayout: inputSource.isPlainKeyboardLayout)
+
+        if mayAct && buffer.isTerminalApp { replacer.terminal.look(in: buffer.appBundleId) }
 
         // Nothing of WriteRight lies over the text while it changes, and the card stays shut for
         // a moment after any key.
@@ -480,6 +485,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
         // Command or Control shortcuts alter editor/terminal state -> reset buffer & inspect after
         if hasCmd || hasCtrl {
+            // One that may go to another tab: with Command, and Control-Tab.
+            if hasCmd || keyCode == 48 { replacer.terminal.forget() }
             if buffer.isTerminalApp {
                 // Ctrl+C and Ctrl+U leave an empty prompt. Any other shortcut (history search, paste,
                 // word kills, completion) leaves a line this app has not seen in full.
