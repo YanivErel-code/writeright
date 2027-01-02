@@ -80,7 +80,7 @@ public final class WordLearner {
         fixer: () -> (oldLength: Int, original: String, replacement: String)?
     ) -> (oldLength: Int, original: String, replacement: String)? {
         corrector.debugWord?.reads(text)
-        if leavesAsPutBack(text, buffer: buffer, now: now) { return nil }
+        if leavesAsPutBack(text, buffer: buffer, now: now) || memory.isLeftInTheSentence(atTheEndOf: text) { return nil }
         guard let span = fixer(), allowsFix(span, computedFrom: text, buffer: buffer, now: now) else { return nil }
         return span
     }
@@ -93,7 +93,9 @@ public final class WordLearner {
         now: Date,
         fixer: () -> (oldLength: Int, original: String, replacement: String)?
     ) -> (oldLength: Int, original: String, replacement: String)? {
-        earlier(by: typedSince) { decide(on: text, buffer: buffer, now: now, fixer: fixer) }
+        earlier(by: typedSince) {
+            decide(on: text, buffer: buffer, now: now) { memory.cameBack(atTheEndOf: text, in: buffer.appBundleId) ? nil : fixer() }
+        }
     }
 
     /// Runs `decide` for the line as it was `typedSince` characters ago. A line that could not be compared with the screen is the same
@@ -123,7 +125,7 @@ public final class WordLearner {
         memory.wordInFrontChanged(fix, in: text, buffer: buffer)
     }
 
-    /// Whether `word` was changed behind `front` before and stands there again as it was typed: what goes in by itself leaves it so.
+    /// Whether `word` is to stay behind `front` as it was typed: see `RejectionMemory.cameBack`.
     public func cameBack(_ word: String, after front: String, in app: String) -> Bool {
         memory.cameBack(word, after: front, in: app)
     }
@@ -236,8 +238,9 @@ public final class WordLearner {
         storePendingRejections()
     }
 
-    public func forgetRecent() {
-        memory.forgetRecent()
+    /// - Parameter butNotWhatWasPutBack: see `RejectionMemory.forgetRecent`.
+    public func forgetRecent(butNotWhatWasPutBack: Bool = false) {
+        memory.forgetRecent(butNotWhatWasPutBack: butNotWhatWasPutBack)
         lineFixedByReturn = nil
         corrector.forgetUnknownWords()
     }

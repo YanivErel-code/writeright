@@ -32,13 +32,66 @@ public struct SureFixes: Equatable, Sendable {
         return piece.changes.allSatisfy { change in
             if change.changeClass == .capital { return true }
             guard let kind = change.changeClass, let limits = isSlipped ? slippedSpace ?? limits[kind] : limits[kind], let sure = change.confidence,
-                  lettersSayIt || !Self.turnsTheMeaning(change)
+                  isSlipped || !Self.addsOrRemovesAWord(change), lettersSayIt || !Self.turnsTheMeaning(change)
             else { return false }
-            switch moment {
-            case .beforeReturn: return sure >= limits.beforeReturn
-            case .betweenWords: return sure >= (piece.wordsBehind == 0 ? limits.atOnce : piece.wordsBehind == 1 ? limits.oneBehind : limits.later)
+            let isSure = switch moment {
+            case .beforeReturn: sure >= limits.beforeReturn
+            case .betweenWords: sure >= (piece.wordsBehind == 0 ? limits.atOnce : piece.wordsBehind == 1 ? limits.oneBehind : limits.later)
             }
+            // (last, because it asks the dictionary)
+            return isSure && (isSlipped || !Self.mayTakeAName(change))
         }
+    }
+
+    private static func words(_ text: String) -> [String] {
+        text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").split(separator: " ").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ".,!?;:")) }
+    }
+
+    /// "can" -> "can I". Only a word written as two, two written as one, and an apostrophe leave the words what they are.
+    static func addsOrRemovesAWord(_ change: GrammarGuard.Change) -> Bool {
+        guard let kind = change.changeClass, ![.joined, .split, .apostrophe].contains(kind) else { return false }
+        return words(change.from).count != words(change.to).count
+    }
+
+    /// "i told lou it is late" -> "I told you it is late", and the message speaks of somebody else. A name typed small is never taken for a word
+    /// that says who, how many, which way or no, however sure the model is: the sentence reads as well with that as with the name. Names are
+    /// what the dictionary has with a capital only, and what our lists know. No list has all of them, so a word that nobody knows has to be a
+    /// clear slip of the new one as well ("yuo", "mw"), and so has a word that says nothing of the kind, for one that says who ("per" -> "her").
+    static func mayTakeAName(_ change: GrammarGuard.Change) -> Bool {
+        let data = GrammarGuardData.self, lexicon = Lexicon.shared
+        let typed = words(change.from), meant = words(change.to)
+        let comingIn = meant.filter { !typed.contains($0) && GrammarGuard.turnsTheMeaning($0) }
+        guard !comingIn.isEmpty else { return false }
+        return typed.contains { word in
+            // (One letter is no name. And "ive" is "I've", whoever is called that)
+            guard word.count > 1, !meant.contains(word), data.contractionsWithoutApostrophe[word] != meant.joined(separator: " ") else { return false }
+            if isAName(word) { return true }
+            // The same letters: "iwant" -> "I want"
+            if typed.joined() == meant.joined() || comingIn.contains(where: { isAClearSlip(word, of: $0) }) { return false }
+            return !lexicon.isKnown(word) || !GrammarGuard.turnsTheMeaning(word) && comingIn.contains { data.whoItIs[String($0.prefix { $0 != "'" })] != nil }
+        }
+    }
+
+    /// The same for one word that no dictionary knows, when it was finished or a word or two later: "i told kyu" is not "I told you". Only for
+    /// a word that says who, and a letter too many is a slip there as well ("youe"), and in a longer word
+    /// the key next to its first letter ("rhey").
+    static func mayBeSomebody(_ typed: String, insteadOf meant: String) -> Bool {
+        let typed = typed.lowercased(), meant = meant.lowercased()
+        guard GrammarGuardData.whoItIs[String(meant.prefix { $0 != "'" })] != nil, typed.filter({ $0 != "'" }) != meant.filter({ $0 != "'" }) else { return false }
+        let isASlip = Slip.cost(typed: typed, meant: meant) <= (typed.count > 3 ? Slip.neighbourKey + Slip.firstLetter : Slip.tooMany)
+        return isAName(typed) || !isASlip && !isAClearSlip(typed, of: meant)
+    }
+
+    private static func isAName(_ word: String) -> Bool {
+        let owner = word.hasSuffix("'s") ? String(word.dropLast(2)) : word
+        return GrammarGuardData.givenNamesThatAreWords.contains(owner) || GrammarGuardData.moreGivenNames.contains(owner) || CompanyNames.isUnlikeAnyWord(owner)
+            || owner.count > 2 && !Lexicon.shared.isKnown(owner) && Lexicon.shared.inDictionary(GrammarGuard.capitalisingFirstLetter(owner))
+    }
+
+    /// Letters swapped, doubled or left out, and a key next to the right one. Not a letter too many, nor another one from elsewhere.
+    private static func isAClearSlip(_ typed: String, of meant: String) -> Bool {
+        Slip.cost(typed: typed, meant: meant) <= Slip.neighbourKey
+            || typed.count == meant.count && typed.sorted() == meant.sorted() && FastTypoCorrector.damerauLevenshteinDistance(typed, meant) == 1
     }
 
     /// Yes for no, somebody else, another number, where what was typed is a word people use: then the person decides, however sure the model
@@ -46,7 +99,6 @@ public struct SureFixes: Equatable, Sendable {
     /// dictionary alone does not make it one: it knows "sot" as well.
     static func turnsTheMeaning(_ change: GrammarGuard.Change) -> Bool {
         let data = GrammarGuardData.self
-        func words(_ text: String) -> [String] { text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").split(separator: " ").map(String.init) }
         let typed = words(change.from), meant = words(change.to)
         guard typed.isEmpty || typed.contains(where: { WordLists.shared.isInUse($0) || GrammarGuard.saysNo($0) }) else { return false }
         if typed.contains(where: GrammarGuard.saysNo) != meant.contains(where: GrammarGuard.saysNo) { return true }
@@ -70,8 +122,12 @@ public struct SureFixes: Equatable, Sendable {
     // too many ways.
     //
     // Fitted on 5,645 lines (the larger model: 4,280) people typed to chat assistants. On 2,097 others, 899 and 914 of them right as typed:
-    // the smaller one 96 right and 4 wrong, no right line changed; the larger one 166 and 3, and 1. (Added and removed words met the bar where
-    // the smaller one was fitted, and on the others, 24 to 3, they did not: they were taken out only then, so the 96 and 4 are a little kind.)
+    // the smaller one 91 right and 2 wrong, no right line changed; the larger one 164 and 3, and 1. (Added and removed words met the bar where
+    // the smaller one was fitted, and on the others, 24 to 3, they did not: they were taken out only then, so these figures are a little kind.)
+    //
+    // Slipped spaces are rare there, so 720 lines got one put into them, 360 to fit on and 360 others. The smaller one: 59 right and 1 wrong,
+    // and 63 and 0. Down to 0.85 only right ones come in and no right line of all is changed; the next wrong one is at 0.75.
+    // The larger one: 63 and 0, and 58 and 1. Lower, where a letter is wrong as well, it does not meet the bar on the others.
 
     static let compactReader = SureFixes(limits: [
         .unknownToKnown: Limits(never, 0.9979, 0.997, beforeReturn: 0.9979),
@@ -79,7 +135,7 @@ public struct SureFixes: Equatable, Sendable {
         .joined: Limits(never, 0.9979, 0.997, beforeReturn: 0.9979),
         .split: Limits(never, 0.9979, 0.997, beforeReturn: 0.9979),
         .meaningTurner: Limits(never, 0.9965, 0.995, beforeReturn: 0.9965),
-    ], slippedSpace: Limits(never, 0.9, 0.9, beforeReturn: 0.93))
+    ], slippedSpace: Limits(never, 0.85, 0.85, beforeReturn: 0.8725))
 
     static let largeReader = SureFixes(limits: [
         .unknownToKnown: Limits(never, 0.993, 0.99, beforeReturn: 0.993),

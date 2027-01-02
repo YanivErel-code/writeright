@@ -4,33 +4,35 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 ## 1.3.9
 
-**What is certain in a sentence is put right by itself.** "the key it not in the box" becomes "the key is not in the box" while you type on, or when you press Return, before the message is sent. Until now it was only offered, and you had to click on it or press `⌥Tab`.
+**More is put right without a key to press.** Of 2,400 lines people really typed, 739 have a mistake in them. 310 of those now come out right by themselves, and 235 did in 1.3.8. In a terminal it is 302, and was 205. Of the 1,661 lines without a mistake, 19 are changed, and 17 were (in a terminal 17, and 13 were).
 
-- **Only what the model is certain of.** That is the smaller part; the rest stays an offer with a red underline, as before. A "not" that would come or go, a number and a person are never changed by themselves.
+**What is certain in a sentence goes in by itself.** "the key it not in the box" becomes "the key is not in the box" while you type on, or when you press Return, before the message is sent. Until now it was only offered, and you had to click on it or press `⌥Tab`.
+
+- **Only what the model is certain of.** That is the smaller part. Most grammar stays an offer with a red underline, above all in a short line that is sent at once: "we drove to fast" stays, and "we drove to fast on the way home" is put right. Never changed by themselves are a number, a person, and a "not" that would come or go. No word is added or left out, and what may be a name typed small stays.
+- **A space in the wrong place** is what it is surest of: "the lights ar eon", "the lamp doe snot work".
 - **`⌫` right after it puts your words back,** and there they stay.
-- In 2,097 lines people really typed, 96 of these changes are right and 4 are wrong, and none of the 899 lines without a mistake was changed (with the larger model 166 and 3, and one of 914).
-- The switch is **Settings → Fix grammar as I type**, and it is on at first. The model is now asked after every word, which takes a little more of a battery. Return waits for its answer, 0.15 seconds at most.
+- The switch is **Settings → Fix grammar as I type**, and it is on at first. The model is asked after every word now, which takes a little more of a battery. Return waits for its answer, 0.15 seconds at most.
 
-**A word it was not sure about gets a second look** when the next word or two are there: "we met the compnies there" stayed as it was, and now becomes "we met the companies there". In 2,400 lines this puts 54 more words right, and 2 wrong.
+**A word it was not sure about gets a second look** when the next word or two are there: "we met the compnies there" stayed, and now becomes "we met the companies there".
 
 **In a terminal:**
 
-- **Corrections are there at once** in zsh, bash, fish, vim and nano, and in the current versions of `claude`, `codex` and `gemini`: WriteRight no longer pauses after each of its keys there. Other programs, and everything over `ssh`, keep the pause, because some lose keys without it.
+- **Corrections are there at once** in zsh, bash, fish, vim and nano, and in the current versions of `claude`, `codex` and `gemini`: WriteRight no longer pauses after each of its keys there. Other programs, `codex` from npm, and everything over `ssh` keep the pause, because some programs lose keys without it.
 - **A word is corrected in front of a mark too:** "did we do this befroe?"
-- **Suggestions show up where you type:** the wrong words are underlined, and the badge stands beside your line and no longer in the corner of the window. To find your line, WriteRight reads the text the terminal shows. A terminal that does not say where its letters are keeps the badge in the corner.
+- **Suggestions show up where you type.** The wrong words are underlined, and the badge stands beside your line and no longer in the corner of the window. To find your line, WriteRight reads the text the terminal shows. A terminal that does not say where its letters are keeps the badge in the corner.
 
 **In Messages, and other apps that were made for the iPad:**
 
 - **Return waits until a correction is in the message.** It could cut the message in two: "on my way ho" was sent, and "me" stood in the next one.
-- **A suggestion leaves the rest of the message alone.** Mentions, links and pictures in it stay what they are.
+- **A suggestion leaves the rest of the message alone:** mentions, links and pictures in it stay what they are.
 - The first word gets its capital when WriteRight corrects it.
 
 **In short messages:**
 
-- **The first word is corrected although it has a capital:** "Openning this now" becomes "Opening this now". Names stay as you type them.
+- **The first word is corrected although it has a capital:** "Openning this now" becomes "Opening this now". A name can stand there too: of 1,200 made-up lines that begin with one, 2 were changed.
 - **Lines of one to four words get suggestions:** "tommorow", "see you than", "gg everyoen".
 
-**A debug log, for finding out why.** Was a word fixed wrongly, or left? Switch on **Settings → Troubleshooting → Debug log** and type it again: the log says what WriteRight looked at, what the model answered and why it did what it did. It is off unless you switch it on, and switches itself off after seven days. It writes what you type to a file on your Mac and sends it nowhere; nothing from a password field, a hidden prompt or a paused app gets into it.
+**A debug log, for finding out why.** Was a word fixed wrongly, or left? Switch on **Settings → Troubleshooting → Debug log** and type it again: the log says what WriteRight looked at, what the model answered, and why it did what it did. It is off unless you switch it on, and switches itself off after seven days. It writes what you type to a file on your Mac and sends it nowhere. It leaves out password fields, paused apps, and what a terminal does not show.
 
 **Smaller things.** "he left his keys I the kitchen" becomes "in the kitchen" and no longer "In the kitchen". The underlines and the badge are gone at once with your next key, and do not fade out any more.
 

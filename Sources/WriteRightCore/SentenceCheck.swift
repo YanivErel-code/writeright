@@ -154,9 +154,22 @@ public final class SentenceCheck {
     private var task: Task<Void, Never>?
     /// How long the last look ahead took, in whatever field. In another one the first look finds out.
     private var lookAheadTook: TimeInterval = 0
+    /// The same for a look at the end of a word (`SentenceByItself`), since the last one of a check.
+    private var lookAtAWordTook: TimeInterval = 0
 
     public init(clock: Clock = .system) {
         self.clock = clock
+    }
+
+    /// The app was slow to hand its text over the last time.
+    var readingIsSlow: Bool { max(lookAheadTook, lookAtAWordTook) > Self.longestLookAhead }
+
+    /// Reads the field at the end of a word, and remembers how long that took. After a slow one the next look of a check finds out whether
+    /// it still is.
+    func lookAtAWord<Found>(_ read: () -> Found) -> Found {
+        let began = clock.now()
+        defer { lookAtAWordTook = clock.now() - began }
+        return read()
     }
 
     /// Nothing of the check that is under way is shown any more, and its request is cancelled.
@@ -184,11 +197,16 @@ public final class SentenceCheck {
         let (read, ask, show, showNothing) = DebugCheck.watching(debug, read, ask, show, showNothing)
         earlier?.cancel()
         let start = clock.now()
-        let pace = lookAheadTook > Self.longestLookAhead ? pace.lookingLate : pace
+        let pace = readingIsSlow ? pace.lookingLate : pace
         let timedRead: @MainActor (Bool) -> Look<Reading> = { [weak self, clock] toShow in
             let began = clock.now()
             // To show something, more is read: that says nothing about a look ahead.
-            defer { if !toShow { self?.lookAheadTook = clock.now() - began } }
+            defer {
+                if !toShow {
+                    self?.lookAheadTook = clock.now() - began
+                    self?.lookAtAWordTook = 0
+                }
+            }
             return read(toShow)
         }
         task = Task { @MainActor [clock] in

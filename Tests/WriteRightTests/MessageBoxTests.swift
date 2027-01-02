@@ -343,10 +343,12 @@ final class MessageBoxTests: XCTestCase {
         let app = try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift")
         func part(_ from: String, _ to: String) throws -> String { try XCTUnwrap(RepositoryFiles.part(of: app, from: from, to: to)) }
         let key = try part("if keyCode == 36 || keyCode == 76 {", "if keyCode == 48 {")
-        let waits = try XCTUnwrap(key.range(of: "return KeyDecision(answer: .replaceAndHold([], KeyTap.longestHold))")), others = try XCTUnwrap(key.range(of: "fixBeforeReturn(in: activeBundleId)"))
+        let waits = try XCTUnwrap(key.range(of: "return KeyDecision(answer: .replaceAndHold([], KeyTap.longestHoldAtReturn))")), others = try XCTUnwrap(key.range(of: "fixBeforeReturn(in: activeBundleId)"))
         XCTAssertLessThan(waits.lowerBound, others.lowerBound)
         XCTAssertTrue(key.contains("returnIsWaiting = true\n                    Task { @MainActor in\n                        await returnInIPadApp(activeBundleId)\n                        returnIsWaiting = false\n                        keyTap?.release()"))
+        XCTAssertTrue(app.contains("let holdOn = { keyTap.holdOn(for: KeyTap.longestHoldAtReturn) }"), "one look at an app that stands still takes longer than a second")
         XCTAssertTrue(app.contains("guard byItself.hasAFix(limits), buffer.text == asked, !returnIsWaiting, let keyTap else { return }"), "the same for a fix of the sentence that goes in by itself")
+        XCTAssertTrue(app.contains("learner.forgetRecent(butNotWhatWasPutBack: true) // (it has noted a fix that is not made)"), "a word that was put back stays, also when Return could not make another fix")
         XCTAssertTrue(app.contains("keyTap?.setReturnOvertakes(AccessibilityContext.isMadeForIPad(front))"))
         XCTAssertTrue(app.contains("guard !self.returnIsWaiting else { return self.floatingPill.hideAll() }"), "a fix that was asked for before would let Return go in the middle of another")
         let steps = [

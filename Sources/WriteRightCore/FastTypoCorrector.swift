@@ -736,8 +736,8 @@ public final class FastTypoCorrector {
             else { return debugWord?.left(verdict == .gaveUp ? .noAnswer : .nobodyToAsk) }
             chosen = plain
         }
-        // "vnext" is a name and not "next"
-        return Slip.isALetterInFront(of: chosen.lowercased(), typed: lower) ? debugWord?.left(.letterInFront) : chosen
+        // "vnext" is a name and not "next", and "nou" may be somebody and not "you"
+        return Slip.isALetterInFront(of: chosen.lowercased(), typed: lower) || SureFixes.mayBeSomebody(lower, insteadOf: chosen) ? debugWord?.left(.letterInFront) : chosen
     }
 
     /// Which of the words was meant, or, where there is only one, whether that one was: "saskia" and "bulgogi" have only one word

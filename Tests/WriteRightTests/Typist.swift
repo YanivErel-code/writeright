@@ -187,7 +187,14 @@ final class Typist {
         // Only a letter leaves the question about the sentence standing
         if keyCode != 0 || command || control || Self.delimiters.contains(typed ?? "") { openQuestion = nil }
 
-        if keyCode == 53 { return } // Escape is passed through; the last fix is not forgotten
+        if keyCode == 53 { // Escape is passed through; the last fix is not forgotten, but in a terminal
+            if buffer.isTerminalApp, !buffer.text.isEmpty {
+                invalidateTypedText()
+                lastFix = nil
+                lineWasEdited = true
+            }
+            return
+        }
 
         if command || control {
             if buffer.isTerminalApp {
@@ -245,7 +252,6 @@ final class Typist {
                 let toDrop = last.corrected.count + last.delimiter.count
                 if let fix = lastSentenceFix {
                     lastSentenceFix = nil
-                    byItself.noteTakenBack(fix)
                     var before = buffer
                     before.replaceTrailingWord(oldLength: toDrop, with: fix.keys.word, delimiter: fix.keys.behind)
                     learner.noteSentenceUndo(fix, buffer: before, now: now)
@@ -287,7 +293,7 @@ final class Typist {
                 // `EventTapController.correctionCameTooLate`, and then the key is reported once more.
                 nextFixComesTooLate = false
                 debug?.left(.tookTooLong)
-                learner.forgetRecent()
+                learner.forgetRecent(butNotWhatWasPutBack: true)
                 learner.noteKey(key, buffer: buffer, now: now)
                 lastFix = nil
                 buffer.append(typed)
@@ -375,7 +381,7 @@ final class Typist {
         learner.noteSentenceFix(fix, buffer: buffer, now: now)
         tell(fix)
         make(fix.keys, delimiter: delimiter, ofTheSentence: true)
-        byItself.noteMade(fix)
+        byItself.noteMade()
     }
 
     private func tell(_ fix: SentenceByItself.Fix) {

@@ -252,6 +252,18 @@ public struct RejectionMemory {
     private var latestFix: Int?
     /// The number of the last fix of a sentence. All words of one have the same.
     private var sentenceFix: Int?
+    /// What stays as it was typed, whichever fix has something to say to it: one memory for the instant fixer, the second look and the fix
+    /// of the sentence.
+    private struct Kept {
+        let word: String
+        /// The word in front of it, where it is meant only there.
+        var behind: String?
+        /// Where it was typed. Only on that line; nil: everywhere, until WriteRight quits.
+        var app: String?
+    }
+    private var kept: [Kept] = []
+    /// The app whose line the key seen last has ended.
+    private var appOfTheLineJustEnded: String?
     /// The fix whose first following key has not been seen yet.
     private var fixAwaitingFirstKey: Int?
     /// The fix that Delete undid, while the key after it has not been seen yet.
@@ -327,10 +339,12 @@ public struct RejectionMemory {
         mayBeLearned: Bool = true,
         now: Date = Date()
     ) -> Review {
-        review(
+        let review = review(
             original: original, replacement: replacement, text: text, buffer: buffer,
             mayBeLearned: mayBeLearned, aFixIsAboutToBeMade: true, now: now
         )
+        if !review.fixAllowed { keep(original, in: buffer.appBundleId) }
+        return review
     }
 
     /// Asked about every finished word that may need a fix, before anybody has decided which: does
@@ -354,6 +368,7 @@ public struct RejectionMemory {
             original: fix.original, replacement: fix.replacement, text: text, buffer: buffer,
             mayBeLearned: fix.mayBeLearned, aFixIsAboutToBeMade: false, now: now
         )
+        if !review.fixAllowed { keep(fix.original, in: buffer.appBundleId) }
         return review.fixAllowed ? nil : review
     }
 
@@ -563,6 +578,52 @@ public struct RejectionMemory {
     /// with Return nobody takes back.
     public func wordCameBack(atTheEndOf text: String) -> Bool {
         lineJustEnded.contains { text.hasSuffix($0.original) && $0.place == Self.place(after: text.dropLast($0.original.count)) }
+            || appOfTheLineJustEnded.map { cameBack(atTheEndOf: text, in: $0) } ?? false
+    }
+
+    // MARK: - What was put back, for every kind of fix
+
+    /// The person put it back on this line, or typed it again: nothing else changes it there, neither while typing nor at Return.
+    private mutating func keep(_ text: String, in app: String) {
+        keep(SentenceByItself.words(of: text, behind: "").map { Kept(word: $0.word.lowercased(), app: app) })
+    }
+
+    private mutating func keep(_ more: [Kept]) {
+        kept += more
+        if kept.count > 200 { kept.removeFirst(kept.count - 200) }
+    }
+
+    /// The words of a fix of the sentence, each behind the one in front of it.
+    private static func words(of fix: SentenceByItself.Fix, in app: String?) -> [Kept] {
+        let text = fix.front + fix.keys.original
+        return fix.steps.flatMap { step in
+            SentenceByItself.words(of: step.word, behind: String(text.dropLast(step.original.count)))
+                .map { Kept(word: $0.word.lowercased(), behind: lastWord(of: $0.front), app: app) }
+        }
+    }
+
+    private static func lastWord(of text: String) -> String { SentenceByItself.words(of: text, behind: "").last?.word.lowercased() ?? "" }
+
+    /// Whether `word` is to stay as it was typed behind `front`: it was put back on this line, whichever fix had changed it, or it was changed
+    /// in this place before. Where it stands there as it was typed, the person has typed it again. (Not if the words in front were typed
+    /// again too, as in `review`.)
+    func cameBack(_ word: String, after front: String, in app: String) -> Bool {
+        let small = word.lowercased(), behind = Self.lastWord(of: front)
+        return kept.contains { $0.word == small && ($0.behind ?? behind) == behind && ($0.app ?? app) == app }
+            || (fixes + lineJustEnded).contains {
+                $0.app == app && $0.original == word && !$0.frontDeleted && $0.place == Self.place(after: front)
+            }
+    }
+
+    /// The same for the last word of `text`.
+    func cameBack(atTheEndOf text: String, in app: String) -> Bool {
+        SentenceByItself.lastWord(of: text).map { cameBack($0.word, after: $0.front, in: app) } ?? false
+    }
+
+    /// Whether Delete took a fix of the sentence back from the last word of `text`, behind the same word, since WriteRight started.
+    func isLeftInTheSentence(atTheEndOf text: String) -> Bool {
+        guard let last = SentenceByItself.lastWord(of: text) else { return false }
+        return kept.contains { $0.app == nil && $0.word == last.word.lowercased() && $0.behind == Self.lastWord(of: last.front) }
     }
 
     // MARK: - Delete put the typed word back
@@ -576,6 +637,7 @@ public struct RejectionMemory {
         now: Date = Date()
     ) {
         forgetOld(now: now)
+        keep(original, in: buffer.appBundleId)
         guard let id = latestFix,
               let index = fixes.firstIndex(where: { $0.id == id }),
               fixes[index].original == original,
@@ -606,19 +668,12 @@ public struct RejectionMemory {
 
     // MARK: - A fix of the sentence that goes in by itself (`SentenceByItself`)
 
-    /// Whether `word` was changed behind `front` before, by whichever fix. Where it stands there as it was typed, the person has put it back
-    /// or typed it again. (Not if the words in front were typed again too, as in `review`.)
-    func cameBack(_ word: String, after front: String, in app: String) -> Bool {
-        (fixes + lineJustEnded).contains {
-            $0.app == app && $0.original == word && !$0.frontDeleted && $0.place == Self.place(after: front)
-        }
-    }
-
     /// The fix is about to be made. Its words are remembered like that of an instant fix: typed again there, they are left alone by the instant
     /// fixer and the second look too. It teaches nothing: they may be words everybody uses. And the places of the words behind it go along.
     /// - Parameter buffer: as it is before the fix.
     mutating func noteSentenceFix(_ fix: SentenceByItself.Fix, buffer: KeystrokeBuffer, now: Date) {
         forgetOld(now: now)
+        keep(Self.words(of: fix, in: buffer.appBundleId))
         guard buffer.text.hasSuffix(fix.keys.original) else { return }
         nextID += 1
         var text = fix.front + fix.keys.original, typed = buffer
@@ -631,10 +686,12 @@ public struct RejectionMemory {
         sentenceFix = nextID
     }
 
-    /// Delete took it back right away: everything stands where it stood.
+    /// Delete took it back right away: everything stands where it stood, and stays so.
     /// - Parameter buffer: as it was before the fix.
     mutating func noteSentenceUndo(_ fix: SentenceByItself.Fix, buffer: KeystrokeBuffer, now: Date) {
         forgetOld(now: now)
+        keep(Self.words(of: fix, in: nil))
+        for step in fix.steps { keep(step.word, in: buffer.appBundleId) }
         guard let id = sentenceFix else { return }
         sentenceFix = nil
         wordInFrontCameBack(from: id)
@@ -668,6 +725,10 @@ public struct RejectionMemory {
         var outcome: Outcome?
         lastKeyWasPlainDelete = key == .backspace
         lineJustEnded = []
+        if let ended = appOfTheLineJustEnded {
+            kept.removeAll { $0.app == ended }
+            appOfTheLineJustEnded = nil
+        }
         if key != .wordDelete {
             wordDeleteChain = nil
         }
@@ -729,6 +790,7 @@ public struct RejectionMemory {
             outcome = noteLineEnd(in: buffer, putBackFix: putBackFix, now: now)
             // A new line, or a message that was sent: whatever is typed next stands somewhere else.
             lineJustEnded = fixes.filter { $0.app == app }
+            appOfTheLineJustEnded = app
             fixes.removeAll { $0.app == app }
         case .space, .wordCharacter, .joiningMark, .other:
             break
@@ -946,7 +1008,9 @@ public struct RejectionMemory {
 
     /// Secure keyboard entry has started: forget every recent fix. The counts of rejections stay;
     /// they hold words that were rejected in ordinary text fields before.
-    public mutating func forgetRecent() {
+    /// - Parameter butNotWhatWasPutBack: it was only a fix that was not made after all. What the person put back on this line stays so.
+    public mutating func forgetRecent(butNotWhatWasPutBack: Bool = false) {
+        if !butNotWhatWasPutBack { kept.removeAll { $0.app != nil } }
         fixes.removeAll()
         lineJustEnded = []
         latestFix = nil

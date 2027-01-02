@@ -26,7 +26,8 @@ func pieces(of text: String) async -> [[String: Any]] {
         [
             "place": piece.place.lowerBound, "end": piece.place.upperBound, "typed": piece.typed, "meant": piece.meant, "behind": piece.wordsBehind,
             "slipped": piece.isASlippedSpace,
-            "turns": !(piece.isASlippedSpace && piece.hasTheSameLetters) && piece.changes.contains(where: SureFixes.turnsTheMeaning),
+            "turns": !(piece.isASlippedSpace && piece.hasTheSameLetters) && piece.changes.contains(where: SureFixes.turnsTheMeaning)
+                || !piece.isASlippedSpace && piece.changes.contains { SureFixes.addsOrRemovesAWord($0) || SureFixes.mayTakeAName($0) },
             "changes": piece.changes.filter { $0.changeClass != .capital }.map { ["kind": $0.changeClass!.rawValue, "sure": $0.confidence ?? 0] as [String: Any] },
         ]
     }

@@ -33,7 +33,6 @@ public final class SentenceByItself {
     /// What goes in, and what to remember of it.
     public struct Fix: Equatable, Sendable {
         public let keys: LiveFix
-        let names: Set<String>
         /// The same, a piece at a time from the front to the back, each made in what the one before it left (`RejectionMemory`).
         public let steps: [LiveFix]
         /// What stands in front of them.
@@ -56,12 +55,9 @@ public final class SentenceByItself {
 
     private var latest: Answer?
     private var question: Task<Void, Never>?
-    /// What was taken back stays as it was typed, until WriteRight is quit.
-    private var takenBack: [String] = []
-    /// What went in on this line. Where it stands again as it was typed, the person has typed it once more.
-    private var putIn: Set<String> = []
-    /// The line that Return changed last. Somebody who sends it once more wants it so.
-    private var lineChangedByReturn: Int?
+    /// The line that Return changed last, as it was typed: after its first word, after its second one, and so on, the whole line last.
+    /// Somebody who types it once more wants it so.
+    private var lineChangedByReturn: [Int] = []
     private var failuresInARow = 0
     private var pausedUntil: DispatchTime?
     /// Told once for each line why a piece of an answer did not go in.
@@ -77,22 +73,28 @@ public final class SentenceByItself {
     // MARK: Asking ahead
 
     /// A word was finished: asks about the sentence, in place of whatever is being asked about. The letters that follow do not stop it.
+    ///
+    /// The field is read for it on the thread that handles the keys. In an app that was slow to hand its text over the last time, nothing is
+    /// read and asked here: that waits for a pause, as the check of the sentence does (`SentenceCheck.longestLookAhead`).
     /// - Parameters:
+    ///   - check: knows how long the field took to read, and is told how long it takes now.
     ///   - read: the sentence, when the text field has taken the key in; nil as long as it has not.
     ///   - answered: the answer is there, and has been remembered.
     @MainActor
     public func wordEnded(
+        beside check: SentenceCheck,
         read: @escaping @MainActor () -> String?,
         ask: @escaping @MainActor (String) async throws -> GrammarCheckResult?,
         answered: @escaping @MainActor () -> Void
     ) {
         giveUp()
+        guard !check.readingIsSlow else { return }
         question = Task { @MainActor [weak self] in
-            var text = read()
-            if text == nil {
+            var text = check.lookAtAWord(read)
+            if text == nil, !check.readingIsSlow {
                 try? await Task.sleep(for: .milliseconds(25), tolerance: .milliseconds(5))
                 guard !Task.isCancelled else { return }
-                text = read()
+                text = check.lookAtAWord(read)
             }
             guard let text, Self.isASentence(text) else { return }
             do {
@@ -123,19 +125,13 @@ public final class SentenceByItself {
 
     /// Whether anything of the last answer is sure enough to go in between two words, wherever it stands. Nobody is asked.
     public func hasAFix(_ limits: SureFixes) -> Bool {
-        latest?.pieces.contains { isWanted($0, limits, at: .betweenWords) } ?? false
+        latest?.pieces.contains { limits.allow($0, at: .betweenWords) } ?? false
     }
 
     /// The answer is there: says of what the model is not certain.
     public func tellsWhatStays(_ limits: SureFixes) {
         leaves((latest?.pieces ?? []).filter { $0.wordsBehind > 0 && !limits.allow($0, at: .betweenWords) }, .unsure)
     }
-
-    private func isWanted(_ piece: SentencePiece, _ limits: SureFixes, at moment: Moment) -> Bool {
-        limits.allow(piece, at: moment) && !wasPutBack(piece)
-    }
-
-    private func wasPutBack(_ piece: SentencePiece) -> Bool { takenBack.contains(piece.name) || putIn.contains(piece.name) }
 
     // MARK: Asking at Return
 
@@ -147,7 +143,7 @@ public final class SentenceByItself {
         about text: String, before deadline: DispatchTime, debug: () -> DebugCheck? = { nil },
         ask: @escaping @Sendable (String) async throws -> GrammarCheckResult?
     ) {
-        guard latest?.text != text, Self.isASentence(text), DispatchTime.now() + Self.shortestQuestion < deadline else { return }
+        guard latest?.text != text, Self.isASentence(text), Self.endsWithAPlainWord(text), DispatchTime.now() + Self.shortestQuestion < deadline else { return }
         if let pausedUntil, DispatchTime.now() < pausedUntil { return }
         let note = debug()
         defer { note?.returnGoesOn() }
@@ -190,18 +186,19 @@ public final class SentenceByItself {
     ///   - buffer: what was typed. Nothing else is changed.
     ///   - limits: those of the model that gave the answer.
     ///   - pace: how fast the program takes keys.
-    ///   - cameBack: whether a word was changed before behind this text, by whichever fix, and stands there again as it was typed
-    ///     (`WordLearner.cameBack`). Then the person wants it so.
+    ///   - cameBack: whether a word is to stay as it was typed behind this text, because the person put it back or typed it again, whichever
+    ///     fix had changed it (`WordLearner.cameBack`).
     public func fix(
         in text: String, buffer: KeystrokeBuffer, limits: SureFixes, at moment: Moment, pace: KeyPace,
         cameBack: (_ word: String, _ front: String) -> Bool = { _, _ in false }
     ) -> Fix? {
         let line = Self.lastLine(of: text)
-        guard let latest, Self.isASentence(line), moment == .betweenWords || mayChange(line, inTerminal: buffer.isTerminalApp),
+        guard let latest, Self.isASentence(line), !isTypedOnceMore(line, at: moment),
+              moment == .betweenWords || Self.mayChange(line, inTerminal: buffer.isTerminalApp),
               let place = text.range(of: latest.text, options: [.backwards, .literal]),
               text[..<place.lowerBound].last.map(\.isWhitespace) ?? true
         else {
-            if let latest, text.range(of: latest.text, options: [.backwards, .literal]) == nil { leaves(latest.pieces.filter { isWanted($0, limits, at: moment) }, .textChanged) }
+            if let latest, text.range(of: latest.text, options: [.backwards, .literal]) == nil { leaves(latest.pieces.filter { limits.allow($0, at: moment) }, .textChanged) }
             return nil
         }
         let behind = text[place.upperBound...]
@@ -215,7 +212,7 @@ public final class SentenceByItself {
                 return false
             }
             let front = inFront + String(checked[..<piece.place.lowerBound])
-            guard !wasPutBack(piece), !Self.words(of: piece.typed, behind: front).contains(where: { cameBack($0.word, $0.front) }) else {
+            guard !Self.words(of: piece.typed, behind: front).contains(where: { cameBack($0.word, $0.front) }) else {
                 leaves([piece], .putBack)
                 return false
             }
@@ -230,7 +227,7 @@ public final class SentenceByItself {
             )
             if Self.isShortEnough(fix, at: pace, moment), Self.wasTyped(fix, in: buffer) {
                 return Fix(
-                    keys: fix, names: Set(pieces.map(\.name)),
+                    keys: fix,
                     steps: pieces.map { LiveFix(word: $0.typed, meant: $0.meant, behind: String(checked[$0.place.upperBound...]) + behind) },
                     front: inFront + String(checked[..<first.place.lowerBound])
                 )
@@ -241,10 +238,17 @@ public final class SentenceByItself {
         return nil
     }
 
-    /// In front of Return. A line that begins like a command, or holds a flag, a path or a sign of the shell, stays in a terminal however much
-    /// of a sentence there is in it: "git commit -m so the key it here".
-    private func mayChange(_ line: String, inTerminal: Bool) -> Bool {
-        guard Self.fingerprint(line) != lineChangedByReturn else { return false }
+    /// The line that Return changed last is being typed once more, and nothing else so far.
+    private func isTypedOnceMore(_ line: String, at moment: Moment) -> Bool {
+        let now = Self.fingerprint(Self.wordsOfALine(line)[...])
+        return moment == .beforeReturn ? lineChangedByReturn.last == now : lineChangedByReturn.contains(now)
+    }
+
+    /// In front of Return. Its last word has to be a plain one, as for the instant fixer: "fast:wq" was not typed into a text. And a line that
+    /// begins like a command, or holds a flag, a path or a sign of the shell, stays in a terminal however much of a sentence there is in it:
+    /// "git commit -m so the key it here".
+    private static func mayChange(_ line: String, inTerminal: Bool) -> Bool {
+        guard endsWithAPlainWord(line) else { return false }
         guard inTerminal else { return true }
         let first = line.split(whereSeparator: \.isWhitespace).first?.lowercased() ?? ""
         return !KeystrokeBuffer.containsShellSyntax(line)
@@ -274,31 +278,33 @@ public final class SentenceByItself {
 
     static let fewestWords = 3
 
+    /// Letters alone or a number, with or without the marks that close it.
+    static func endsWithAPlainWord(_ text: String) -> Bool {
+        guard let last = text.split(whereSeparator: \.isWhitespace).last else { return false }
+        let word = last.trimmingCharacters(in: CharacterSet(charactersIn: "\"'\u{201C}\u{201D}\u{2018}\u{2019}()[].,!?;:"))
+        return !word.isEmpty && (word.allSatisfy(\.isNumber) || word.allSatisfy { $0.isLetter || "'\u{2019}-".contains($0) })
+    }
+
     // MARK: Remembering
 
     /// It is in the text now.
-    public func noteMade(_ fix: Fix) {
-        putIn.formUnion(fix.names)
-        latest = nil
-    }
-
-    /// Delete took it back.
-    public func noteTakenBack(_ fix: Fix) {
-        takenBack.append(contentsOf: fix.names)
-        if takenBack.count > 200 { takenBack.removeFirst(takenBack.count - 200) }
-    }
+    public func noteMade() { latest = nil }
 
     /// Something was changed right in front of Return. `line`: as it was typed.
-    public func noteChangedByReturn(_ line: String) { lineChangedByReturn = Self.fingerprint(line) }
+    public func noteChangedByReturn(_ line: String) {
+        let words = Self.wordsOfALine(line)
+        lineChangedByReturn = words.indices.map { Self.fingerprint(words[...$0]) }
+    }
 
     /// Return goes on.
     public func lineEnded() {
-        putIn.removeAll()
         told.removeAll()
         forget()
     }
 
-    private static func fingerprint(_ text: String) -> Int { lastLine(of: straightened(text)).trimmingCharacters(in: .whitespaces).lowercased().hashValue }
+    private static func wordsOfALine(_ text: String) -> [String] { lastLine(of: straightened(text)).lowercased().split(whereSeparator: \.isWhitespace).map(String.init) }
+
+    private static func fingerprint(_ words: ArraySlice<String>) -> Int { Array(words).hashValue }
 
     // MARK: Text
 
@@ -326,6 +332,11 @@ public final class SentenceByItself {
         }
     }
 
+    static func lastWord(of text: String) -> (word: String, front: String)? {
+        let start = text.lastIndex(where: \.isWhitespace).map { text.index(after: $0) } ?? text.startIndex
+        return words(of: String(text[start...]), behind: String(text[..<start])).last
+    }
+
     private static func isOfAWord(_ character: Character) -> Bool { character.isLetter || character.isNumber }
 
     /// A space that does not break is a space, as web pages put one at the end of a line.
@@ -335,7 +346,7 @@ public final class SentenceByItself {
 }
 
 extension SentencePiece {
-    /// What is remembered of it: the words, and the one in front of them.
+    /// By which it is known that it was told of already: the words, and the one in front of them.
     var name: String { "\(wordInFront) \(typed)>\(meant)".lowercased() }
 }
 

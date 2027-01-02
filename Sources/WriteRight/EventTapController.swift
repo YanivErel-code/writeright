@@ -397,7 +397,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// The word stays as typed. The learner has noted a fix that was never made, and it is about to
     /// be told of this key a second time: what it remembers of the last minutes is no longer true.
     func correctionCameTooLate() {
-        learner.forgetRecent()
+        learner.forgetRecent(butNotWhatWasPutBack: true)
         noteSkip(.tookTooLong)
     }
 
@@ -500,6 +500,12 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             if floatingPill.isCardPopped {
                 floatingPill.hideCardOnly()
             }
+            // In a terminal it may end the writing (vim: the letters that follow are commands) or empty the line (a chat program)
+            if buffer.isTerminalApp, !buffer.text.isEmpty {
+                invalidateTypedText(in: activeBundleId)
+                lastAutoCorrection = nil
+                lineWasEdited = true
+            }
             return .pass
         }
 
@@ -545,7 +551,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         if keyCode == 36 || keyCode == 76 {
             if mayAct, !buffer.text.isEmpty, AccessibilityContext.isMadeForIPad(NSWorkspace.shared.frontmostApplication) {
                 // There it overtakes the letters in front of it. It waits, with all behind it, until they are in the text.
-                return KeyDecision(answer: .replaceAndHold([], KeyTap.longestHold)) { [self] in
+                return KeyDecision(answer: .replaceAndHold([], KeyTap.longestHoldAtReturn)) { [self] in
                     returnIsWaiting = true
                     Task { @MainActor in
                         await returnInIPadApp(activeBundleId)
@@ -600,7 +606,6 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                     let toDrop = last.correctedWord.count + last.delimiter.count
                     if let fix = last.ofTheSentence {
                         // It stays as it was typed from now on
-                        byItself.noteTakenBack(fix)
                         var before = buffer
                         before.replaceTrailingWord(oldLength: toDrop, with: fix.keys.word, delimiter: fix.keys.behind)
                         learner.noteSentenceUndo(fix, buffer: before)
@@ -748,7 +753,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// on their way, then for those of its own fix.
     private func returnInIPadApp(_ bundleId: String) async {
         guard let keyTap else { return }
-        let holdOn = { keyTap.holdOn() }
+        let holdOn = { keyTap.holdOn(for: KeyTap.longestHoldAtReturn) }
         if let letters = ReturnInIPadApps.letters(typed: buffer.text, behind: keyTap.ownKeysSent) {
             await ReturnInIPadApps.arrival(of: letters, holdOn: holdOn)
         }
@@ -763,7 +768,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 noteIt()
                 await ReturnInIPadApps.arrival(of: letters, holdOn: holdOn)
             } else {
-                learner.forgetRecent() // (it has noted a fix that is not made)
+                learner.forgetRecent(butNotWhatWasPutBack: true) // (it has noted a fix that is not made)
             }
         }
         debug.wordStays()
@@ -1134,6 +1139,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         else { return }
         let justPutBack = learner.wordsJustPutBack(in: buffer)
         byItself.wordEnded(
+            beside: sentenceCheck,
             read: { [weak self] in
                 guard let self, self.isStillTyping(behind: asked, in: bundleId), let front = self.textToFix() else { return nil }
                 // Letters of the next word may be there already
@@ -1179,7 +1185,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         debug.wordStays()
         for step in fix.steps { debug.byItself(step.word, step.meant) }
         noteLiveFix(fix.keys, delimiter: delimiter, in: bundleId, kind: .grammarFix)
-        byItself.noteMade(fix)
+        byItself.noteMade()
     }
 
     private func sentenceFixBetweenWords(in bundleId: String) -> SentenceByItself.Fix? {

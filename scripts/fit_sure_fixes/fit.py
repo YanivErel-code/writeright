@@ -28,7 +28,7 @@ SLIP = "slippedSpace"
 LEFT_OUT = {"wordsMore"}
 GROUP = {kind: group for group, kinds in GROUPS.items() for kind in kinds} | {SLIP: SLIP}
 SHARE = {"atOnce": 0, "oneBehind": .7, "later": 1, "beforeReturn": .7}
-SHARE_OF_A_SLIP = {"atOnce": 0, "oneBehind": 1, "later": 1, "beforeReturn": .7}
+SHARE_OF_A_SLIP = {"atOnce": 0, "oneBehind": 1, "later": 1, "beforeReturn": .85}
 UNSURE = [0, .0005, .001, .002, .003, .005, .0075, .01, .015, .02, .03, .05]
 UNSURE_OF_A_SLIP = UNSURE + [.075, .1, .15, .2, .3]
 WEIGHT, MARGIN, FURTHEST_BACK = 20, 1.5, 40
@@ -66,7 +66,7 @@ def load(path, right=frozenset()):
             for p in moment["pieces"]:
                 at, end = moment["start"] + p["place"], moment["start"] + p["end"]
                 same = next((i for i, (x, y) in enumerate(zip(p["typed"], p["meant"])) if x != y), min(len(p["typed"]), len(p["meant"])))
-                # Turned round, too far back, or mended in the meantime
+                # Turned round, a word more or less, perhaps a name, too far back, or mended in the meantime
                 if p["turns"] or not p["changes"] or p["end"] - p["place"] - same + moment["length"] - p["end"] > FURTHEST_BACK or typed[at:end] != p["typed"]:
                     continue
                 was, now = words(typed), words(typed[:at] + p["meant"] + typed[end:])

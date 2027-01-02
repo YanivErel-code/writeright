@@ -428,6 +428,8 @@ extension FastTypoCorrector {
               }),
               // "vnext" is a name and not "next". Here "eshop" is one too: where the finger clearly hit two keys, the word was put right at its end
               !Slip.isALetterInFront(of: word, typed: typed, twoKeysAtOnce: false),
+              // "kyu" may be somebody, and not "you"
+              !SureFixes.mayBeSomebody(typed, insteadOf: word),
               // Nobody is told a politer word for the one that is as near
               !UnofferedWords.oneEditFrom(typed).contains(where: { $0 != word && cost($0) <= cost(word) })
         else { return nil }

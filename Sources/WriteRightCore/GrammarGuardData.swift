@@ -896,6 +896,32 @@ enum GrammarGuardData {
         "sandy", "rusty", "skip", "bob", "josh", "victor", "patience", "charity", "chance",
     ]
 
+    /// More of them, as macOS takes many names in small letters for words, and some that are too short to ask it about (it takes "Ot" and "Wa"
+    /// for names too). Only for what goes in without being asked (`SureFixes.mayTakeAName`): one that is missing here costs more than one too many.
+    static let moreGivenNames: Set<String> = [
+        "abe", "ace", "al", "alan", "alex", "alf", "ali", "amy", "ana", "andy", "ann", "anna", "anne", "barney", "bart", "bea", "becky", "bella",
+        "ben", "benny", "bert", "bess", "beth", "betsy", "betty", "billie", "billy", "bo", "bobby", "brad", "brandy", "bret", "brett", "bruce",
+        "bruno", "bryan", "bud", "carl", "cary", "casey", "cat", "cath", "chad", "chip", "chuck", "clara", "clark", "clay", "clem", "connie",
+        "cora", "curt", "cy", "dan", "dana", "danny", "dave", "deb", "del", "dick", "di", "dirk", "dolly", "donna", "donnie", "dora", "dot", "doug",
+        "duke", "dustin", "ed", "eddie", "eddy", "elle", "ella", "ellie", "emma", "erin", "ethan", "eva", "fay", "flo", "fran", "fred", "gail",
+        "gale", "gary", "gill", "ginny", "gladys", "glenn", "graham", "grant", "greg", "gus", "hal", "hank", "harry", "hattie", "hazel", "heather",
+        "hector", "henry", "hugh", "hugo", "hunter", "hu", "ian", "ida", "ike", "ira", "jackie", "jake", "jan", "jane", "jared", "jay", "jean", "jeff",
+        "jen", "jenny", "jerry", "jess", "jessie", "jill", "jim", "jimmy", "jo", "jock", "joe", "joel", "joey", "john", "johnny", "jon", "jordan",
+        "jose", "juan", "judy", "jules", "julie", "jun", "kate", "kay", "ken", "kim", "kirk", "kit", "kitty", "kurt", "kyle", "lana", "lars",
+        "laura", "laurel", "lea", "lee", "len", "lena", "leo", "les", "lewis", "lex", "li", "lia", "liam", "lisa", "liz", "liza", "lola", "lou", "louie",
+        "louis", "lucy", "luke", "lyle", "lynn", "mac", "maggie", "mandy", "manny", "mara", "marge", "maria", "marie", "martin", "mary", "mat",
+        "matt", "maud", "max", "maya", "meg", "mel", "merry", "mia", "mick", "mike", "milo", "mimi", "mitch", "mo", "moe", "molly", "monty", "morris",
+        "moses", "murray", "nan", "nancy", "nat", "nate", "ned", "nell", "neville", "nikki", "nina", "noel", "nora", "norma", "ole", "otto",
+        "owen", "paddy", "pam", "patsy", "patty", "paul", "peg", "peggy", "per", "percy", "perry", "peter", "phil", "phill", "pip", "polly",
+        "raj", "ralph", "ram", "ramona", "randy", "rex", "rick", "ricky", "rita", "robbie", "robin", "rod", "roger", "roman", "ron",
+        "rory", "ross", "roxy", "roy", "russ", "ruth", "sal", "sally", "sam", "sara", "saul", "scott", "sean", "seth", "shaw", "shay", "sheila",
+        "shelly", "sherry", "sid", "skye", "sonny", "stan", "stella", "stew", "stu", "suzy", "tad", "tai", "tam", "tamar", "tammy", "tania",
+        "tanya", "tara", "ted", "terry", "tess", "thad", "theo", "tim", "timmy", "tina", "toby", "todd", "tom", "tommy", "toni", "tony", "tor",
+        "tori", "tracy", "travis", "trent", "trevor", "trey", "tricia", "troy", "ty", "tyler", "uri", "urs", "val", "van", "vance", "vera", "vi", "vic",
+        "vicky", "vince", "vivian", "walt", "wanda", "warren", "wendy", "wes", "willie", "willow", "wilma", "win", "winnie", "woody", "yu",
+        "zach", "zoe",
+    ]
+
     /// Abbreviations that are written in capitals in a sentence. Only these are put into
     /// capitals; a command or a short name typed small ("npm", "ssh", "tsc") stays as typed.
     static let abbreviationsInCapitals: Set<String> = [

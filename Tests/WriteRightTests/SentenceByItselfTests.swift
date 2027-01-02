@@ -121,6 +121,88 @@ final class SentenceByItselfTests: XCTestCase {
         XCTAssertEqual(typist.fixes, [])
     }
 
+    private func change(_ from: String, _ to: String, _ kind: GrammarGuard.ChangeClass = .meaningTurner) -> GrammarGuard.Change {
+        GrammarGuard.Change(from: from, to: to, kept: true, reason: .nearWord, changeClass: kind, confidence: 1)
+    }
+
+    /// The model was 0.9999 sure of most of the first ones.
+    ///
+    /// Fails without: each condition of `SureFixes.mayTakeAName`, and the question to it.
+    func testANameTypedSmallIsNeverAWordForSomebody() throws {
+        for (from, to) in [
+            ("lou", "you"), ("herb", "her"), ("trey", "them"), ("al", "all"), ("per", "her"), ("kee", "me"), ("kyu", "you"), ("nou", "you"), ("yu", "you"), ("mo", "me"), ("urs", "us"),
+            ("tam", "them"), ("dan", "can"), ("tom", "to"), ("les", "less"), ("marta", "most"), ("lou's", "your"), ("hervk", "her"), ("will", "you'll"), ("way", "they"), ("oin", "in"),
+        ] {
+            XCTAssertTrue(SureFixes.mayTakeAName(change(from, to)), "\(from) > \(to)")
+        }
+        for (from, to) in [
+            ("yuo", "you"), ("hre", "her"), ("thier", "their"), ("thm", "them"), ("mw", "me"), ("ny", "my"), ("yo", "you"), ("fo", "of"), ("om", "on"), ("si", "is"),
+            ("nto", "not"), ("it", "is"), ("their", "there"), ("youre", "you're"), ("ive", "I've"), ("iwant", "I want"), ("a", "to"), ("lou", "loud"), ("compny", "company"),
+        ] {
+            XCTAssertFalse(SureFixes.mayTakeAName(change(from, to)), "\(from) > \(to)")
+        }
+        for table in [SureFixes.compactReader, .largeReader] {
+            for (name, word) in [("lou", "you"), ("herb", "her"), ("trey", "them"), ("per", "her")] {
+                let typist = try typist(sure: 0.9999, [name: word])
+                typist.limits = table
+                let line = "So they told \(name) it is not on the list we have "
+                typist.type(line)
+                typist.pressReturn()
+                XCTAssertEqual(typist.lastLine, line)
+            }
+            let typist = try typist(sure: 0.9999, ["al": "all", "yuo": "you"])
+            typist.limits = table
+            typist.type("Can you ask al what yuo want there ")
+            XCTAssertEqual(typist.field, "Can you ask al what you want there ")
+        }
+    }
+
+    /// Nor by the two fixers of a single word, whatever the model makes of it.
+    ///
+    /// Fails without: `SureFixes.mayBeSomebody` in `SecondLook.comingIn` and in `FastTypoCorrector`, and each half of it.
+    func testNorIsOneThatNobodyKnows() {
+        for (typed, meant) in [("kyu", "you"), ("kyu", "me"), ("mwa", "me"), ("kee", "me"), ("hsi", "him"), ("nou", "you"), ("urs", "us")] {
+            XCTAssertTrue(SureFixes.mayBeSomebody(typed, insteadOf: meant), "\(typed) > \(meant)")
+            XCTAssertNil(FastTypoCorrector.comingIn(meant, for: typed), "\(typed) > \(meant)")
+        }
+        for (typed, meant) in [("yuo", "you"), ("youe", "you"), ("rhey", "they"), ("yoiu", "you"), ("mnine", "mine"), ("tehy", "they"), ("thier", "their"), ("hsi", "his"), ("hiim", "him"), ("youre", "you're"), ("nou", "not"), ("kyu", "key")] {
+            XCTAssertFalse(SureFixes.mayBeSomebody(typed, insteadOf: meant), "\(typed) > \(meant)")
+        }
+        let corrector = FastTypoCorrector()
+        for (typed, meant) in [("nou", nil), ("yoj", "you")] as [(String, String?)] {
+            corrector.wordJudge = ScriptedJudge(confirm: { _, _, _ in .sure("you") }) { _, _ in .sure("you") }
+            XCTAssertEqual(corrector.correctWord(typed, inSentence: "so they told \(typed)", personalDictionary: []), meant)
+        }
+    }
+
+    /// Fails without: `SureFixes.addsOrRemovesAWord`, and the kinds that it lets through.
+    func testNoWordComesOrGoes() throws {
+        for (from, to) in [("if", "if I"), ("can", "can I"), ("", "I"), ("the", ""), ("it is", "is")] { XCTAssertTrue(SureFixes.addsOrRemovesAWord(change(from, to)), "\(from) > \(to)") }
+        for (from, to, kind) in [("any thing", "anything", GrammarGuard.ChangeClass.joined), ("upto", "up to", .split), ("its", "it's", .apostrophe), ("it", "is", .meaningTurner)] {
+            XCTAssertFalse(SureFixes.addsOrRemovesAWord(change(from, to, kind)), "\(from) > \(to)")
+        }
+        for (typed, meant, isFixed) in [("if", "if I", false), ("can", "can I", false), ("went home", "went to home", false), ("any thing", "anything", true), ("wa sot", "was not", true)] {
+            let typist = try typist(sure: 0.9999, [typed: meant])
+            typist.type("It looks as \(typed) clicked it again now ")
+            XCTAssertEqual(!typist.fixes.isEmpty, isFixed, "\(typed) > \(meant)")
+        }
+    }
+
+    /// So sure is the smaller model of two words with a slipped space and a wrong letter beside it, at the end of a line.
+    ///
+    /// Fails with: 0.9 and 0.93 for it, as before.
+    func testTheSmallerModelNeedsToBeLessSureOfASlippedSpace() {
+        for (sure, isFixed) in [(0.895, true), (0.84, false)] {
+            let changes = [("wa", "was", GrammarGuard.ChangeClass.otherWord, sure), ("sot", "not", .meaningTurner, 0.9927)].map {
+                GrammarGuard.Change(from: $0.0, to: $0.1, kept: true, reason: .nearWord, changeClass: $0.2, confidence: $0.3)
+            }
+            let piece = SentencePiece(place: 0..<6, typed: "wa sot", meant: "was not", changes: changes, wordsBehind: 1, wordInFront: "lamp")
+            XCTAssertEqual(SureFixes.compactReader.allow(piece, at: .beforeReturn), isFixed, "\(sure)")
+            XCTAssertEqual(SureFixes.compactReader.allow(piece, at: .betweenWords), isFixed, "\(sure)")
+            XCTAssertFalse(SureFixes.largeReader.allow(piece, at: .betweenWords))
+        }
+    }
+
     /// Fails without: each condition of `SentencePiece.isASlippedSpace`, its own limits, and the letters that say "not".
     func testASlippedSpaceIsAKindOfItsOwn() throws {
         func isSlipped(_ typed: String, _ meant: String) -> Bool {
@@ -156,7 +238,7 @@ final class SentenceByItselfTests: XCTestCase {
                 XCTAssertGreaterThan(limits.atOnce, 1)
                 XCTAssertGreaterThanOrEqual(limits.oneBehind, limits.later)
                 XCTAssertGreaterThan(limits.beforeReturn, limits.later)
-                XCTAssertGreaterThanOrEqual(limits.later, 0.9)
+                XCTAssertGreaterThanOrEqual(limits.later, limits == slipped ? 0.85 : 0.9)
             }
             for kind in [GrammarGuard.ChangeClass.wordForm, .wordAdded, .wordRemoved] { XCTAssertNil(table.limits[kind], "\(kind) did not meet the bar") }
             for (sure, isFixed) in [(0.97, true), (0.8, false)] {
@@ -284,6 +366,88 @@ final class SentenceByItselfTests: XCTestCase {
         XCTAssertEqual(typist.lastLine, "So the key it not where", "Return may choose from a list")
     }
 
+    /// Typed more slowly the second time, the answer is there before Return.
+    ///
+    /// Fails without: the beginnings of that line in `noteChangedByReturn`, and each half of `isTypedOnceMore`.
+    func testTheSameLineOnceMoreStays() throws {
+        for app in [chat, terminal] {
+            let typist = try typist(app: app, ["it": "is"])
+            typist.lettersUntilTheAnswer = 100
+            typist.type("So the key it not here")
+            typist.pressReturn(sendsTheMessage: true)
+            XCTAssertEqual(typist.lastLine, "So the key is not here", app)
+            typist.lettersUntilTheAnswer = 0
+            for _ in 0..<2 {
+                typist.type("So the key it not here")
+                typist.pressReturn(sendsTheMessage: true)
+                XCTAssertEqual(typist.lastLine, "So the key it not here", app)
+            }
+            typist.type("So the key it on the hook")
+            typist.pressReturn(sendsTheMessage: true)
+            XCTAssertEqual(typist.lastLine, "So the key is on the hook", "another line that only begins like it")
+            typist.lettersUntilTheAnswer = 100
+            typist.type("So the key it not")
+            typist.pressReturn(sendsTheMessage: true)
+            XCTAssertEqual(typist.lastLine, "So the key is not", "a shorter one")
+        }
+    }
+
+    /// vim takes the letters behind Escape for commands, and a chat program empties its line.
+    ///
+    /// Fails without: what Escape does in a terminal, for the sentence, the second look, the instant fixer and Delete.
+    func testEscapeInATerminalChangesTheLine() throws {
+        for shows in [true, false] {
+            for keys in [":wq", "dd", " teh end ", "x and the key it gone "] {
+                let typist = try typist(app: terminal, ["to": "too", "it": "is"])
+                typist.terminalShowsItsText = shows
+                typist.lettersUntilTheAnswer = 100
+                typist.type("We drove to fast in teh")
+                typist.escape()
+                typist.lettersUntilTheAnswer = 0
+                typist.type(keys)
+                typist.pressReturn()
+                XCTAssertEqual(typist.lastLine, "We drove to fast in teh" + keys, "\(shows)")
+            }
+            // Delete behind it is a command as well
+            let typist = try typist(app: terminal, ["it": "is"])
+            typist.terminalShowsItsText = shows
+            typist.type("So the key it ")
+            XCTAssertEqual(typist.field, "So the key is ")
+            typist.escape()
+            typist.delete()
+            XCTAssertEqual(typist.field, "So the key is")
+            // On an empty line there is nothing to lose
+            typist.pressReturn()
+            typist.escape()
+            typist.type("And the key it ")
+            XCTAssertEqual(typist.field, "So the key is\nAnd the key is ")
+        }
+        // Elsewhere it closes a list or a window, and the text goes on
+        let typist = try typist(["it": "is"])
+        typist.type("So the key")
+        typist.escape()
+        typist.type(" it not ")
+        XCTAssertEqual(typist.field, "So the key is not ")
+        let app = try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift")
+        let part = try XCTUnwrap(RepositoryFiles.part(of: app, from: "if keyCode == 53 {", to: "return .pass"))
+        for line in ["if buffer.isTerminalApp, !buffer.text.isEmpty {", "invalidateTypedText(in: activeBundleId)", "lastAutoCorrection = nil", "lineWasEdited = true"] { XCTAssertTrue(part.contains(line), line) }
+    }
+
+    /// Fails without: `endsWithAPlainWord` at Return, and in front of the question.
+    func testReturnAsksForAPlainLastWord() throws {
+        for (end, isFixed) in [("here", true), ("here.", true), ("here?!", true), ("\"here\"", true), ("there:wq", false), ("a.txt", false), ("foo_bar", false), ("a/b", false), ("v2", false)] {
+            for app in [chat, terminal] {
+                let typist = try typist(app: app, ["it": "is"])
+                typist.limits = SureFixes(limits: [.meaningTurner: .init(2, 2, 2, beforeReturn: 0.9)])
+                typist.type("So the key it \(end)")
+                typist.pressReturn()
+                XCTAssertEqual(typist.fixes.contains("it>is"), isFixed, "\(app) \(end)")
+            }
+        }
+        XCTAssertTrue(SentenceByItself.endsWithAPlainWord("so the key it on at 5"))
+        SentenceByItself().askBeforeReturn(about: "so the key it there:wq", before: .now() + 20) { _ in XCTFail("nothing can come of it"); return nil }
+    }
+
     /// Fails without: the half second in front of Return in a terminal, for both fixes together.
     func testReturnIsNotHeldForLongTyping() throws {
         for (app, isFixed) in [(chat, true), (terminal, false)] {
@@ -355,7 +519,51 @@ final class SentenceByItselfTests: XCTestCase {
         XCTAssertEqual(other.fixes, [])
     }
 
+    /// Fails without: the line break that must not stand behind the text that was asked about.
+    func testNothingIsDoneBehindALineBreak() {
+        let text = "so the key it not here", limits = SureFixes(limits: [.meaningTurner: .init(0.9, 0.9, 0.9, beforeReturn: 0.9)])
+        for (behind, isFixed) in [(" and we", true), ("\nand we are", false)] {
+            let byItself = SentenceByItself(), typed = text + behind
+            byItself.remember(Self.answer(text, "so the key is not here"), about: text)
+            XCTAssertEqual(byItself.fix(in: typed, buffer: KeystrokeBuffer(text: typed), limits: limits, at: .betweenWords, pace: .app) != nil, isFixed)
+        }
+    }
+
     // MARK: The question
+
+    /// Fails without: this limit.
+    func testReturnIsHeldForAMomentOnly() {
+        XCTAssertLessThanOrEqual(SentenceByItself.longestHoldAtReturn, 0.15)
+    }
+
+    /// An app that took long to hand its text over is not asked for it at the end of a word, until a look in a pause was quick.
+    ///
+    /// Fails without: the time of each look, `readingIsSlow`, and the look of a check that makes up for it.
+    @MainActor
+    func testASlowAppIsNotReadAtEveryWord() async throws {
+        let time = HandClock(), check = SentenceCheck(clock: time.clock), byItself = SentenceByItself()
+        var took = 0.005, looks = 0
+        func wordEnds() async throws {
+            byItself.wordEnded(beside: check, read: { looks += 1; time.spend(took); return "so the key it not" }, ask: { _ in nil }, answered: {})
+            try await Task.sleep(for: .seconds(0.1))
+        }
+        try await wordEnds()
+        try await wordEnds()
+        XCTAssertEqual(looks, 2)
+        took = 0.02
+        try await wordEnds()
+        XCTAssertEqual(looks, 3, "the first slow one finds out")
+        try await wordEnds()
+        XCTAssertEqual(looks, 3)
+        // A pause: the check looks, and it was quick
+        took = 0.005
+        let pause = CheckPace(ask: 0.5, show: 1)
+        check.begin(pause, read: { _ -> SentenceCheck.Look<Int> in time.spend(took); return .leaveAlone }, ask: { _ -> Int? in nil }, show: { _, _ in }, showNothing: {})
+        await time.pass(2)
+        try await wordEnds()
+        XCTAssertEqual(looks, 4)
+        XCTAssertTrue(try RepositoryFiles.code(of: "Sources/WriteRight/EventTapController.swift").contains("byItself.wordEnded(\n            beside: sentenceCheck,"))
+    }
 
     /// The thread the keys wait on is the main one, and the spell checker and the connection have to do without it.
     ///
@@ -386,10 +594,10 @@ final class SentenceByItselfTests: XCTestCase {
     /// Fails without: the question given up with the next word, and the newest answer alone counting.
     @MainActor
     func testANewQuestionTakesThePlaceOfTheOldOne() async throws {
-        let byItself = SentenceByItself(), limits = SureFixes(limits: [.meaningTurner: .init(0.9, 0.9, 0.9, beforeReturn: 0.9)])
+        let byItself = SentenceByItself(), limits = SureFixes(limits: [.meaningTurner: .init(0.9, 0.9, 0.9, beforeReturn: 0.9)]), check = SentenceCheck()
         var answered: [String] = []
         func ask(_ text: String, _ seconds: TimeInterval, _ result: GrammarCheckResult?) {
-            byItself.wordEnded(read: { text }, ask: { _ in try await Task.sleep(for: .seconds(seconds)); return result }, answered: { answered.append(text) })
+            byItself.wordEnded(beside: check, read: { text }, ask: { _ in try await Task.sleep(for: .seconds(seconds)); return result }, answered: { answered.append(text) })
         }
         ask("so the key it", 0.3, Self.answer("so the key it", "so the key is"))
         ask("so the key it not", 0.01, Self.answer("so the key it not", "so the key is not"))
@@ -405,7 +613,7 @@ final class SentenceByItselfTests: XCTestCase {
         XCTAssertEqual(answered.count, 2)
         // The text field is a moment behind the keys
         var looks = 0
-        byItself.wordEnded(read: { looks += 1; return looks == 1 ? nil : "so the key it" }, ask: { _ in nil }, answered: { answered.append("late") })
+        byItself.wordEnded(beside: check, read: { looks += 1; return looks == 1 ? nil : "so the key it" }, ask: { _ in nil }, answered: { answered.append("late") })
         try await Task.sleep(for: .seconds(0.3))
         XCTAssertEqual(answered.last, "late")
     }
@@ -465,7 +673,7 @@ final class SentenceByItselfTests: XCTestCase {
             "DispatchTime.now() + SentenceByItself.longestHoldAtReturn", "sentenceFixBeforeReturn(after: span, in: bundleId, before: latest)",
             "sentence?.whole ?? span", "byItself.noteChangedByReturn(line)",
         ])
-        holds(try part("if keyCode == 51 {", "if !inputSource.isPlainKeyboardLayout {"), ["byItself.noteTakenBack(fix)", "learner.noteSentenceUndo(fix, buffer: before)"])
+        holds(try part("if keyCode == 51 {", "if !inputSource.isPlainKeyboardLayout {"), ["learner.noteSentenceUndo(fix, buffer: before)"])
         holds(try part("private func mayFixTheSentence(", "private func textToFix("), [
             "inputSource.isPlainKeyboardLayout && !buffer.lineTainted && !lineWasEdited", "placeLeftAlone(in: bundleId, guardsCommands: guardsCommands) == nil",
         ])

@@ -87,9 +87,9 @@ final class TwoAtOnceTests: XCTestCase {
     // MARK: A fix of the sentence by itself, and what the person put back
 
     /// - Parameter makes: what the check of the sentence makes of a word, whatever stands around it.
-    private func sentences(_ makes: [String: String]) -> (String) -> GrammarCheckResult? {
+    private func sentences(_ makes: [String: String], sure: Double = 0.999) -> (String) -> GrammarCheckResult? {
         { text in
-            SentenceByItselfTests.answer(text, text.split(separator: " ", omittingEmptySubsequences: false).map { makes[String($0)] ?? String($0) }.joined(separator: " "))
+            SentenceByItselfTests.answer(text, text.split(separator: " ", omittingEmptySubsequences: false).map { makes[String($0)] ?? String($0) }.joined(separator: " "), sure: sure)
         }
     }
 
@@ -139,6 +139,140 @@ final class TwoAtOnceTests: XCTestCase {
             typist.pressReturn()
             XCTAssertEqual(typist.lastLine, "So we met compnies there and here ", "\(isTypedAgain)")
         }
+    }
+
+    /// A word the person put back is not changed again on that line by any other kind of fix, neither while typing nor at Return.
+    private enum Way: CaseIterable { case delete, deleteAndAMark, typedAgain }
+
+    /// The last word behind "the" was just changed.
+    private func putBack(_ word: String, by way: Way, in typist: Typist) {
+        switch way {
+        case .delete: typist.delete()
+        case .deleteAndAMark:
+            typist.delete(2)
+            typist.type(".")
+        case .typedAgain:
+            typist.type("a")
+            while !typist.field.hasSuffix(" the ") { typist.delete() }
+            typist.type(word + " ")
+        }
+    }
+
+    /// The instant fixer changed it, and the sentence has the same to say: at Return, a word later, and after it was typed again.
+    ///
+    /// Fails without: `cameBack` in `SentenceByItself.fix`.
+    func testAWordPutBackIsLeftByTheSentence() throws {
+        for (word, meant) in [("compny", "company"), ("recieve", "receive")] {
+            for app in ["com.example.chat", terminal] {
+                // (a full stop closes the word for the instant fixer once more everywhere but in a terminal)
+                // (and a slip of its own list that is typed again it changes itself once more, until it was clearly put back)
+                for way in Way.allCases where way == .delete || way == .deleteAndAMark && app == terminal || way == .typedAgain && word == "compny" {
+                    for rest in ["", "today", "one and the other"] where way != .deleteAndAMark || rest.isEmpty {
+                        let (typist, _) = try typist(app: app, sure: [word: meant], makes: [word: meant])
+                        typist.limits = .compactReader
+                        typist.sentences = sentences([word: meant, word + ".": meant + "."], sure: 0.9999)
+                        typist.type("We met at the \(word) ")
+                        XCTAssertEqual(typist.fixes, ["\(word)>\(meant)"])
+                        putBack(word, by: way, in: typist)
+                        typist.type(rest)
+                        typist.pressReturn(sendsTheMessage: true)
+                        XCTAssertEqual(typist.lastLine, "We met at the \(word)" + (way == .deleteAndAMark ? "." : " " + rest), "\(app) \(way) \(rest)")
+                        XCTAssertEqual(typist.fixes.count, 1)
+                    }
+                }
+            }
+        }
+    }
+
+    /// However long ago on the line that was, and also when a later fix came too late to be made.
+    ///
+    /// Fails without: `keep` in `noteUndo` and in `review`, and `butNotWhatWasPutBack`.
+    func testAWordPutBackStaysUntilTheLineEnds() throws {
+        for way in [Way.delete, .typedAgain] {
+            for waits in [true, false] {
+                let (typist, _) = try typist(sure: ["compny": "company", "therre": "there"])
+                typist.limits = .compactReader
+                typist.type("We met at the compny ")
+                putBack("compny", by: way, in: typist)
+                if waits {
+                    typist.wait(RejectionMemory.lifetime + 1)
+                } else {
+                    typist.nextFixComesTooLate = true
+                    typist.type("and therre ")
+                }
+                typist.sentences = sentences(["compny": "company"], sure: 0.9999)
+                typist.type("so late ")
+                typist.pressReturn(sendsTheMessage: true)
+                XCTAssertEqual(typist.fixes, ["compny>company"], "\(way) \(waits)")
+                // It is the word of that line
+                typist.type("And the other compny was late ")
+                XCTAssertEqual(typist.fixes.last, "compny>company")
+                XCTAssertEqual(typist.field, "And the other company was late ")
+            }
+        }
+    }
+
+    /// In front of Return the instant fixer and the second look leave it as well.
+    ///
+    /// Fails without: `cameBack` in `wordCameBack`.
+    func testAWordPutBackLongAgoStaysAtReturn() throws {
+        for app in ["com.example.chat", terminal] {
+            for rest in ["", "there"] {
+                let (typist, _) = try typist(app: app, sure: ["compny": "company"])
+                typist.type("We met at the compny ")
+                typist.delete()
+                typist.wait(RejectionMemory.lifetime + 1)
+                if rest.isEmpty { typist.delete() }
+                let reader = Reader()
+                reader.makes = ["compny": "company"]
+                typist.secondLook = SecondLook(reader: reader, pauseAfterFailure: 0)
+                typist.type(rest)
+                typist.pressReturn(sendsTheMessage: true)
+                XCTAssertEqual(typist.lastLine, "We met at the compny" + (rest.isEmpty ? "" : " " + rest), app)
+            }
+        }
+    }
+
+    /// What Delete took back from the sentence stays for the second look on the whole line, and behind the same word for the instant fixer too,
+    /// until WriteRight quits.
+    ///
+    /// Fails without: `cameBack` in `decideEarlier`, both `keep` in `noteSentenceUndo`, `isLeftInTheSentence` in `decide`, and `keep` in
+    /// `noteSentenceFix` for the one that is typed again.
+    func testWhatWasPutBackInTheSentenceIsLeftByTheOthers() throws {
+        for app in ["com.example.chat", terminal] {
+            for isTypedAgain in [false, true] {
+                let (typist, reader) = try typist(app: app, makes: ["compnies": "companies"])
+                reader.isReady = false
+                typist.pace = .together(beforeReturn: 0)
+                let all = sentences(["compnies": "companies"])
+                typist.sentences = { $0.hasSuffix("compnies") ? nil : all($0) }
+                typist.type("So we met compnies there ")
+                XCTAssertEqual(typist.fixes, ["compnies>companies"])
+                if isTypedAgain {
+                    typist.wait(RejectionMemory.lifetime + 1)
+                    typist.delete("anies there ".count)
+                    typist.type("nies there ")
+                } else {
+                    typist.delete()
+                    typist.wait(RejectionMemory.lifetime + 1)
+                }
+                reader.isReady = true
+                typist.type("are ")
+                XCTAssertEqual(typist.field, "So we met compnies there are ", "\(app) \(isTypedAgain)")
+                if !isTypedAgain { typist.type("other compnies so ") }
+                typist.pressReturn(sendsTheMessage: true)
+                XCTAssertEqual(typist.fixes.count, 1, "\(app) \(isTypedAgain)")
+            }
+        }
+        let (typist, _) = try typist(sure: ["therre": "there"])
+        typist.settings.liveTypoAutoCorrect = false
+        typist.sentences = sentences(["therre": "there"])
+        typist.type("So the key was therre ")
+        typist.delete()
+        typist.pressReturn(sendsTheMessage: true)
+        typist.settings.liveTypoAutoCorrect = true
+        typist.type("And it was therre so it is therre ")
+        XCTAssertEqual(typist.field, "And it was therre so it is there ")
     }
 
     /// A line with the same slip, typed a second time after the first was sent, is a new one.

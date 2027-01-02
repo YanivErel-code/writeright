@@ -62,6 +62,9 @@ final class KeyTap: @unchecked Sendable {
     static let patience: TimeInterval = 0.5
     /// How long keys are held for a suggestion that is being applied.
     static let longestHold: TimeInterval = 1
+    /// The same for Return in an app that was made for the iPad. It is held on after each look at the text, and where the app stands still
+    /// one look is several questions of 0.35 seconds each: with one second, Return went in the middle of it.
+    static let longestHoldAtReturn: TimeInterval = 2
     private static let markerTag: Int64 = kWriteRightEventTag + 1
     /// How long to wait for a marker before posting another one.
     private static let markerPatience: TimeInterval = 0.1

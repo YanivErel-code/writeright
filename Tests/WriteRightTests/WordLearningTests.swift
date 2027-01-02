@@ -841,7 +841,7 @@ final class WordLearningTests: XCTestCase {
         // A fix that was decided too late is never typed, and the learner is told of its key once
         // more. It must not take the word that stayed for one that was put back.
         let tooLate = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func correctionCameTooLate()", to: "noteSkip("))
-        XCTAssertTrue(tooLate.contains("learner.forgetRecent()"))
+        XCTAssertTrue(tooLate.contains("learner.forgetRecent(butNotWhatWasPutBack: true)"))
         let asked = try XCTUnwrap(RepositoryFiles.part(of: code, from: "func inspectFocusedField(", to: "sentenceCheck.begin("))
         XCTAssertTrue(asked.contains("let justPutBack = learner.wordsJustPutBack(in: buffer)"))
         XCTAssertTrue(code.contains("try await self?.proofreadText(sentence, leavingAlone: justPutBack, isTypingCheck: true)"))
