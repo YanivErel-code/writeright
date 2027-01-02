@@ -2,6 +2,16 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.10
+
+**One language model, and nothing to choose.** It is the one that came inside the app already, WriteRight Qwen3 0.6B. What is corrected and suggested with it is the same as in 1.3.9.
+
+- **The larger model is no longer offered,** nor any other, and Apple Intelligence can no longer be chosen in its place. Whoever used one of them goes on with the one inside the app after the update. There is nothing to do. The larger one found somewhat more (1.3.8 below has the figures).
+- **Models that were downloaded before are deleted,** because nothing uses them any more. That gives back 1,056 MB for the larger model (Qwen3 1.7B), 769 MB for the one of 1.3.6 (Gemma 3 1B) and 378 MB for the small one of 1.3.7. It happens when the model has answered for the first time after the update, and only a file that WriteRight downloaded itself goes.
+- **A model file of your own can no longer be chosen.** It stays where it is, and WriteRight does not use it.
+- **The Lite version** keeps the model if it has this one. If it only has an earlier one, it corrects typos and nothing more until you press **Download** (265 MB): its window and its menu say so. Nothing is downloaded by itself.
+- **Settings → Language Model** is one line now: which model it is and whether it is ready, with one button where it is not.
+
 ## 1.3.9
 
 **More is put right without a key to press.** Of 2,400 lines people really typed, 739 have a mistake in them. 310 of those now come out right by themselves, and 235 did in 1.3.8. In a terminal it is 302, and was 205. Of the 1,661 lines without a mistake, 19 are changed, and 17 were (in a terminal 17, and 13 were).
