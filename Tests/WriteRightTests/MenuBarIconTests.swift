@@ -30,10 +30,12 @@ final class MenuBarIconTests: XCTestCase {
     }
 
     /// The state is told by shape and strength, never by colour, so the three pictures must differ
-    /// by far more than a few soft pixels. The two that are not working differ in their badge.
-    func testTheThreeStatesAreDifferentPictures() {
+    /// by far more than a few soft pixels. Those that are not working differ in their badge. (A missing
+    /// permission and a missing model have the same one.)
+    func testTheThreePicturesAreDifferent() {
         for scale in [1, 2] {
-            let pictures = MenuBarIcon.State.allCases.map { coverage($0, scale: scale) }
+            XCTAssertEqual(coverage(.needsModel, scale: scale), coverage(.needsPermission, scale: scale))
+            let pictures = [MenuBarIcon.State.active, .needsPermission, .paused].map { coverage($0, scale: scale) }
             for a in 0..<pictures.count {
                 for b in (a + 1)..<pictures.count {
                     var changed = 0
@@ -146,10 +148,29 @@ final class MenuBarIconTests: XCTestCase {
         }
     }
 
+    /// A Lite copy that had a model of an earlier version checks no sentence any more after an automatic update, and that one opens no window.
+    ///
+    /// Fails without: `.noModel` in `MenuBarIcon.state`, and the app asking it.
+    func testAMissingModelIsSeenInTheMenuBar() throws {
+        func state(_ model: LlamaServerState, isEnabled: Bool = true, granted: Bool = true) -> MenuBarIcon.State {
+            MenuBarIcon.state(isEnabled: isEnabled, accessibilityGranted: granted, model: model)
+        }
+        XCTAssertEqual(state(.noModel(problem: nil)), .needsModel)
+        XCTAssertEqual(state(.failed("")), .needsModel)
+        for model in [LlamaServerState.ready(modelName: ""), .starting, .preparing, .stopped, .downloading(progress: 0, detail: "")] {
+            XCTAssertEqual(state(model), .active, "\(model)")
+        }
+        XCTAssertEqual(state(.noModel(problem: nil), granted: false), .needsPermission)
+        XCTAssertEqual(state(.noModel(problem: nil), isEnabled: false, granted: false), .paused)
+        let app = try RepositoryFiles.code(of: "Sources/WriteRight/WriteRightApp.swift")
+        XCTAssertTrue(app.contains("MenuBarIcon.state("))
+    }
+
     /// Without colour, a person who cannot see the picture needs the state in words.
     func testEveryStateIsSpokenByName() {
         XCTAssertEqual(MenuBarIcon.spokenDescription(for: .active), "WriteRight, active")
         XCTAssertEqual(MenuBarIcon.spokenDescription(for: .needsPermission), "WriteRight, needs permission")
+        XCTAssertEqual(MenuBarIcon.spokenDescription(for: .needsModel), "WriteRight, language model not running")
         XCTAssertEqual(MenuBarIcon.spokenDescription(for: .paused), "WriteRight, paused")
         for state in MenuBarIcon.State.allCases {
             XCTAssertEqual(MenuBarIcon.image(for: state).accessibilityDescription, MenuBarIcon.spokenDescription(for: state))

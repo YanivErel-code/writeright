@@ -240,8 +240,8 @@ assemble_app() {
   fi
   cp "$ICNS_PATH" "${APP_OUT}/Contents/Resources/AppIcon.icns"
   # Licence and notice files are required in every distributed build: the Apache License of the model
-  # (section 4), the Gemma Terms of Use (section 3.1) of the earlier ones, which the app still works
-  # with, and the MIT licences of the bundled runtime all require them.
+  # (section 4) and the MIT licences of the bundled runtime require them. The Gemma Terms of Use are those
+  # of the models in earlier releases (NOTICE).
   for required in LICENSE NOTICE MODEL.md licenses/QWEN3_LICENSE.txt licenses/GEMMA_TERMS_OF_USE.txt; do
     if [[ ! -f "${ROOT_DIR}/${required}" ]]; then
       echo "ERROR: ${required} is missing; refusing to build a distributable app without it." >&2

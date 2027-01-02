@@ -142,15 +142,10 @@ final class WriteRightAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     private func updateStatusIcon() {
         guard let button = statusItem?.button else { return }
-        let state: MenuBarIcon.State
-        if !settings.isEnabled {
-            state = .paused
-        } else if !controller.isAccessibilityGranted {
-            state = .needsPermission
-        } else {
-            state = .active
-        }
-        // The language model reports its state often; the picture only changes with these three.
+        let state = MenuBarIcon.state(
+            isEnabled: settings.isEnabled, accessibilityGranted: controller.isAccessibilityGranted, model: llamaManager.state
+        )
+        // The language model reports its state often; the picture seldom changes with it.
         guard state != shownStatusIcon else { return }
         shownStatusIcon = state
         // The image carries its own spoken description, which names the state.

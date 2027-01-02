@@ -6,11 +6,12 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 **One language model, and nothing to choose.** It is the one that came inside the app already, WriteRight Qwen3 0.6B. What is corrected and suggested with it is the same as in 1.3.9.
 
-- **The larger model is no longer offered,** nor any other, and Apple Intelligence can no longer be chosen in its place. Whoever used one of them goes on with the one inside the app after the update. There is nothing to do. The larger one found somewhat more (1.3.8 below has the figures).
+- **The larger model is no longer offered,** nor any other, and Apple Intelligence can no longer be chosen in its place. Whoever used one of them goes on with the one inside the app after the update, and there is nothing to do (for the Lite version see below). The larger one found somewhat more (1.3.8 below has the figures).
 - **Models that were downloaded before are deleted,** because nothing uses them any more. That gives back 1,056 MB for the larger model (Qwen3 1.7B), 769 MB for the one of 1.3.6 (Gemma 3 1B) and 378 MB for the small one of 1.3.7. It happens when the model has answered for the first time after the update, and only a file that WriteRight downloaded itself goes.
 - **A model file of your own can no longer be chosen.** It stays where it is, and WriteRight does not use it.
-- **The Lite version** keeps the model if it has this one. If it only has an earlier one, it corrects typos and nothing more until you press **Download** (265 MB): its window and its menu say so. Nothing is downloaded by itself.
+- **The Lite version** keeps the model if it has this one. If it has an earlier one, or none because Apple Intelligence was chosen, it corrects typos and nothing more until you press **Download** (265 MB). The menu and the window have the button. Nothing is downloaded by itself.
 - **Settings → Language Model** is one line now: which model it is and whether it is ready, with one button where it is not.
+- **The sign in the menu bar** carries a warning triangle where the language model is missing or could not be started. Before, only the window and the menu said so.
 
 ## 1.3.9
 

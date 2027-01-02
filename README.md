@@ -172,10 +172,10 @@ swift test --disable-keychain
 
 # Also run the live model tests: starts its own llama-server on a separate port.
 # Needs a llama-server (Homebrew's llama.cpp, or the one named by WRITERIGHT_LIVE_SERVER, such as
-# Contents/Runtime/llama-server of an app built below) and a model in
-# ~/Library/Application Support/WriteRight/models/
-# (WRITERIGHT_LIVE_MODEL names another file, and WRITERIGHT_LIVE_AS=compactReader says that it is a
-# new training whose checksums are not entered yet).
+# Contents/Runtime/llama-server of an app built below) and the model: WRITERIGHT_LIVE_MODEL names its file.
+# (Without that it is looked for in ~/Library/Application Support/WriteRight/models/, where a full copy of
+# WriteRight on the same Mac deletes it. WRITERIGHT_LIVE_AS=compactReader says that the file is a new
+# training whose checksums are not entered yet.)
 # Run it while nothing else keeps the Mac busy: one test holds the model to the app's 80 ms.
 WRITERIGHT_LIVE_TESTS=1 swift test --disable-keychain
 

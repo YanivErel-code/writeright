@@ -4,12 +4,12 @@ import AppKit
 /// as a template image. macOS colours a template image itself, so it is right on a light and on a
 /// dark menu bar and while the menu is open.
 ///
-/// The mark is the same in all three states. While WriteRight is not working, the mark is drawn
+/// The mark is the same in all states. While WriteRight is not working, the mark is drawn
 /// faint and carries a badge at its lower right, at full strength:
 /// - working: the check and the cursor;
-/// - permission missing: the faint mark with a warning triangle;
+/// - permission or language model missing: the faint mark with a warning triangle, and the menu says which;
 /// - switched off: the faint mark with a pause sign.
-/// These are the signs the window uses for the two states. The states differ in shape and in
+/// These are the signs the window uses for these states. The pictures differ in shape and in
 /// strength, never in colour, and each picture has a spoken description that names its state.
 ///
 /// A sign standing in place of the check was tried first. Next to the cursor it read as a letter
@@ -21,7 +21,19 @@ public enum MenuBarIcon {
     public enum State: CaseIterable, Sendable {
         case active
         case needsPermission
+        /// The language model is not there, or could not be started: sentences are not checked until somebody clicks. An automatic update
+        /// opens no window, so a Lite copy that only had a model of an earlier version shows it here.
+        case needsModel
         case paused
+    }
+
+    public static func state(isEnabled: Bool, accessibilityGranted: Bool, model: LlamaServerState) -> State {
+        if !isEnabled { return .paused }
+        if !accessibilityGranted { return .needsPermission }
+        switch model {
+        case .noModel, .failed: return .needsModel
+        case .stopped, .downloading, .starting, .preparing, .ready: return .active
+        }
     }
 
     /// In points. The menu bar is 24 points high.
@@ -35,6 +47,7 @@ public enum MenuBarIcon {
         switch state {
         case .active: return "WriteRight, active"
         case .needsPermission: return "WriteRight, needs permission"
+        case .needsModel: return "WriteRight, language model not running"
         case .paused: return "WriteRight, paused"
         }
     }
@@ -63,7 +76,7 @@ public enum MenuBarIcon {
         let badge: Mark.Badge?
         switch state {
         case .active: badge = nil
-        case .needsPermission: badge = mark.warning
+        case .needsPermission, .needsModel: badge = mark.warning
         case .paused: badge = mark.pause
         }
 
