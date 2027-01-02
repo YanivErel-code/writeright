@@ -25,6 +25,9 @@ public struct SureFixes: Equatable, Sendable {
     let limits: [GrammarGuard.ChangeClass: Limits]
     /// For two words with the space between them in the wrong place, whatever kinds of change the check makes of it.
     var slippedSpace: Limits?
+    /// For two words everybody mixes up ("to" and "too", "hole" and "whole") and for "a" and "an". Where a model has none of its own, they are held to the
+    /// limit of their kind.
+    var mixedUp: Limits?
 
     func allow(_ piece: SentencePiece, at moment: SentenceByItself.Moment) -> Bool {
         guard !piece.changes.isEmpty, piece.changes.contains(where: { $0.changeClass != .capital }) else { return false }
@@ -45,7 +48,8 @@ public struct SureFixes: Equatable, Sendable {
 
     private func needs(_ change: GrammarGuard.Change, in piece: SentencePiece, at moment: SentenceByItself.Moment) -> Double? {
         let isSlipped = piece.isASlippedSpace
-        guard let kind = change.changeClass, let limits = isSlipped ? slippedSpace ?? limits[kind] : limits[kind],
+        guard let kind = change.changeClass,
+              let limits = isSlipped ? slippedSpace ?? limits[kind] : Self.areOftenMixedUp(change) ? mixedUp ?? limits[kind] : limits[kind],
               isSlipped || !Self.addsOrRemovesAWord(change), isSlipped && piece.hasTheSameLetters || !Self.turnsTheMeaning(change)
         else { return nil }
         let needed = switch moment {
@@ -53,6 +57,11 @@ public struct SureFixes: Equatable, Sendable {
         case .betweenWords: piece.wordsBehind == 0 ? limits.atOnce : piece.wordsBehind == 1 ? limits.oneBehind : limits.later
         }
         return needed > 1 ? nil : needed
+    }
+
+    private static func areOftenMixedUp(_ change: GrammarGuard.Change) -> Bool {
+        guard change.changeClass == .meaningTurner || change.changeClass == .otherWord else { return false }
+        return change.reach == .mixedUp || Set(words(change.from) + words(change.to)) == ["a", "an"]
     }
 
     private static func words(_ text: String) -> [String] {
@@ -154,6 +163,10 @@ public struct SureFixes: Equatable, Sendable {
     // Words that say who, how many, which way or no have half the doubt the fitting gave them: with 0.985 "is sho coming with us" became "is she
     // coming with us" by itself. Another word with a meaning of its own did not meet the bar with this model either (3 of 908 right lines changed).
     // The form of a word did, where the model is next to certain.
+    //
+    // Two words everybody mixes up, and "a" and "an", are another matter: nobody means the one that was typed, and the model is right about them long before
+    // it is that sure. With the limit here 37 right ones and no wrong one went in on the lines the table was fitted on, and 41 and 1 on the others, one right
+    // line in 908. Of 10,283 lines with names, logins and marks none was touched.
     static let compactReader3 = SureFixes(limits: [
         .unknownToKnown: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
         .apostrophe: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
@@ -161,5 +174,5 @@ public struct SureFixes: Equatable, Sendable {
         .split: Limits(never, 0.993, 0.99, beforeReturn: 0.993),
         .meaningTurner: Limits(never, 0.99475, 0.9925, beforeReturn: 0.99475),
         .wordForm: Limits(never, 0.99965, 0.9995, beforeReturn: 0.99965),
-    ], slippedSpace: Limits(never, 0.96, 0.96, beforeReturn: 0.966))
+    ], slippedSpace: Limits(never, 0.96, 0.96, beforeReturn: 0.966), mixedUp: Limits(never, 0.9895, 0.985, beforeReturn: 0.9895))
 }

@@ -614,8 +614,9 @@ public final class FastTypoCorrector {
             return debugWord?.left(Self.developerLexicon.contains(lower) ? .toolName : .ownWord)
         }
 
-        // One half of two words, as in "fo rthe" and "ont he"
+        // One half of two words, as in "fo rthe" and "ont he", and of one, as in "im- portant"
         let sentence = Self.text(sentenceContext, endingWith: word)
+        if SlippedSpace.isTheSecondHalf(word, behind: Self.lastWord(of: sentence.dropLast(word.count))) { return debugWord?.left(.slippedSpace) }
         if SlippedSpace.mayHaveALetterOfTheNext(lower) || SlippedSpace.lacksItsFirstLetter(in: Self.lastWord(of: sentence.dropLast(word.count)), lower),
            isMisspelt(word, endOf: sentence)
         {

@@ -123,6 +123,22 @@ final class SecondLookTests: XCTestCase {
         XCTAssertEqual(typist.corrector.wordsLeft(in: "We met the compnies there").map(\.typed), ["compnies"])
     }
 
+    /// "a very im- portant meeting" became "im- important meeting", and "char- acter" became "char- after". The check of the sentence puts the halves together. Fails without: `isTheSecondHalf`, in
+    /// `wordsLeft` and in `correctWord`, and the question whether the two are a word.
+    func testTheSecondHalfOfABrokenWordStays() throws {
+        // Without a model the letters decide at the first look
+        let corrector = try typist([:]).0.corrector, byTheLetters = FastTypoCorrector()
+        for (front, half) in [("a very im-", "portant"), ("these are the instruc-", "tions"), ("we saw the Gov-", "ernment"), ("that is the (dif-", "ference"), ("that is a char-", "acter"), ("we have no an-", "swers"), ("it is the com-", "piler")] {
+            XCTAssertEqual(corrector.wordsLeft(in: "\(front) \(half) here"), [], half)
+            XCTAssertNil(byTheLetters.correctWord(half, inSentence: "\(front) \(half)", personalDictionary: []), half)
+        }
+        // A hyphen in place of a dash, and one inside of a word
+        for front in ["we were late-", "a well-made"] {
+            XCTAssertEqual(corrector.wordsLeft(in: "\(front) compnies here").map(\.typed), ["compnies"], front)
+            XCTAssertEqual(byTheLetters.correctWord("teh", inSentence: "\(front) teh", personalDictionary: []), "the", front)
+        }
+    }
+
     /// "set foo_bar to nul" became "null". Fails without: `isANameFromCode` in `wordsLeft`.
     func testNextToANameFromCodeAnUnknownWordStays() throws {
         let corrector = try typist([:]).0.corrector

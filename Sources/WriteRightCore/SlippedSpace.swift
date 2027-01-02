@@ -29,6 +29,14 @@ enum SlippedSpace {
         return smallWords.contains(rest) && !smallWords.contains { lacksALetter(word, of: $0) || hasSwappedLetters(word, of: $0) }
     }
 
+    /// Whether `word` is the second half of one that was broken at the end of a line where it was copied from, hyphen and all: "im- portant". By itself it
+    /// looks like a slip of the whole word, and "im- important" would come of it. The check of the sentence puts the two together.
+    static func isTheSecondHalf(_ word: String, behind front: String) -> Bool {
+        guard front.hasSuffix("-") else { return false }
+        let half = front.dropLast().reversed().prefix(while: \.isLetter).reversed()
+        return !half.isEmpty && Lexicon.shared.isKnown(String(half).lowercased() + word.lowercased())
+    }
+
     /// Whether the last letter of `word`, which no dictionary knows, belongs to the word behind it: "ont he", "ist he". (Where that is no
     /// word either, each of them is put right by itself: "allt hese".)
     static func hasALetterOfTheNext(_ word: String, behind: String) -> Bool {

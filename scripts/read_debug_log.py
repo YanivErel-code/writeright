@@ -37,7 +37,7 @@ def numbers(line):
     """How sure the model was, how sure it had to be, and how long it took."""
     parts = []
     if "sure" in line:
-        parts.append("sure %.2f" % line["sure"] + (", needed %s" % line["needed"] if "needed" in line else ""))
+        parts.append("sure %s" % round(line["sure"], 4) + (", needed %s" % line["needed"] if "needed" in line else ""))
     if "modelMs" in line:
         parts.append("%.0f ms" % line["modelMs"])
     return " (" + ", ".join(parts) + ")" if parts else ""

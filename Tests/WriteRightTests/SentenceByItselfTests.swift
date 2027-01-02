@@ -207,6 +207,23 @@ final class SentenceByItselfTests: XCTestCase {
         }
     }
 
+    /// "the soup is to hot": nobody means the word that was typed. Fails without: `SureFixes.mixedUp`, each half of `areOftenMixedUp`, and the limit of the kind
+    /// for a model that has none of its own.
+    func testItNeedsToBeLessSureOfWordsEverybodyMixesUp() throws {
+        for (typed, meant, line, isMixedUp) in [
+            ("to", "too", "The soup is to hot for me ", true), ("their", "there", "We can be their at noon ", true), ("hole", "whole", "We saw the hole house today ", true),
+            ("a", "an", "We took a umbrella with us ", true), ("an", "a", "We took an lamp with us ", true),
+            ("it", "is", "So the key it not here ", false), ("sho", "she", "We know sho is here now ", false), ("cloud", "could", "We cloud go there now ", false),
+        ] {
+            for model in MeasuredModel.allCases {
+                let typist = try typist(sure: 0.9896, [typed: meant])
+                typist.limits = model.sureFixes
+                typist.type(line)
+                XCTAssertEqual(typist.fixes, isMixedUp && model == .compactReader3 ? ["\(typed)>\(meant)"] : [], "\(line)\(model)")
+            }
+        }
+    }
+
     /// Fails without: each condition of `SentencePiece.isASlippedSpace`, its own limits, and the letters that say "not".
     func testASlippedSpaceIsAKindOfItsOwn() throws {
         func isSlipped(_ typed: String, _ meant: String) -> Bool {
@@ -236,7 +253,7 @@ final class SentenceByItselfTests: XCTestCase {
 
     private func check(_ table: SureFixes) throws {
         let slipped = try XCTUnwrap(table.slippedSpace)
-        for limits in table.limits.values + [slipped] {
+        for limits in table.limits.values + [slipped] + [table.mixedUp].compactMap({ $0 }) {
             XCTAssertGreaterThan(limits.atOnce, 1)
             XCTAssertGreaterThanOrEqual(limits.oneBehind, limits.later)
             XCTAssertGreaterThan(limits.beforeReturn, limits.later)
