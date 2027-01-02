@@ -153,7 +153,7 @@ extension GrammarGuard {
     }
 
     /// "The password is ...", "user name: ...", "my name is ...".
-    private static func standsForASecret(_ i: Int, _ context: Context) -> Bool {
+    static func standsForASecret(_ i: Int, _ context: Context) -> Bool {
         let secrets = GrammarGuardData.secrets
         guard i > context.sentenceStart(of: i) else { return false }
         let previous = context.a[i - 1]

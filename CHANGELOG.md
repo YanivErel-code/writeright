@@ -4,7 +4,7 @@ The section of a version is copied into its release notes by `scripts/publish_re
 
 ## 1.3.10
 
-**One language model, and nothing to choose.** It is the one that came inside the app already, WriteRight Qwen3 0.6B. What is corrected and suggested with it is the same as in 1.3.9.
+**One language model, and nothing to choose.** It is the one that came inside the app already, WriteRight Qwen3 0.6B. What is corrected and suggested with it is what it was in 1.3.9, with a few things more (**Put right now** below).
 
 - **The larger model is no longer offered,** nor any other, and Apple Intelligence can no longer be chosen in its place. Whoever used one of them goes on with the one inside the app after the update, and there is nothing to do (for the Lite version see below). The larger one found somewhat more (1.3.8 below has the figures).
 - **Models that were downloaded before are deleted,** because nothing uses them any more. That gives back 1,056 MB for the larger model (Qwen3 1.7B), 769 MB for the one of 1.3.6 (Gemma 3 1B) and 378 MB for the small one of 1.3.7. It happens when the model has answered for the first time after the update, and only a file that WriteRight downloaded itself goes.
@@ -12,6 +12,15 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - **The Lite version** keeps the model if it has this one. If it has an earlier one, or none because Apple Intelligence was chosen, it corrects typos and nothing more until you press **Download** (265 MB). The menu and the window have the button. Nothing is downloaded by itself.
 - **Settings → Language Model** is one line now: which model it is and whether it is ready, with one button where it is not.
 - **The sign in the menu bar** carries a warning triangle where the language model is missing or could not be started. Before, only the window and the menu said so.
+
+**Put right now, and not in 1.3.9:**
+
+- **A space that is missing behind a mark is suggested:** "we need apples,pears and a melon" becomes "we need apples, pears and a melon", and so do "is the shop closed?I think it is", "the shop is closed.We can go home" and "you can pick one:red or blue". Two words with only a mark between them were taken for an address, a file name or code before, and stayed as they were whatever the language model said. A slip in one of the two is put right with it: "mind my expresion,please" becomes "mind my expression, please". It is an offer with an underline. By itself the space goes in only where the model is as certain as it has to be to make two words of one.
+- **What belongs together stays together:** addresses, file names, code, numbers, times, versions, "e.g.", smileys, searches like "label:Work", ratios like "one:many", and every line that looks like a command or a list of tags. A small letter behind a full stop stays too ("example.com").
+- **A word broken at the end of a line** and copied with its hyphen is put together again: "the main haz- ards" becomes "the main hazards".
+- **A mistyped word with a space in front of the mark** is put right: "is there an updtae ?" becomes "is there an update ?".
+
+Of 2,898 lines with a mistake that people really typed, 1,567 come out entirely right when the suggestions are taken, and 1,542 did before. None is worse, and of 9,440 lines without a mistake not one more is changed. A test that asks for a space behind every mark put 1,500 into 423,648 further lines, and 1 to 6 of those were wrong.
 
 ## 1.3.9
 

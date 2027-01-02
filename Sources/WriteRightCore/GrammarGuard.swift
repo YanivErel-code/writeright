@@ -29,6 +29,7 @@ public enum GrammarGuard {
         case capital = "a capital letter the word needs"
         case joined = "two words that are one"
         case split = "one word that is two"
+        case missingSpace = "a space that was missing behind a mark"
         case doubledWord = "a word that stood twice"
         case smallWord = "a small grammar word the grammar calls for"
         case sentenceCapital = "a capital at the start of a sentence"
@@ -87,6 +88,11 @@ public enum GrammarGuard {
             self.confidence = confidence
             self.place = place
             self.group = group
+        }
+
+        /// The same change, of another word of the text.
+        func at(_ place: Int?) -> Change {
+            Change(from: from, to: to, kept: kept, reason: reason, changeClass: changeClass, reach: reach, confidence: confidence, place: place, group: group)
         }
 
         /// The same change, dropped for `reason`.
@@ -185,23 +191,13 @@ public enum GrammarGuard {
     }
 
     /// The text the pieces make, and every change with what was decided about it.
-    static func putTogether(_ pieces: [Piece], original: String) -> Review {
+    /// - Parameter isRepaired: something else was put right in it already (`SpacesPutIn`).
+    static func putTogether(_ pieces: [Piece], original: String, isRepaired: Bool = false) -> Review {
         // Capitals at the start of a sentence and a mark at the end are style. They come along with
         // a repair, and are not offered by themselves.
-        let hasRepair = pieces.contains { $0.isRepair }
+        let hasRepair = isRepaired || pieces.contains { $0.isRepair }
         var changes: [Change] = []
-        var text = ""
         for piece in pieces {
-            let part = piece.render(withStyle: hasRepair)
-            if !part.isEmpty {
-                if text.isEmpty {
-                    text = part.trimmingCharacters(in: .whitespacesAndNewlines)
-                } else if part.first?.isWhitespace == true {
-                    text += part
-                } else {
-                    text += " " + part
-                }
-            }
             for change in piece.changes {
                 if change.kept && !hasRepair && (change.reason == .sentenceCapital || change.reason == .endMark) {
                     changes.append(change.dropped(.styleOnly))
@@ -210,8 +206,22 @@ public enum GrammarGuard {
                 }
             }
         }
-        guard hasRepair else { return Review(text: original, changes: changes) }
-        return Review(text: text, changes: changes)
+        return Review(text: hasRepair ? text(of: pieces) : original, changes: changes)
+    }
+
+    /// The pieces one behind the other, with their style.
+    static func text(of pieces: some Sequence<Piece>) -> String {
+        var text = ""
+        for part in pieces.map({ $0.render(withStyle: true) }) where !part.isEmpty {
+            if text.isEmpty {
+                text = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if part.first?.isWhitespace == true {
+                text += part
+            } else {
+                text += " " + part
+            }
+        }
+        return text
     }
 
     // MARK: - Tokens
@@ -284,7 +294,7 @@ public enum GrammarGuard {
         return straighten(core).unicodeScalars.allSatisfy { isASCIILetter($0) || $0 == "'" || $0 == "-" }
     }
 
-    private static let codeCharacters = Set("@#/\\_=<>|`$%^*{}[]+~&")
+    static let codeCharacters = Set("@#/\\_=<>|`$%^*{}[]+~&")
     private static let hexLetters = Set("abcdef")
 
     static func isProtected(_ token: Token, protectedWords: Set<String>) -> Bool {

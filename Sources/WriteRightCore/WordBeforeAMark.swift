@@ -55,7 +55,7 @@ public struct WordBeforeAMark: Equatable, Sendable {
         return KeystrokeBuffer.proseWordCount(in: spoken) > 0
     }
 
-    private static let wordsInFrontOfAColon: Set<String> = [
+    static let wordsInFrontOfAColon: Set<String> = [
         "if", "elif", "else", "for", "while", "with", "try", "except", "finally", "def", "class", "async", "match", "case",
     ]
 }

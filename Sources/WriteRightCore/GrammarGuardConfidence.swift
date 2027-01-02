@@ -21,6 +21,7 @@ import Foundation
 ///                Only a misspelt word, and a repair beyond doubt, may stand without the rest: `standsByItself`.
 ///   STYLE        A capital at the start of a sentence and a mark at the very end
 ///                come along with a repair and are not offered by themselves. No other mark is touched.
+///                A space that is missing behind one is put in (GrammarGuardMissingSpace.swift).
 ///
 /// What was typed is lined up with the reply by the same `align` as everywhere. The lists of words are
 /// in GrammarGuardData.
@@ -159,11 +160,14 @@ extension GrammarGuard {
         var leans: Bool { changeClass != .punctuation && refused != .differentWord && reach != .nearest }
     }
 
+    /// - Parameter withSpaces: whether a space that is missing behind a mark may be put in (GrammarGuardMissingSpace.swift).
     static func reviewWithinBudget(
-        original: String, proposed: String, personalDictionary: Set<String>, confidence: ReplyConfidence?, thresholds: Thresholds
+        original typed: String, proposed: String, personalDictionary: Set<String>, confidence: ReplyConfidence?, thresholds: Thresholds, withSpaces: Bool = true
     ) -> Review {
-        let nothing = Review(text: original, changes: [])
-        let a = tokenize(original), b = tokenize(proposed)
+        let nothing = Review(text: typed, changes: [])
+        let b = tokenize(proposed), words = tokenize(typed)
+        let spaces = withSpaces ? confidence.flatMap { withTheMissingSpaces(typed, words, b, personalDictionary: personalDictionary, $0) } : nil
+        let original = spaces?.text ?? typed, a = spaces == nil ? words : tokenize(original)
         guard let confidence, confidence.text == proposed, !a.isEmpty, a.count <= mostWordsOfAText, b.count <= mostWordsOfAProposal
         else { return nothing }
         var context = Context(a: a, b: b, protectedWords: Set(personalDictionary.map { $0.lowercased() }))
@@ -196,10 +200,18 @@ extension GrammarGuard {
         keepLineBreaks(&items, context)
         closeTheText(&items, of: original, context, confidence)
 
-        let review = putTogether(items.map(\.piece), original: original)
+        var review = putTogether(items.map(\.piece), original: original, isRepaired: spaces != nil)
+        if let spaces {
+            guard let changes = spaces.changes(of: items.map(\.piece), typed: words) else {
+                return reviewWithinBudget(
+                    original: typed, proposed: proposed, personalDictionary: personalDictionary, confidence: confidence, thresholds: thresholds, withSpaces: false
+                )
+            }
+            review = Review(text: review.text, changes: changes)
+        }
         // The shield once more, on the whole: whatever happened above, these stay
-        guard keepsDigitsAndLines(of: original, in: review.text) else {
-            return Review(text: original, changes: review.changes.map { $0.dropped($0.kept ? .protected : $0.reason) })
+        guard keepsDigitsAndLines(of: typed, in: review.text) else {
+            return Review(text: typed, changes: review.changes.map { $0.dropped($0.kept ? .protected : $0.reason) })
         }
         return review
     }
@@ -271,6 +283,8 @@ extension GrammarGuard {
 
     private static func isBrokenInTwo(_ i: Int, _ j: Int, _ context: Context) -> Bool {
         let a = context.a
+        // ("is there an updtae ?" -> "update?": a mark is no half of a word)
+        guard !a[i].core.isEmpty, !a[i + 1].core.isEmpty else { return false }
         // ("all. ready" -> "already" as well: `joined` refuses it for the mark, and the two halves stay together)
         return isNearlyTheSame(a[i].lower + a[i + 1].lower, context.b[j].lower)
             || a[i].trail.isEmpty && a[i + 1].lead.isEmpty && isMadeAContraction(i, j, context)
@@ -604,7 +618,7 @@ extension GrammarGuard {
             || isACompanyInTwoWords(i, becoming: to.lower, context)
         {
             wish.refused = .protected
-        } else if !first.trail.isEmpty || !second.lead.isEmpty {
+        } else if (!first.trail.isEmpty || !second.lead.isEmpty) && !isBrokenAtTheEndOfALine(first, second, becoming: to) {
             // "all. ready": the mark would go with it
             wish.refused = .punctuation
         } else if isMadeAContraction(i, j, context) {
@@ -620,6 +634,12 @@ extension GrammarGuard {
             wish.refused = .lineBreak
         }
         return wish
+    }
+
+    /// "the haz- ards": a word that was broken at the end of a line where it was copied from. One of the halves at least is no word, or it may be
+    /// "pre- and".
+    private static func isBrokenAtTheEndOfALine(_ first: Token, _ second: Token, becoming whole: Token) -> Bool {
+        first.trail == "-" && second.lead.isEmpty && first.lower + second.lower == whole.lower && !(isAWordOfItsOwn(first) && isAWordOfItsOwn(second))
     }
 
     private static func split(_ i: Int, _ j: Int, _ context: Context, _ confidence: ReplyConfidence) -> Wish {
@@ -692,7 +712,7 @@ extension GrammarGuard {
         return Lexicon.shared.inDictionary(word) && (!Lexicon.shared.inDictionary(lower) || GrammarGuardData.namesWithCapitalsInside.contains(word))
     }
 
-    private static func isInCapitals(_ word: String) -> Bool {
+    static func isInCapitals(_ word: String) -> Bool {
         let letters = word.filter(\.isLetter)
         return letters.count >= 2 && letters.allSatisfy(\.isUppercase)
     }

@@ -576,6 +576,7 @@ final class GrammarGuardConfidenceTests: XCTestCase {
         let texts = [
             "teh box KX4471 is in the the hall\nwe need 12 of tehm by monday", "I dont konw if v2.4.1 is out, ask mira@lakehut.example adn wait",
             "Is there a a way to run it with --dry-run?\n\ni wont be hree", "she want go to the air port at 7:45, but its to late",
+            "we ned apples,paers,plums and 12 eggs.Then we go,and its to late",
         ]
         let codes = ["KX4471", "12", "v2.4.1", "mira@lakehut.example", "--dry-run?", "7:45,"]
         let others = ["the", "to", "not", "is", "It", "a", "KX4417", "13", "house,", "went", "I", "you", "\"so\"", "don't", "of", "–", "Lena", "in", "and."]
