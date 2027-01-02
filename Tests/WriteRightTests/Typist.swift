@@ -433,6 +433,9 @@ final class Typist {
         let last = WordBeforeAMark(endOf: buffer), typedText = last.typed.text
         let streakBefore = corrector.capsLockStreakActive
         debug?.word(typedText, endedBy: delimiter, fixer: corrector)
+        let lettersSettleAFirstWord = FastTypoCorrector.lettersSettleAFirstWord(
+            before: last.marks.isEmpty ? delimiter : String(last.marks.prefix(1)), isLookedAtAgain: secondLook?.isReady == true
+        )
 
         let outcome: LiveCorrectionSteps.Outcome<LiveFix, String> =
             LiveCorrectionSteps.run(
@@ -444,7 +447,8 @@ final class Typist {
                 },
                 firstLook: {
                     corrector.mayCorrectTrailingSpan(
-                        in: typedText, allowFieldStartCapitalization: !inTerminal, personalDictionary: dictionary
+                        in: typedText, allowFieldStartCapitalization: !inTerminal, personalDictionary: dictionary,
+                        lettersSettleAFirstWord: lettersSettleAFirstWord
                     ) || mayTakeASecondLook(in: typedText)
                 },
                 gate: {
@@ -457,7 +461,8 @@ final class Typist {
                                 in: allowed.text,
                                 allowFieldStartCapitalization: allowed.fieldStartCapital,
                                 personalDictionary: dictionary,
-                                resumingCapsLockStreak: streakBefore
+                                resumingCapsLockStreak: streakBefore,
+                                lettersSettleAFirstWord: lettersSettleAFirstWord
                             )
                         }.map { LiveFix($0, behind: last.marks) } ?? secondLook(in: allowed.text, upTo: last)
                     }

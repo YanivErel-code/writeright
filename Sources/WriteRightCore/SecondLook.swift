@@ -27,6 +27,8 @@ public final class SecondLook {
         }
 
         var sentence: String { front + (front.isEmpty ? "" : " ") + typed + behind }
+        /// The capital of a first word, which macOS puts there (FirstWord.swift). What is meant gets it back.
+        var hasACapital: Bool { typed.first?.isUppercase == true }
     }
 
     /// From which probability on a change is made, by how far the letters leave it open (`Slip.Doubt`). Above 1: never.
@@ -53,6 +55,12 @@ public final class SecondLook {
     static let wordsBehind = 2
     /// At most this many characters are taken back.
     static let furthestBack = 25
+    /// From which probability on a first word with a capital is changed where the letters leave much open: it may be a name. The larger model
+    /// was up to 0.93 sure of another word for one that was right ("Chag sameach" -> "Change"), and at least 0.97 of 14 of 15 right ones.
+    static let sureOfAFirstWord = 0.98
+    /// And from which on it is taken for two. The small model was up to 0.92 sure that a surname is two words ("Applewhite", "Younghusband"), and
+    /// more than 0.95 in 41 of 45 lines that began with two words written as one ("Thankyou", "Everytime").
+    static let sureThatAFirstWordIsTwo = 0.95
     /// A word with more slips than this in it is not recognised by its letters any more (`Slip.cost`).
     static let mostSlips = 3.0
     /// So long after the key was pressed an answer is waited for, the first look included. That leaves room below the 0.1 seconds from which
@@ -124,12 +132,13 @@ public final class SecondLook {
 
         guard !words.isEmpty, isComplete(0) else { return nil }
         var meant = plain(0), last = 0, limit: Double
+        if word.hasACapital, FastTypoCorrector.hasOnlyAFirstCapital(meant) { meant = meant.lowercased() }
         // (two words first: behind "alot" stands "lot of", and "lot" may be taken for a slip of "of")
         if words.count > 2, isComplete(1), meant + plain(1) == typed, followsAsTyped(2) {
             guard isKnown(meant), isKnown(plain(1)) else { return nil }
             meant += " " + plain(1)
             last = 1
-            limit = limits.split
+            limit = word.hasACapital ? max(limits.split, sureThatAFirstWordIsTwo) : limits.split
         } else if followsAsTyped(1) {
             guard meant.lowercased() != typed, FastTypoCorrector.isPlainLowercaseWord(meant), isKnown(meant), Slip.cost(typed: typed, meant: meant) <= mostSlips else { return nil }
             guard let comingIn = FastTypoCorrector.comingIn(meant, for: typed) else { return nil }
@@ -137,7 +146,7 @@ public final class SecondLook {
             switch Slip.doubt(that: meant, wasMeantBy: typed) {
             case .none: limit = limits.none
             case .some: limit = limits.some
-            case .much: limit = limits.much
+            case .much: limit = word.hasACapital ? max(limits.much, sureOfAFirstWord) : limits.much
             }
         } else {
             return nil
@@ -149,7 +158,7 @@ public final class SecondLook {
             sum += min(0, piece.logprob)
             place += piece.text.utf16.count
         }
-        return Answer(word: meant, probability: exp(sum), limit: limit)
+        return Answer(word: word.hasACapital ? GrammarGuard.capitalisingFirstLetter(meant) : meant, probability: exp(sum), limit: limit)
     }
 
     private static let marks = CharacterSet(charactersIn: ".,!?;:\"")
@@ -352,7 +361,8 @@ extension FastTypoCorrector {
     /// one further back first. Nobody is asked. What kind of word it is decides, and not why it was left: see `mayBeASlip`.
     /// - Parameters:
     ///   - text: what stands in front of the caret, up to the end of the last word.
-    ///   - inTerminal: `text` is a line typed there. Its first word may be the name of a command ("whatis grep") and is left alone.
+    ///   - inTerminal: `text` is a line typed there. Its first word may be the name of a command ("whatis grep") and is left alone. With a
+    ///     capital it is none.
     func wordsLeft(
         in text: String, personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary, inTerminal: Bool = false
     ) -> [SecondLook.Word] {
@@ -362,30 +372,34 @@ extension FastTypoCorrector {
         guard !tokens.contains(where: SecondLook.isANameFromCode) else { return [] }
         return (1...SecondLook.wordsBehind).reversed().compactMap { count in
             guard tokens.count > count, tokens.suffix(count).allSatisfy(SecondLook.isAWord) else { return nil }
-            if inTerminal, tokens.dropLast(count + 1).allSatisfy(\.isEmpty) { return nil }
-            let typed = String(tokens[tokens.count - 1 - count]), behind = tokens.suffix(count).map { " " + $0 }.joined()
+            let typed = String(tokens[tokens.count - 1 - count])
+            if inTerminal, typed.first?.isUppercase != true, tokens.dropLast(count + 1).allSatisfy(\.isEmpty) { return nil }
+            let behind = tokens.suffix(count).map { " " + $0 }.joined()
             guard behind.count < SecondLook.furthestBack else { return nil }
             let untilWord = String(text.dropLast(behind.count))
-            guard mayBeASlip(typed, endOf: untilWord, personalDictionary: personalDictionary) else { return nil }
+            guard mayBeASlip(typed, endOf: untilWord, behind: behind, personalDictionary: personalDictionary) else { return nil }
             return SecondLook.Word(typed: typed, front: WordChoiceContext.sentenceInFront(ofTrailingWord: typed, in: untilWord) ?? "", behind: behind)
         }
     }
 
     /// A word in small letters that no dictionary and no list knows: not the personal one, not the names of companies and tools, not
-    /// British spelling, not the words in use. And no name that is only missing its capital ("saskia").
-    private func mayBeASlip(_ word: String, endOf text: String, personalDictionary: Set<String>) -> Bool {
-        guard word.count >= 3, Self.isPlainLowercaseWord(word), !word.hasSuffix("'s"),
-              !personalDictionary.contains(word), !sessionIgnoredWords.contains(word),
-              !Self.developerLexicon.contains(word), !GrammarGuardData.technicalWords.contains(word),
-              !CompanyNames.isUnlikeAnyWord(word), !CompanyNames.nearAWord.contains(word),
-              !WordLists.shared.isInUse(word)
+    /// British spelling, not the words in use. And no name that is only missing its capital ("saskia"). Or the same as the first word of a
+    /// sentence, with a capital (FirstWord.swift).
+    /// - Parameter behind: what was typed behind it since. The spell checker tells the language by it as well.
+    func mayBeASlip(_ word: String, endOf text: String, behind: String = "", personalDictionary: Set<String>) -> Bool {
+        let small = word.lowercased()
+        guard word.count >= 3, Self.isPlainLowercaseWord(word) || Self.hasOnlyAFirstCapital(word) && Self.opensASentence(word, endOf: text),
+              !word.hasSuffix("'s"), !personalDictionary.contains(small), !sessionIgnoredWords.contains(small),
+              !Self.developerLexicon.contains(small), !GrammarGuardData.technicalWords.contains(small),
+              !CompanyNames.isUnlikeAnyWord(small), !CompanyNames.nearAWord.contains(small),
+              !WordLists.shared.isInUse(small), !GrammarGuard.isDrawnOut(small)
         else { return false }
         // Every key asks about the last words, twice, and the spell checker is another process, which a busy Mac can keep waiting
-        if let known = unknownWords[word] { return known }
-        let isUnknown = isMisspelt(word, endOf: text) && !isSpelledRight(word) && !isSpelledRight(word, language: "en_GB")
-            && !isSpelledRight(word.prefix(1).uppercased() + word.dropFirst())
+        if let known = unknownWords[word + behind] { return known }
+        let isUnknown = isMisspelt(word, endOf: text, behind: behind) && !isSpelledRight(small) && !isSpelledRight(small, language: "en_GB")
+            && !isSpelledRight(small.prefix(1).uppercased() + small.dropFirst())
         if unknownWords.count >= 8 { unknownWords.removeAll() }
-        unknownWords[word] = isUnknown
+        unknownWords[word + behind] = isUnknown
         return isUnknown
     }
 

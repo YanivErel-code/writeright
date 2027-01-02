@@ -75,6 +75,16 @@ extension GrammarGuard {
         }
 
         public var table: [ChangeClass: Limits]
+        /// For a text that is one word no dictionary has: the model has to be at least as sure as this (GrammarGuardShortText.swift).
+        public var alone: Double
+        /// For a line of up to four words: the limits that are other ones there. A reach that is not named here has the one of `table`.
+        public var short: [ChangeClass: Limits]
+
+        init(table: [ChangeClass: Limits], alone: Double = never, short: [ChangeClass: Limits] = [:]) {
+            self.table = table
+            self.alone = alone
+            self.short = short
+        }
 
         /// The usual limit of a class. Setting it sets it for every reach. A class that is not in the table is never let
         /// through.
@@ -110,7 +120,7 @@ extension GrammarGuard {
             .apostrophe: Limits(0.5),
             .capital: Limits(0.95),
             .punctuation: Limits(never),
-        ])
+        ], alone: 0.45, short: [.meaningTurner: Limits(0.9, [.mixedUp: 0.6])])
 
         /// For the 0.6B model since version 1.3.8 (`MeasuredModel.compactReader`): the limits of the one before it. It
         /// is the same model in a smaller file, with fewer words in its table, and was not trained further.
@@ -134,7 +144,7 @@ extension GrammarGuard {
             .apostrophe: Limits(0.5),
             .capital: Limits(0.95),
             .punctuation: Limits(never),
-        ])
+        ], alone: 0.7, short: [.meaningTurner: Limits(0.85, [.mixedUp: 0.6])])
     }
 
     // MARK: The review
@@ -186,7 +196,8 @@ extension GrammarGuard {
         )
         context.commands = commands(in: a)
         let hasAWordThatIsRight = a.contains { isAWordToProofread($0, protectedWords: context.protectedWords) }
-        guard hasAWordThatIsRight || hasWordsToRead(a, protectedWords: context.protectedWords) else { return nothing }
+        let isOneWord = isOneUnknownWord(a, protectedWords: context.protectedWords), thresholds = thresholds.forAText(ofWords: a.count)
+        guard hasAWordThatIsRight || isOneWord || hasWordsToRead(a, protectedWords: context.protectedWords) else { return nothing }
 
         let steps = withBrokenWordsSeen(align(a, b), context)
         for step in steps {
@@ -199,7 +210,7 @@ extension GrammarGuard {
         measureReaches(steps, &context, confidence, thresholds)
         let moves = movedWords(steps, context)
         var items = whatIsWished(steps, moves, context, confidence)
-        decide(&items, moves, context, thresholds, asAWhole: !hasAWordThatIsRight)
+        decide(&items, moves, context, thresholds, asAWhole: !hasAWordThatIsRight, isOneWord: isOneWord)
         for item in items where item.isKept {
             guard let wish = item.wish, let last = item.tokens.last else { continue }
             context.gone.formUnion(wish.word.isEmpty ? item.tokens : item.tokens.dropLast())
@@ -227,11 +238,12 @@ extension GrammarGuard {
         guard tokens.count <= mostWordsOfAText else { return false }
         return LookupBudget.$current.withValue(LookupBudget(questions: dictionaryQuestionsForOneReview(words: tokens.count))) {
             tokens.contains { isAWordToProofread($0, protectedWords: protectedWords) } || hasWordsToRead(tokens, protectedWords: protectedWords)
+                || isOneUnknownWord(tokens, protectedWords: protectedWords)
         }
     }
 
-    /// "tahnk yuo", "wehn wil lyou cmoe": not one word of it is right, and it may be repaired all the same. One such word by
-    /// itself is as likely a name ("buildbox").
+    /// "tahnk yuo", "wehn wil lyou cmoe": not one word of it is right, and it may be repaired all the same. (One such word by
+    /// itself is as likely a name, "buildbox": `isOneUnknownWord`.)
     static func hasWordsToRead(_ tokens: [Token], protectedWords: Set<String>) -> Bool {
         tokens.lazy.filter { $0.core.count >= 2 && !isProtected($0, protectedWords: protectedWords) }.prefix(2).count == 2
     }
@@ -391,8 +403,10 @@ extension GrammarGuard {
             wish.refused = .punctuation
         } else if isTheOtherWayOfWriting(from.lower, to.lower) {
             wish.refused = .differentWord
-        } else if GrammarGuardData.writtenAsSpoken.contains(from.lower) || [.twoSlips, .threeSlips, .further].contains(context.reaches[i]) && isANameTypedSmall(from) {
-            // (the second: "send it to mehmet" -> "to me". One slip away it may be a slip: "my brian hurts")
+        } else if GrammarGuardData.writtenAsSpoken.contains(from.lower) || changeClass == .unknownToKnown && isDrawnOut(from.lower)
+                    || [.twoSlips, .threeSlips, .further].contains(context.reaches[i]) && isANameTypedSmall(from)
+        {
+            // (the last: "send it to mehmet" -> "to me". One slip away it may be a slip: "my brian hurts")
             wish.refused = .protected
         } else if changeClass == .wordForm,
                   isWrongInFrontOfItsSubject(i, becoming: to.lower, context) || context.isSentenceStart(i) && Inflection.relations(from: from.lower, to: to.lower).contains(.toBase)
@@ -403,7 +417,7 @@ extension GrammarGuard {
             // (not a person: "barbora" is no misspelt "Barbara".) It may be a name of its own, so the model has to be as sure as of a word that is
             // right, and it has to be near: "latvija" is not "Latvian"
             wish.changeClass = .otherWord
-            wish.refused = [.oneSlip, .listed].contains(context.reaches[i]) ? nil : .notClose
+            wish.refused = [.oneSlip, .mixedUp, .listed].contains(context.reaches[i]) ? nil : .notClose
         } else if !isAWord(to.core, for: from.core, context) {
             wish.refused = .notAWord
         } else if [.otherWord, .meaningTurner].contains(changeClass), context.reaches[i] == .further, !isAWordOfItsOwn(from) {
@@ -856,12 +870,19 @@ extension GrammarGuard {
 
     /// `asAWhole`: no word of the text was right, and nothing tells which language it is. Then every change leans on every
     /// other, no word may be left that nobody can read, and the model has to be as sure as of a word that is right.
-    private static func decide(_ items: inout [Item], _ moves: [Int: Int], _ context: Context, _ thresholds: Thresholds, asAWhole: Bool) {
+    /// `isOneWord`: it is a single one. Only another word may take its place, and how sure the model has to be is `Thresholds.alone`.
+    private static func decide(_ items: inout [Item], _ moves: [Int: Int], _ context: Context, _ thresholds: Thresholds, asAWhole: Bool, isOneWord: Bool) {
         let (groups, asOne, pairs) = asAWhole ? (items.map { _ in 0 }, Set(items.indices), []) : tieTogether(items, moves, context)
         let isLeftUnread = asAWhole && items.contains { item in
-            item.wish == nil && item.tokens.contains { context.a[$0].core.count >= 2 && !context.isProtected(context.a[$0]) }
+            item.wish == nil && item.tokens.contains {
+                // ("gg", "lol": everybody can read those)
+                context.a[$0].core.count >= 2 && !context.isProtected(context.a[$0]) && !isAWordOfItsOwn(context.a[$0]) && !WordLists.shared.isInUse(context.a[$0].lower)
+            }
         }
-        func limit(_ wish: Wish) -> Double { max(thresholds[wish.changeClass, wish.reach], asAWhole ? thresholds[.otherWord] : 0) }
+        func limit(_ wish: Wish) -> Double {
+            if isOneWord { return limitForOneWord(wish.changeClass, wish.reach, thresholds) }
+            return max(thresholds[wish.changeClass, wish.reach], asAWhole ? thresholds[.otherWord] : 0)
+        }
         /// Whether these are kept: all of them, or none. Each needs the confidence its own kind asks for.
         func areKept(_ places: [Int]) -> Bool {
             !isLeftUnread && places.compactMap { items[$0].wish }.allSatisfy { $0.refused == nil && $0.confidence >= limit($0) }
@@ -883,7 +904,7 @@ extension GrammarGuard {
                         reason = wish.reason
                     } else {
                         // (which one of them it was that the others go down with)
-                        let isNever = thresholds[wish.changeClass, wish.reach] == Thresholds.never
+                        let isNever = limit(wish) == Thresholds.never
                         reason = wish.refused ?? (isNever ? .notClose : wish.confidence < limit(wish) ? .notSure : .partOfARefusedChange)
                     }
                     items[place].isKept = isKept

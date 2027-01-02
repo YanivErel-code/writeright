@@ -44,9 +44,11 @@ final class GrammarGuardReachTests: XCTestCase {
         let cases: [(Reach, [(String, String)])] = [
             // Another form of the word, also one with the wrong ending, and a contraction: whatever letters they share
             (.sameWord, [("go", "went"), ("buyed", "bought"), ("dont", "don't"), ("well", "we'll"), ("is", "are"), ("five", "fifth")]),
-            (.oneSlip, [("gardn", "garden"), ("gadren", "garden"), ("lamb", "lamp"), ("your", "you're")]),
-            // Two slips by their letters, and the mix-up everybody knows
-            (.oneSlip, [("there", "their"), ("write", "right"), ("rain", "reign")]),
+            (.oneSlip, [("gardn", "garden"), ("gadren", "garden"), ("lamb", "lamp")]),
+            // One slip or two by their letters, and the mix-up everybody knows
+            (.mixedUp, [("than", "then"), ("to", "too"), ("your", "you're"), ("there", "their"), ("write", "right"), ("rain", "reign")]),
+            // Forms of one word, and nobody mixes them up by their sound
+            (.oneSlip, [("i", "me"), ("who", "whom")]),
             // Nothing but the letter at the edge goes. Not where it is missing, or stands inside
             (.edgeSlip, [("xlamp", "lamp"), ("lampz", "lamp"), ("lampp", "lamp"), ("xtub", "tub")]),
             (.oneSlip, [("lam", "lamp"), ("amp", "lamp"), ("laamp", "lamp"), ("lmap", "lamp"), ("zub", "tub")]),
@@ -95,6 +97,7 @@ final class GrammarGuardReachTests: XCTestCase {
             (.otherWord, .twoSlips, "we painted the fender", "we painted the fence", "fence"),
             (.otherWord, .further, "we bought a carnation at the fair", "we bought a carriage at the fair", "carriage"),
             (.meaningTurner, .oneSlip, "I do now know her", "I do not know her", "not"),
+            (.meaningTurner, .mixedUp, "we sat there and ate there lunch", "we sat there and ate their lunch", "their"),
             (.meaningTurner, .twoSlips, "we sat by the door", "we sat on the door", "on"),
             (.meaningTurner, .further, "we waited for her", "we waited with her", "with"),
             (.wordForm, .sameWord, "she go to school by bus", "she goes to school by bus", "goes"),

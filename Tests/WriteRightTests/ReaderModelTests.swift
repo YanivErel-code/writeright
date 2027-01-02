@@ -234,10 +234,14 @@ final class ReaderModelTests: XCTestCase {
         let every = try await run("tahnk yuo", pieces([("thank", 0.98), (" you", 0.97)]))
         XCTAssertEqual(every.sent, "tahnk yuo")
         XCTAssertEqual(every.offered, "thank you")
-        for text in ["buildbox", "KX4471 zimtor"] {
-            let one = try await run(text, pieces([("building", 1)]))
-            XCTAssertNil(one.sent, "one such word is as likely a name")
-        }
+        let code = try await run("KX4471 zimtor", pieces([("building", 1)]))
+        XCTAssertNil(code.sent, "one such word beside a code is as likely a name")
+        // One by itself is sent, and a single slip may be put right in it (ShortTextTests)
+        let one = try await run("buildbox", pieces([("building", 1)]))
+        XCTAssertEqual(one.sent, "buildbox")
+        XCTAssertNil(one.offered)
+        let slip = try await run("definatly", pieces([("definitely", 0.9)]))
+        XCTAssertEqual(slip.offered, "definitely")
         XCTAssertFalse(GrammarGuard.hasSomethingToProofread("tahnk yuo", personalDictionary: []))
     }
 

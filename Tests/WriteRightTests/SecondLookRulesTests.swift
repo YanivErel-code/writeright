@@ -245,9 +245,9 @@ final class SecondLookRulesTests: XCTestCase {
         ] as [(Typist) -> Void] {
             let (typist, _) = try typist(makes: [:])
             typist.type("We met the compnies there ")
-            XCTAssertEqual(typist.corrector.unknownWords, ["compnies": true])
+            XCTAssertEqual(typist.corrector.unknownWords, ["compnies there": true])
             typist.wait(1)
-            XCTAssertEqual(typist.corrector.unknownWords, ["compnies": true])
+            XCTAssertEqual(typist.corrector.unknownWords, ["compnies there": true])
             forget(typist)
             XCTAssertEqual(typist.corrector.unknownWords, [:])
         }

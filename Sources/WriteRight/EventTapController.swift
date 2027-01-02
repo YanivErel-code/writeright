@@ -790,6 +790,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         let streakBefore = corrector.capsLockStreakActive
         debug.word(typedText, endedBy: delimiter, fixer: corrector)
         let latest = DispatchTime.now() + SecondLook.longestHold
+        let lettersSettleAFirstWord = FastTypoCorrector.lettersSettleAFirstWord(
+            before: last.marks.isEmpty ? delimiter : String(last.marks.prefix(1)), isLookedAtAgain: looksAgain
+        )
 
         return LiveCorrectionSteps.run(
             heldBackHere: heldBack,
@@ -805,7 +808,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 corrector.mayCorrectTrailingSpan(
                     in: typedText,
                     allowFieldStartCapitalization: !inTerminal,
-                    personalDictionary: dictionary
+                    personalDictionary: dictionary,
+                    lettersSettleAFirstWord: lettersSettleAFirstWord
                 ) || mayTakeASecondLook(in: typedText)
             },
             gate: {
@@ -820,7 +824,8 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                             in: allowed.text,
                             allowFieldStartCapitalization: allowed.fieldStartCapital,
                             personalDictionary: dictionary,
-                            resumingCapsLockStreak: streakBefore
+                            resumingCapsLockStreak: streakBefore,
+                            lettersSettleAFirstWord: lettersSettleAFirstWord
                         )
                     }.map { LiveFix($0, behind: last.marks) } ?? secondLook(in: allowed.text, upTo: last, onScreen: allowed.onScreen, before: latest)
                 }
@@ -887,6 +892,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
             )
         }
     }
+
+    /// There is a model that looks once more at a word that was left.
+    var looksAgain: Bool { secondLook?.isReady == true }
 
     /// The same for the Playground, where no keys are sent and nothing is remembered of what was put back.
     func secondLookInThePlayground(at text: String, before latest: DispatchTime, beforeReturn: Bool) -> LiveFix? {

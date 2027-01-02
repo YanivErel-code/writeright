@@ -53,14 +53,18 @@ enum GrammarGuardData {
         ["casual", "causal"], ["expect", "except"], ["united", "untied"], ["though", "through"],
         ["though", "thought"], ["thorough", "through"], ["bought", "brought"],
         ["internal", "eternal"], ["tracking", "tracing"],
-        // Grammar pairs
-        ["a", "an"], ["this", "these"], ["that", "those"], ["i", "me"], ["he", "him"],
-        ["she", "her"], ["we", "us"], ["they", "them"], ["who", "whom"], ["of", "have"],
-        ["you", "your"],
+        // (and the grammar pairs below)
         // A contraction and the word it turns into without its apostrophe
         ["lets", "let's"], ["cant", "can't"], ["wont", "won't"], ["ill", "i'll"], ["well", "we'll"],
         ["hell", "he'll"], ["shell", "she'll"], ["id", "i'd"], ["wed", "we'd"], ["shed", "she'd"],
         ["were", "we're"], ["thats", "that's"], ["whats", "what's"],
+    ] + grammarPairs
+
+    /// Forms of one word, or as good as that. Nobody mixes them up by their sound: "me neither" is no "I neither".
+    static let grammarPairs: [[String]] = [
+        ["a", "an"], ["this", "these"], ["that", "those"], ["i", "me"], ["he", "him"],
+        ["she", "her"], ["we", "us"], ["they", "them"], ["who", "whom"], ["of", "have"],
+        ["you", "your"],
     ]
 
     /// A rare word that is nearly always a slip for a common one. It may become the common word;
@@ -111,6 +115,13 @@ enum GrammarGuardData {
     static let writtenAsSpoken: Set<String> = [
         "yall", "dyou", "dya", "twas", "tis", "coupla", "rando", "coulda", "woulda", "shoulda", "mighta", "oughta", "hafta", "gonna", "wanna", "gotta", "kinda", "sorta", "lemme",
         "gimme", "dunno", "innit", "cos", "dnd",
+    ]
+
+    /// Said longer for the sound of it, and written so: "yeahh", "heyyy", "soo" (`GrammarGuard.isDrawnOut`). Only words that end in a sound that
+    /// can be held: "goodd" is a slip.
+    static let saidLonger: Set<String> = [
+        "yeah", "yes", "yay", "no", "nah", "hey", "hi", "hello", "bye", "okay", "please", "sorry", "so", "ah", "oh", "aw", "wow", "ugh", "hm", "ha", "haha", "lol", "omg",
+        "really", "very", "bro", "man", "boo", "woo", "why", "ya", "yo",
     ]
 
     /// Short forms written with a full stop that does not end the sentence.

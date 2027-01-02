@@ -673,6 +673,7 @@ public final class FastTypoCorrector {
         // A word typed with a capital letter that the dictionary does not know is far more often a
         // name, a product or a place than a typo. Only the curated table above may change one;
         // silently turning somebody's surname into a different word is the worst thing this can do.
+        // (The first word of a sentence has one in any case: FirstWord.swift)
         if word.first?.isUppercase == true { return debugWord?.left(.capitalInFront) }
 
         // "infact" is two words, and "two partys" are parties: the right one is too far away to be seen here, and a wrong one is near
@@ -837,10 +838,10 @@ public final class FastTypoCorrector {
         return NSRange(location: (text as NSString).length - length, length: length)
     }
 
-    func isMisspelt(_ word: String, endOf text: String) -> Bool {
+    func isMisspelt(_ word: String, endOf text: String, behind: String = "") -> Bool {
         let range = Self.range(of: word, endOf: text)
         return NSSpellChecker.shared.check(
-            text, range: range, types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: nil,
+            text + behind, range: range, types: NSTextCheckingResult.CheckingType.spelling.rawValue, options: nil,
             inSpellDocumentWithTag: spellDocumentTag, orthography: nil, wordCount: nil
         ).contains { $0.resultType == .spelling && NSEqualRanges($0.range, range) }
     }
@@ -1017,11 +1018,13 @@ public final class FastTypoCorrector {
     /// Evaluates the trailing token (or 2-word accidental Caps-Lock pair) in `bufferText` right before a delimiter.
     /// Fixes typos, inverted Caps Lock (`tHIS` -> `This`), accidental Caps-Lock streaks (`ARE YOU DONE OR` -> `Are you done or`,
     /// `WHA IS THIS?` -> `What is this?`), and sentence-start capitalization (`? and` -> `? And`).
+    /// - Parameter lettersSettleAFirstWord: a first word with a capital may be changed by its letters alone (`lettersSettleAFirstWord(before:isLookedAtAgain:)`).
     public func correctTrailingSpan(
         in bufferText: String,
         allowFieldStartCapitalization: Bool,
         personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary,
-        resumingCapsLockStreak: Bool? = nil
+        resumingCapsLockStreak: Bool? = nil,
+        lettersSettleAFirstWord: Bool = false
     ) -> (oldLength: Int, original: String, replacement: String)? {
         // Lets a caller evaluate the same keystroke a second time (against the text read back from
         // the app) from the same starting state as the first.
@@ -1033,6 +1036,7 @@ public final class FastTypoCorrector {
             allowFieldStartCapitalization: allowFieldStartCapitalization,
             personalDictionary: personalDictionary,
             closeWords: .decide,
+            lettersSettleAFirstWord: lettersSettleAFirstWord,
             streakState: &capsLockStreakActive
         )
     }
@@ -1045,13 +1049,15 @@ public final class FastTypoCorrector {
     public func mayCorrectTrailingSpan(
         in bufferText: String,
         allowFieldStartCapitalization: Bool,
-        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary
+        personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary,
+        lettersSettleAFirstWord: Bool = false
     ) -> Bool {
         correctTrailingSpanInternal(
             in: bufferText,
             allowFieldStartCapitalization: allowFieldStartCapitalization,
             personalDictionary: personalDictionary,
             closeWords: .probe,
+            lettersSettleAFirstWord: lettersSettleAFirstWord,
             streakState: &capsLockStreakActive
         ) != nil
     }
@@ -1083,6 +1089,7 @@ public final class FastTypoCorrector {
         allowFieldStartCapitalization: Bool,
         personalDictionary: Set<String>,
         closeWords handling: CloseWordsHandling,
+        lettersSettleAFirstWord: Bool = false,
         streakState: inout Bool
     ) -> (oldLength: Int, original: String, replacement: String)? {
         // Looked at before the rules run, so that the model is not asked about such a word.
@@ -1099,6 +1106,7 @@ public final class FastTypoCorrector {
             allowFieldStartCapitalization: allowFieldStartCapitalization,
             personalDictionary: personalDictionary,
             closeWords: handling,
+            lettersSettleAFirstWord: lettersSettleAFirstWord,
             streakState: &streakState
         ) else { return nil }
         guard PersonalWords.areKept(from: span.original, in: span.replacement, of: personalDictionary) else {
@@ -1113,6 +1121,7 @@ public final class FastTypoCorrector {
         allowFieldStartCapitalization: Bool,
         personalDictionary: Set<String>,
         closeWords handling: CloseWordsHandling,
+        lettersSettleAFirstWord: Bool = false,
         streakState: inout Bool
     ) -> (oldLength: Int, original: String, replacement: String)? {
         guard !bufferText.isEmpty, let lastCh = bufferText.last, !lastCh.isWhitespace else {
@@ -1240,6 +1249,7 @@ public final class FastTypoCorrector {
         // 4. Standard spelling fix + sentence-start capitalization
         streakState = false
         let baseFix = correctWord(word, inSentence: bufferText, personalDictionary: personalDictionary, closeWords: handling)
+            ?? (lettersSettleAFirstWord ? firstWordByItsLetters(word, endOf: bufferText, personalDictionary: personalDictionary) : nil)
         var candidate = baseFix ?? word
 
         let atStart = isAtSentenceStart(

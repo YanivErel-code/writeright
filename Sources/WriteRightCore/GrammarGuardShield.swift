@@ -64,6 +64,8 @@ extension GrammarGuard {
         if isKnown { return standsAsAName && (isAWordAsWell || Lexicon.shared.suggestions(for: owner).contains(owner)) }
         // "Jon" is not "Join", unless it stands where no name would. "Th" is in the dictionary as well, and nobody's name
         if isKnownAsAName {
+            // ("Thuy" -> "They": the only word of a text opens no sentence)
+            if context.a.count == 1 { return true }
             let canBeSpoken = token.lower.contains { "aeiouy".contains($0) } || token.lower == "ng"
             return !opens || standsAsAName && canBeSpoken
         }

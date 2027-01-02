@@ -214,7 +214,10 @@ struct PlaygroundTab: View {
             let latest = DispatchTime.now() + SecondLook.longestHold
             let span = lastChar == "\n"
                 ? controller.corrector.fixBeforeReturn(in: beforeDelim, personalDictionary: dictionary)
-                : controller.corrector.correctTrailingSpan(in: beforeDelim, allowFieldStartCapitalization: true, personalDictionary: dictionary)
+                : controller.corrector.correctTrailingSpan(
+                    in: beforeDelim, allowFieldStartCapitalization: true, personalDictionary: dictionary,
+                    lettersSettleAFirstWord: FastTypoCorrector.lettersSettleAFirstWord(before: String(lastChar), isLookedAtAgain: controller.looksAgain)
+                )
             if let fix = span.map({ LiveFix($0) })
                 ?? controller.secondLookInThePlayground(at: beforeDelim, before: latest, beforeReturn: lastChar == "\n")
             {
@@ -235,9 +238,8 @@ struct PlaygroundTab: View {
 
     private func runGrammarCheck(immediately: Bool) {
         session.debounceTask?.cancel()
-        guard let extracted = WordDiff.extractActiveSentence(from: session.text, caretUTF16Location: nil),
-              extracted.sentence.split(whereSeparator: { $0.isWhitespace }).count >= 3
-        else {
+        // (as short as in every other app: "hapy birthday", "tommorow")
+        guard let extracted = WordDiff.extractActiveSentence(from: session.text, caretUTF16Location: nil), extracted.sentence.count >= 4 else {
             session.suggestion = nil
             if session.isChecking {
                 // The check that was just called off leaves no line of its own.

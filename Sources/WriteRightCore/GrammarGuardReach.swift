@@ -19,8 +19,9 @@ extension GrammarGuard {
         /// Another form of the same word ("go" -> "went"), of a number too ("five" -> "fifth"), a contraction, the writer's own letters with the space in
         /// its place ("fi xit" -> "fix it"): the letters say nothing about how far it is.
         case sameWord
-        /// Or two words everybody mixes up: "there" -> "their".
         case oneSlip
+        /// Two words everybody mixes up, however many letters they share: "there" -> "their", "than" -> "then".
+        case mixedUp
         /// One slip, and the new word stands whole in the typed one: only the letter at its edge goes, "xlamp" -> "lamp". A word in no
         /// dictionary that looks so is as often the name of a thing, a word of another language or one the dictionary lacks, and the
         /// model takes it for the word it knows. Where it was 0.35 to 0.9 sure, in some 8,200 lines people typed, it was right 3 times and
@@ -54,7 +55,8 @@ extension GrammarGuard {
         let data = GrammarGuardData.self, x = without("'", in: typed), y = without("'", in: proposed)
         if x == y || !Inflection.relations(from: typed, to: proposed).isEmpty { return .sameWord }
         if let value = data.valueOfANumber[typed], value == data.valueOfANumber[proposed] { return .sameWord }
-        if data.confusablePartners[typed]?.contains(proposed) == true || data.soundAlike[typed]?.contains(proposed) == true { return .oneSlip }
+        if data.confusablePartners[typed]?.contains(proposed) == true { return data.grammarPairs.contains { $0.contains(typed) && $0.contains(proposed) } ? .oneSlip : .mixedUp }
+        if data.soundAlike[typed]?.contains(proposed) == true { return .mixedUp }
         // (an apostrophe is no letter: "your" and "you're" are one slip apart)
         switch slips(from: x, to: y) {
         case ...1: return losesTheLetterAtItsEdge(x, as: y) ? .edgeSlip : .oneSlip
@@ -120,7 +122,7 @@ extension GrammarGuard {
             }
             // (not "tehm", where all letters of "them" are there)
             if reach == .oneSlip, typed.lower.count <= lettersOfAShortWord, typed.lower.sorted() != proposed.lower.sorted(), changeClass(i, j, context) == .unknownToKnown { context.reaches[i] = .shortWord }
-            guard ![.sameWord, .oneSlip, .edgeSlip].contains(reach), isMisspelt(i, j, context), context.suggestionListsLeft > 0 else { continue }
+            guard ![.sameWord, .oneSlip, .mixedUp, .edgeSlip].contains(reach), isMisspelt(i, j, context), context.suggestionListsLeft > 0 else { continue }
 
             context.suggestionListsLeft -= 1
             let list = Lexicon.shared.suggestions(for: typed.lower), nearest = theNearest(in: list, to: typed.lower)
