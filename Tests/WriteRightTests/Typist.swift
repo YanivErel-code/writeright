@@ -27,8 +27,12 @@ final class Typist {
     private(set) var fixes: [String] = []
     /// False for a terminal that does not let other apps read what it shows.
     var terminalShowsItsText = true
+    /// What such a terminal shows when `field` was typed there. (As a rule just that.)
+    var screen: (_ typed: String) -> String = { $0 }
     /// The field offers a list to choose from (`AccessibilityContext.CaretContext.offersAList`).
     var offersAList = false
+    /// False for a field of one line, where no capital is wanted at the start.
+    var isMultiLine = true
     /// False while an input method (Japanese, Chinese, Korean...) is active.
     var plainKeyboardLayout = true
     /// True: the decision about the next fix takes longer than a key waits, and the word stays as typed.
@@ -332,14 +336,16 @@ final class Typist {
     }
 
     private func mayTakeASecondLook(in typedText: String) -> Bool {
-        secondLook?.isReady == true && corrector.mayTakeASecondLook(in: typedText, personalDictionary: settings.personalDictionary)
+        secondLook?.isReady == true && corrector.mayTakeASecondLook(
+            in: typedText, personalDictionary: settings.personalDictionary, inTerminal: buffer.isTerminalApp
+        )
     }
 
     private func secondLook(in text: String, beforeReturn: Bool = false) -> LiveFix? {
         secondLook.flatMap {
             learner.secondLook(
                 in: text, buffer: buffer, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
-                before: .now() + 60, beforeReturn: beforeReturn, now: now
+                before: .now() + 60, onScreen: buffer.isTerminalApp && terminalShowsItsText ? screen(field) : nil, beforeReturn: beforeReturn, now: now
             )
         }
     }
@@ -352,16 +358,19 @@ final class Typist {
                 corrector.resetCapsLockStreak()
                 return .closed("not on screen")
             }
+        } else if !KeystrokeBuffer.isTypedTextEchoed(typedText, inVisibleTail: screen(field)) {
+            corrector.resetCapsLockStreak()
+            return .closed("not on screen")
         }
         return .open((text: typedText, fieldStartCapital: false))
     }
 
     private func editableFieldGate() -> LiveCorrectionSteps.Gate<(text: String, fieldStartCapital: Bool), String> {
-        let textBeforeCaret = String(field.suffix(240))
+        let textBeforeCaret = String(decoding: Array(field.utf16.suffix(240)), as: UTF16.self)
         guard let typedWord = buffer.trailingWordForCorrection(), textBeforeCaret.hasSuffix(typedWord) else {
             corrector.resetCapsLockStreak()
             return .closed("field not readable")
         }
-        return .open((text: textBeforeCaret, fieldStartCapital: field.count <= 240))
+        return .open((text: textBeforeCaret, fieldStartCapital: isMultiLine && field.utf16.count <= 240))
     }
 }

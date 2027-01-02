@@ -2834,11 +2834,12 @@ enum Slip {
 
     /// A letter in front of a word makes a name for something new ("vnext", "ebook"), and not a
     /// slip, unless the finger hit two keys at once ("rthe") or one key twice ("tthe").
-    static func isALetterInFront(of word: String, typed: String) -> Bool {
+    /// - Parameter twoKeysAtOnce: whether keys side by side are taken for such a slip. ("ewallet" and "eshop" are words as well.)
+    static func isALetterInFront(of word: String, typed: String, twoKeysAtOnce: Bool = true) -> Bool {
         guard typed.count >= 4, typed.dropFirst() == word[...],
               let extra = typed.first, let second = word.first
         else { return false }
-        return extra != second && !keysAreNeighbours(extra, second)
+        return extra != second && !(twoKeysAtOnce && keysAreNeighbours(extra, second))
     }
 
     /// The hand lay beside the right keys: every key that was pressed is a key of `meant` or lies

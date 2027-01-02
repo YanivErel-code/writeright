@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// A second look at a word that was left as it was typed.
@@ -129,6 +130,8 @@ public final class SecondLook {
             limit = limits.split
         } else if followsAsTyped(1) {
             guard meant.lowercased() != typed, FastTypoCorrector.isPlainLowercaseWord(meant), isKnown(meant), Slip.cost(typed: typed, meant: meant) <= mostSlips else { return nil }
+            guard let comingIn = FastTypoCorrector.comingIn(meant, for: typed) else { return nil }
+            meant = comingIn
             switch Slip.doubt(that: meant, wasMeantBy: typed) {
             case .none: limit = limits.none
             case .some: limit = limits.some
@@ -235,13 +238,17 @@ extension WordLearner {
     /// - Parameters:
     ///   - text: what stands in front of the caret.
     ///   - buffer: what was typed. A word that is not in it was not typed just now.
+    ///   - onScreen: in a terminal, the last of what it shows. Without that nothing is looked at again there: see `standsInOnePiece`.
     ///   - beforeReturn: the line is about to be sent. Then only where the word in front of Return would be fixed as well.
     public func secondLook(
         in text: String, buffer: KeystrokeBuffer, asking second: SecondLook, for corrector: FastTypoCorrector,
-        personalDictionary: Set<String>, before deadline: DispatchTime, beforeReturn: Bool = false, now: Date = Date()
+        personalDictionary: Set<String>, before deadline: DispatchTime, onScreen: String? = nil, beforeReturn: Bool = false, now: Date = Date()
     ) -> LiveFix? {
         guard second.isReady, DispatchTime.now() + SecondLook.shortestQuestion < deadline, !beforeReturn || WordBeforeReturn.mayBeFixed(in: text) else { return nil }
-        for word in corrector.wordsLeft(in: text, personalDictionary: personalDictionary) where SecondLook.wasTyped(word, in: buffer) {
+        let inTerminal = buffer.isTerminalApp
+        if inTerminal && onScreen == nil { return nil }
+        for word in corrector.wordsLeft(in: text, personalDictionary: personalDictionary, inTerminal: inTerminal) where SecondLook.wasTyped(word, in: buffer) {
+            if inTerminal, let onScreen, !SecondLook.standsInOnePiece(word, in: onScreen) { continue }
             var untilWord = buffer
             for _ in word.behind { untilWord.handleBackspace() }
             var fix: LiveFix?
@@ -256,7 +263,10 @@ extension WordLearner {
             let allowed = beforeReturn
                 ? decideBeforeReturn(on: textUntilWord, fixer: find)
                 : decideEarlier(on: textUntilWord, buffer: untilWord, typedSince: word.behind.count, now: now, fixer: find)
-            if allowed != nil { return fix }
+            if let fix, allowed != nil {
+                if !beforeReturn { wordInFrontChanged(fix, in: text, buffer: buffer) }
+                return fix
+            }
         }
         return nil
     }
@@ -269,22 +279,65 @@ extension SecondLook {
         guard let inFront = buffer.text.dropLast(word.typed.count + word.behind.count).last else { return !buffer.mayContinueAWord }
         return inFront.isWhitespace
     }
+
+    /// Whether a terminal shows the word and what stands behind it in one piece, with one space each, and nowhere with anything else between
+    /// them. An editor there may have begun a new line and indented it: then Backspace would take back other characters than were counted.
+    static func standsInOnePiece(_ word: Word, in onScreen: String) -> Bool {
+        func isOfAWord(_ character: Character?) -> Bool { character.map { $0.isLetter || $0.isNumber } ?? false }
+        let wordsBehind = word.behind.split(whereSeparator: \.isWhitespace)
+        var end = onScreen.endIndex, stands = false
+        while let found = onScreen.range(of: word.typed, options: .backwards, range: onScreen.startIndex..<end) {
+            if !isOfAWord(onScreen[..<found.lowerBound].last), !isOfAWord(onScreen[found.upperBound...].first) {
+                let behind = onScreen[found.upperBound...]
+                if behind.hasPrefix(word.behind) {
+                    stands = stands || !isOfAWord(behind.dropFirst(word.behind.count).first)
+                } else if behind.prefix(2_000).split(whereSeparator: \.isWhitespace).starts(with: wordsBehind) {
+                    return false
+                }
+            }
+            end = found.lowerBound
+        }
+        return stands
+    }
 }
 
 extension FastTypoCorrector {
-    /// Whether a second look may come of it that the last word of `typedText` is finished. Nobody is asked.
-    public func mayTakeASecondLook(in typedText: String, personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary) -> Bool {
-        !wordsLeft(in: typedText, personalDictionary: personalDictionary).isEmpty
+    /// Whether a second look may come of it that the last word of `typedText` is finished. Nobody is asked, and nothing is kept: it is not
+    /// known yet where that was typed, and it may be a password.
+    public func mayTakeASecondLook(
+        in typedText: String, personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary, inTerminal: Bool = false
+    ) -> Bool {
+        let known = unknownWords
+        defer { unknownWords = known }
+        return !wordsLeft(in: typedText, personalDictionary: personalDictionary, inTerminal: inTerminal).isEmpty
+    }
+
+    /// The second look by itself, for a text that no keys are sent to and where nothing is remembered of what was put back (the Playground).
+    public func secondLook(
+        in text: String, asking second: SecondLook, personalDictionary: Set<String>, before deadline: DispatchTime, beforeReturn: Bool = false
+    ) -> LiveFix? {
+        guard second.isReady, !beforeReturn || WordBeforeReturn.mayBeFixed(in: text) else { return nil }
+        for word in wordsLeft(in: text, personalDictionary: personalDictionary) {
+            guard let meant = second.meant(by: word, before: deadline, isKnown: isAWordPeopleUse) else { continue }
+            let fix = LiveFix(word: word.typed, meant: meant, behind: word.behind)
+            if fix.back <= SecondLook.furthestBack { return fix }
+        }
+        return nil
     }
 
     /// The words near the end of `text` that no dictionary knows and that may get a second look now that the last word is finished, the
     /// one further back first. Nobody is asked. What kind of word it is decides, and not why it was left: see `mayBeASlip`.
-    /// - Parameter text: what stands in front of the caret, up to the end of the last word.
-    func wordsLeft(in text: String, personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary) -> [SecondLook.Word] {
+    /// - Parameters:
+    ///   - text: what stands in front of the caret, up to the end of the last word.
+    ///   - inTerminal: `text` is a line typed there. Its first word may be the name of a command ("whatis grep") and is left alone.
+    func wordsLeft(
+        in text: String, personalDictionary: Set<String> = AppSettings.defaultPersonalDictionary, inTerminal: Bool = false
+    ) -> [SecondLook.Word] {
         let line = text[(text.lastIndex(where: \.isNewline).map { text.index(after: $0) } ?? text.startIndex)...]
         let tokens = line.split(separator: " ", omittingEmptySubsequences: false)
         return (1...SecondLook.wordsBehind).reversed().compactMap { count in
             guard tokens.count > count, tokens.suffix(count).allSatisfy(SecondLook.isAWord) else { return nil }
+            if inTerminal, tokens.dropLast(count + 1).allSatisfy(\.isEmpty) { return nil }
             let typed = String(tokens[tokens.count - 1 - count]), behind = tokens.suffix(count).map { " " + $0 }.joined()
             guard behind.count < SecondLook.furthestBack else { return nil }
             let untilWord = String(text.dropLast(behind.count))
@@ -314,5 +367,34 @@ extension FastTypoCorrector {
     /// A word that may come in: people use it, and the spell checker knows it too.
     func isAWordPeopleUse(_ word: String) -> Bool {
         (WordLists.shared.isInUse(word) || GrammarGuardData.contractionsWithoutApostrophe.values.contains(word)) && isSpelledRight(word)
+    }
+
+    /// What comes in for a word that was left when `meant` was read out of it, or nil to leave it. What keeps a word from being changed at its
+    /// end (`correctWord`) keeps it from that when there are words behind it, however sure the model is.
+    static func comingIn(_ meant: String, for typed: String) -> String? {
+        let checker = NSSpellChecker.shared
+        func cost(_ word: String) -> Double { Slip.cost(typed: typed, meant: word) }
+        func isRight(_ word: String, in language: String) -> Bool {
+            checker.checkSpelling(of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound
+        }
+        // "tyres" for "tires", which no rule makes of it
+        let others = GrammarGuardData.writtenBothWays.filter { $0.contains(meant) }.flatMap { $0 }.filter { $0 != meant }.sorted()
+        // "infact" is two words, and not "intact"
+        guard GrammarGuardData.writtenAsOne[typed] == nil,
+              let word = inTheEnglish(of: typed, meant, others: others, isBritish: {
+                  // ("four" is no British "for", nor "filled" a "filed": of the short words, those in use that are right on both sides.
+                  // And "lettres" is French)
+                  isRight($0, in: "en_GB") && $0 != "lettres"
+                      && !(meant.count < 8 && WordLists.shared.isInUse($0) && isRight($0, in: "en_US") && isRight(meant, in: "en_GB"))
+              }),
+              // "vnext" is a name and not "next". Here "eshop" is one too: where the finger clearly hit two keys, the word was put right at its end
+              !Slip.isALetterInFront(of: word, typed: typed, twoKeysAtOnce: false),
+              // Nobody is told a politer word for the one that is as near
+              !UnofferedWords.oneEditFrom(typed).contains(where: { $0 != word && cost($0) <= cost(word) })
+        else { return nil }
+        // "airtag" is a name without its capitals, and not "airbag"
+        let range = NSRange(location: 0, length: (typed as NSString).length)
+        let guesses = checker.guesses(forWordRange: range, in: typed, language: "en_US", inSpellDocumentWithTag: 0) ?? []
+        return guesses.contains { $0.lowercased() == typed } ? nil : word
     }
 }

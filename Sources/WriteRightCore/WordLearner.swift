@@ -28,7 +28,7 @@ public final class WordLearner {
     private let isKnownWord: (String) -> Bool
     /// The line that could not be compared with the screen (`noteLineNotSeenOnScreen`).
     private var unseenLine: (app: String, run: Int, length: Int)?
-    /// The line whose last word Return fixed last, as a number. Typed the same once more, in the same place, it was meant so.
+    /// The place behind the word that Return fixed last (`RejectionMemory.place`). Typed the same once more, in the same place, it was meant so.
     private var lineFixedByReturn: Int?
     /// The apps in which that happened since WriteRight started: terminals that do not let other
     /// apps read their text. There are only a handful of such apps.
@@ -105,10 +105,15 @@ public final class WordLearner {
         fixer: () -> (oldLength: Int, original: String, replacement: String)?
     ) -> (oldLength: Int, original: String, replacement: String)? {
         unseenLine = nil
-        let line = RejectionMemory.fingerprint(text)
+        let line = RejectionMemory.place(after: text)
         guard line != lineFixedByReturn, !memory.wordCameBack(atTheEndOf: text), let span = fixer() else { return nil }
         lineFixedByReturn = line
         return span
+    }
+
+    /// A second look changed a word with more behind it: see `RejectionMemory.wordInFrontChanged`.
+    func wordInFrontChanged(_ fix: LiveFix, in text: String, buffer: KeystrokeBuffer) {
+        memory.wordInFrontChanged(fix, in: text, buffer: buffer)
     }
 
     /// True when the word at the end of `text` stands where the person put it back.
@@ -201,12 +206,14 @@ public final class WordLearner {
         } else {
             memory.forgetOld(now: now)
         }
+        if !settings.liveTypoAutoCorrect { corrector.forgetUnknownWords() }
         storePendingRejections()
     }
 
     public func forgetRecent() {
         memory.forgetRecent()
         lineFixedByReturn = nil
+        corrector.forgetUnknownWords()
     }
 
     // MARK: -

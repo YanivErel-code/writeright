@@ -206,13 +206,13 @@ public struct RejectionMemory {
         let app: String
         let time: Date
         /// Fingerprint of the text in front of the word, as the fix was computed from it.
-        let place: Int
+        var place: Int
         /// The typing run of the keystroke buffer, nil when the buffer did not hold the word.
         let run: Int?
         /// Where the word starts in the keystroke buffer, and a fingerprint of what the buffer
         /// holds before it. Both mean something only within `run`.
-        let wordStart: Int
-        let typedFront: Int
+        var wordStart: Int
+        var typedFront: Int
         /// False when the word was typed where WriteRight could not see that it was shown on
         /// screen. Such a word is never saved or shown, whatever is done with its fix.
         let mayBeLearned: Bool
@@ -232,6 +232,8 @@ public struct RejectionMemory {
         /// How many times this word was fixed in this place, this time included.
         var timesFixedHere = 1
         var confirmation: Confirmation?
+        /// Where it stood before the fix with the number `by` changed a word in front of it (`wordInFrontChanged`).
+        var stoodAt: (by: Int, place: Int, wordStart: Int, typedFront: Int)?
     }
 
     private struct Count {
@@ -532,6 +534,23 @@ public struct RejectionMemory {
         return Review(fixAllowed: false, outcome: outcome)
     }
 
+    /// The fix that was just let through changes a word with more behind it (`SecondLook`). What was fixed there stands behind another text from
+    /// now on, and its place goes along: typed again there, the word is known as before.
+    /// - Parameter text: what stands in front of the caret. Like the buffer, it ends with `fix.original`.
+    mutating func wordInFrontChanged(_ fix: LiveFix, in text: String, buffer: KeystrokeBuffer) {
+        guard let latestFix, !fix.behind.isEmpty, text.hasSuffix(fix.original), buffer.text.hasSuffix(fix.original) else { return }
+        let end = buffer.text.count - fix.behind.count
+        for index in fixes.indices where fixes[index].app == buffer.appBundleId && fixes[index].run == buffer.typingRun {
+            let old = fixes[index]
+            guard old.id != latestFix, old.wordStart > end, Self.fingerprint(String(buffer.text.prefix(old.wordStart))) == old.typedFront else { continue }
+            let changed = fix.meant + String(fix.behind.prefix(old.wordStart - end))
+            fixes[index].stoodAt = (latestFix, old.place, old.wordStart, old.typedFront)
+            fixes[index].place = Self.place(after: text.dropLast(fix.original.count) + changed)
+            fixes[index].wordStart += fix.meant.count - fix.word.count
+            fixes[index].typedFront = Self.fingerprint(String(buffer.text.dropLast(fix.original.count)) + changed)
+        }
+    }
+
     /// Asked at Return about the word in front of it, right after `noteKey(.lineEnd)`: was it fixed in this place before, and stands
     /// there as it was typed again? Then it stays. A space may fix such a word once more, because Delete takes that back. What was sent
     /// with Return nobody takes back.
@@ -558,6 +577,12 @@ public struct RejectionMemory {
               fixes[index].state == .replaced
         else { return }
         fixes[index].state = .restored
+        for k in fixes.indices {
+            // And the words behind it stand where they stood
+            guard let old = fixes[k].stoodAt, old.by == id else { continue }
+            (fixes[k].place, fixes[k].wordStart, fixes[k].typedFront) = (old.place, old.wordStart, old.typedFront)
+            fixes[k].stoodAt = nil
+        }
         justPutBack = (id, buffer.typingRun)
         // Option-Delete asks for the word to go. The key listener puts the typed word back for it
         // all the same, but that is not the person saying "my word back": nothing waits for the
@@ -971,9 +996,18 @@ public struct RejectionMemory {
     }
 
     /// A place in a text: the fingerprint of the words in front of it, however they are spaced.
-    private static func place(after front: some StringProtocol) -> Int {
-        fingerprint(front.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "))
+    ///
+    /// What is read from a field is a window that ends at the caret, and the same word is asked about with nothing behind it and with one
+    /// or two words behind it (`SecondLook`). So only so much of the text counts as is there each time: where the window begins must not
+    /// decide whether a place is recognised.
+    static func place(after front: some StringProtocol) -> Int {
+        let near = String(decoding: Array(front.utf16.suffix(lengthOfAPlace)), as: UTF16.self)
+        return fingerprint(near.split(whereSeparator: { $0.isWhitespace }).joined(separator: " "))
     }
+
+    /// In UTF-16 units, as the window is measured: of its 240 (`AccessibilityContext.caretContext`) up to `SecondLook.furthestBack` stand
+    /// behind the word, and the word itself.
+    static let lengthOfAPlace = 150
 
     /// How many of the words of `text` hold a letter or a digit.
     private static func realWordCount(in text: String) -> Int {

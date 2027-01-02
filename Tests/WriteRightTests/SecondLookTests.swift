@@ -79,8 +79,8 @@ final class SecondLookTests: XCTestCase {
 
     /// Fails without: the first word of a line, for which the fixer has nothing to go by.
     func testTheFirstWordOfALine() throws {
-        let (typist, reader) = try typist(app: terminal, ["exsperiance is": "experience is"])
-        typist.settings.smartTerminalCommandGuard = false
+        let (typist, reader) = try typist(["exsperiance is": "experience is"])
+        typist.isMultiLine = false
         typist.type("exsperiance is ")
         XCTAssertEqual(typist.field, "experience is ")
         XCTAssertEqual(reader.asked, ["exsperiance is"])
@@ -177,11 +177,14 @@ final class SecondLookTests: XCTestCase {
         XCTAssertEqual(reader.asked.count, 1)
     }
 
-    /// A terminal that does not show its text: nothing of the line may be learned. Fails without: `unseenLine` in `decideEarlier`.
+    /// The terminal showed the line this time and did not hand it over the time before: nothing of it may be learned.
+    ///
+    /// Fails without: `unseenLine` in `decideEarlier`.
     func testNothingIsLearnedFromALineNobodySaw() throws {
         let (typist, _) = try typist(app: terminal, ["We met the compnies there": " companies there"])
-        typist.terminalShowsItsText = false
-        typist.type("We met the compnies there ")
+        typist.type("We met the compnies there")
+        typist.learner.noteLineNotSeenOnScreen(buffer: typist.buffer)
+        typist.type(" ")
         XCTAssertEqual(typist.fixes, ["compnies>companies"])
         typist.delete()
         typist.type("are ")
@@ -226,8 +229,11 @@ final class SecondLookTests: XCTestCase {
             "originalWord: span.word,", "correctedWord: span.meant,", "delimiter: span.behind + typed,",
             "buffer.replaceTrailingWord(oldLength: span.original.count, with: span.replacement, delimiter: delimiter)",
             ") || mayTakeASecondLook(in: typedText)", "firstLook: { mayFix() || mayTakeASecondLook(in: typedText) },",
-            "}.map(LiveFix.init) ?? secondLook(in: allowed.text, before: latest)",
-            "}.map(LiveFix.init) ?? secondLook(in: allowed.text, before: latest, beforeReturn: true)",
+            "}.map(LiveFix.init) ?? secondLook(in: allowed.text, onScreen: allowed.onScreen, before: latest)",
+            "}.map(LiveFix.init) ?? secondLook(in: allowed.text, onScreen: allowed.onScreen, before: latest, beforeReturn: true)",
+            "in: typedText, personalDictionary: settings.personalDictionary, inTerminal: buffer.isTerminalApp",
+            "before: latest, onScreen: onScreen, beforeReturn: beforeReturn",
+            "return .open((text: typedText, fieldStartCapital: false, onScreen: onScreen, offersAList: false))",
         ] { XCTAssertTrue(app.contains(line), line) }
         XCTAssertEqual(app.components(separatedBy: "let latest = DispatchTime.now() + SecondLook.longestHold").count, 3)
     }

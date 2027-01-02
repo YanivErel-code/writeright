@@ -2,6 +2,20 @@
 
 The section of a version is copied into its release notes by `scripts/publish_release.sh`.
 
+## 1.3.9
+
+**A second look at a word it was not sure about.** At the end of "compnies" the words in front often do not say enough, and the word stayed for good. Now the model is asked once more when the next word is finished, and a last time after the one behind that: what was meant here, with the words behind it in view? If it is sure, the word is put right and the one or two words behind it are typed again. `⌫` right after that puts the word back, as after any instant fix.
+
+- It looks only at a word in small letters that no dictionary knows, and never at a name of a company, a technical word, a word of your dictionary or one you put back, nor in a command line, a code editor or a password field. At most 25 characters are taken back, and in a terminal at most 25 keys are pressed for it.
+- What keeps the instant fixer from a word keeps this look from it too: a letter in front of a word makes a name ("vnext", "dtype"), and a slip in a British word does not come out American ("favourte" becomes "favourite", and "neighbur" stays as it is).
+- In a terminal the first word of a line is left alone: it may be a command ("whatis grep"). And the word is changed there only where the terminal shows it in one piece with what was typed behind it, so not where an editor has begun a new line between them, and not in a terminal that does not let other apps read its text.
+- In front of Return it looks too, and may then change a word one or two places back in what is sent. `⌫` cannot take that back.
+- In 2,400 lines people really typed, kept aside from the fitting, it adds 54 right changes and 2 wrong ones to the 287 and 37 of the instant fixer (with the larger model 60 and 4 to 293 and 28). In 666 made-up sentences with one of 111 less common first names, typed small, it changed one name (with the larger model two).
+- An answer is waited for until 75 ms after the key, the first question included. On a Mac that takes longer to answer, the word stays as it is.
+- A word you put back stays, however long the text in front of it is, and also when this look then changes the word in front of it.
+- To save looking them up again, the last eight words that no dictionary knew are kept, in memory only. They go when you switch WriteRight or the instant fixer off and when Secure Input begins, and nothing typed where a terminal does not show it gets among them.
+- The Playground looks a second time as well.
+
 ## 1.3.8
 
 **A small model inside again: a third of the memory, a quarter of the download.**
@@ -25,12 +39,6 @@ The section of a version is copied into its release notes by `scripts/publish_re
 - It only looks at a word of letters with a sentence in front of it: two ordinary words on the same line, one of them such as "the", "is" or "to". A name, a search or an answer of a word or two, a line that reads as a command, and everything in a search field stay as they are, and Return adds no capital.
 - `⌫` cannot take back what was sent. So a word you have put back is not changed by Return, also when it was Return that changed it and you went back and typed it again, and without an answer of the model it changes only what the letters leave no doubt about.
 - Of 3,310 lines people typed that end with a word, Return now puts the last one right in 82 and changes it wrongly in 9 (with the larger model 81 and 4, without a model 48 and 4).
-
-**A second look at a word it was not sure about.** At the end of "compnies" the words in front often do not say enough, and the word stayed for good. Now the model is asked once more when the next word is finished, and a last time after the one behind that: what was meant here, with the words behind it in view? If it is sure, the word is put right and the one or two words behind it are typed again. `⌫` right after that puts the word back, as after any instant fix.
-
-- It looks only at a word in small letters that no dictionary knows, and never at a name of a company, a technical word, a word of your dictionary or one you put back, nor in a command line, a code editor or a password field. At most 25 characters are taken back, and in a terminal at most 25 keys are pressed for it.
-- In 2,400 lines people really typed, kept aside from the fitting, it adds 55 right changes and 2 wrong ones to the 287 and 37 of the instant fixer (with the larger model 61 and 4 to 293 and 28). In 666 made-up sentences with one of 111 less common first names, typed small, it changed one name.
-- An answer is waited for until 75 ms after the key, the first question included, and no key waited longer than 85 ms for the two (M3 Ultra, 2,400 lines, both models). On a Mac that takes longer to answer, the word stays as it is.
 
 **An answer that comes too late no longer leaves a clear typo behind.** When a Mac was busy and the model did not answer within 80 ms, the word stayed as typed, also one like "temprature". Now it goes by the letters there, where they leave no doubt. With every answer too late, 499 silent changes in 6,435 lines are right and 56 are wrong; before, they were 182 and 29.
 

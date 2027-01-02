@@ -696,8 +696,9 @@ public final class EventTapController: ObservableObject, KeyTapClient {
 
     /// `.heldBack`: there was something to fix, and it was left alone for this reason.
     private typealias LiveCorrection = LiveCorrectionSteps.Outcome<LiveFix, SkipReason>
-    /// Text that may be corrected, whether a capital at its very start is wanted, and `AccessibilityContext.CaretContext.offersAList`.
-    private typealias CorrectableText = (text: String, fieldStartCapital: Bool, offersAList: Bool)
+    /// Text that may be corrected, whether a capital at its very start is wanted, in a terminal the last of what it shows, and
+    /// `AccessibilityContext.CaretContext.offersAList`.
+    private typealias CorrectableText = (text: String, fieldStartCapital: Bool, onScreen: String?, offersAList: Bool)
 
     /// The correction for the word just typed. A correction is typed as Backspaces followed by the
     /// new word, so it is only made with positive proof of what those Backspaces will delete:
@@ -757,7 +758,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                         personalDictionary: dictionary,
                         resumingCapsLockStreak: streakBefore
                     )
-                }.map(LiveFix.init) ?? secondLook(in: allowed.text, before: latest)
+                }.map(LiveFix.init) ?? secondLook(in: allowed.text, onScreen: allowed.onScreen, before: latest)
             }
         )
     }
@@ -795,39 +796,45 @@ public final class EventTapController: ObservableObject, KeyTapClient {
                 // Return may choose from the list, and every key changes what it offers
                 allowed.offersAList ? nil : learner.decideBeforeReturn(on: allowed.text) {
                     corrector.fixBeforeReturn(in: allowed.text, personalDictionary: dictionary)
-                }.map(LiveFix.init) ?? secondLook(in: allowed.text, before: latest, beforeReturn: true)
+                }.map(LiveFix.init) ?? secondLook(in: allowed.text, onScreen: allowed.onScreen, before: latest, beforeReturn: true)
             }
         )
     }
 
     /// Whether a word was left that the one just finished may explain (`SecondLook`). Nobody is asked.
     private func mayTakeASecondLook(in typedText: String) -> Bool {
-        secondLook?.isReady == true && corrector.mayTakeASecondLook(in: typedText, personalDictionary: settings.personalDictionary)
+        secondLook?.isReady == true && corrector.mayTakeASecondLook(
+            in: typedText, personalDictionary: settings.personalDictionary, inTerminal: buffer.isTerminalApp
+        )
     }
 
     /// The last of the steps, when the word just finished stays as it is.
-    private func secondLook(in text: String, before latest: DispatchTime, beforeReturn: Bool = false) -> LiveFix? {
+    private func secondLook(in text: String, onScreen: String?, before latest: DispatchTime, beforeReturn: Bool = false) -> LiveFix? {
         secondLook.flatMap {
             learner.secondLook(
                 in: text, buffer: buffer, asking: $0, for: corrector, personalDictionary: settings.personalDictionary,
-                before: latest, beforeReturn: beforeReturn
+                before: latest, onScreen: onScreen, beforeReturn: beforeReturn
             )
+        }
+    }
+
+    /// The same for the Playground, where no keys are sent and nothing is remembered of what was put back.
+    func secondLookInThePlayground(at text: String, before latest: DispatchTime, beforeReturn: Bool) -> LiveFix? {
+        secondLook.flatMap {
+            corrector.secondLook(in: text, asking: $0, personalDictionary: settings.personalDictionary, before: latest, beforeReturn: beforeReturn)
         }
     }
 
     /// A line the terminal does not show may be a password: it is neither corrected nor shown to
     /// the model.
     private func terminalGate(_ typedText: String) -> LiveCorrectionSteps.Gate<CorrectableText, SkipReason> {
-        guard terminalDisplaysTypedLine(typedText) else {
+        let onScreen = AccessibilityContext.focusedElementTextTail(maxUTF16Length: 6000)
+        guard terminalDisplaysTypedLine(typedText, onScreen: onScreen) else {
             corrector.resetCapsLockStreak()
             return .closed(.notOnScreen)
         }
-        if buffer.trailingWordMayBeCut,
-           !buffer.trailingWordStandsAlone(inVisibleTail: AccessibilityContext.focusedElementTextTail(maxUTF16Length: 6000))
-        {
-            return .closed(.editedLine)
-        }
-        return .open((text: typedText, fieldStartCapital: false, offersAList: false))
+        if buffer.trailingWordMayBeCut, !buffer.trailingWordStandsAlone(inVisibleTail: onScreen) { return .closed(.editedLine) }
+        return .open((text: typedText, fieldStartCapital: false, onScreen: onScreen, offersAList: false))
     }
 
     private func editableFieldGate(beforeReturn: Bool = false) -> LiveCorrectionSteps.Gate<CorrectableText, SkipReason> {
@@ -845,6 +852,7 @@ public final class EventTapController: ObservableObject, KeyTapClient {
         return .open((
             text: textBeforeCaret,
             fieldStartCapital: caret.reachesFieldStart && caret.isMultiLineText,
+            onScreen: nil,
             offersAList: caret.offersAList
         ))
     }
@@ -854,10 +862,11 @@ public final class EventTapController: ObservableObject, KeyTapClient {
     /// shown in a suggestion card, make sure the terminal is actually displaying what was typed.
     /// Always true outside terminals, where the text comes from the focused field itself.
     private func terminalDisplaysTypedLine(_ typed: String) -> Bool {
-        guard buffer.isTerminalApp else { return true }
-        if let visibleTail = AccessibilityContext.focusedElementTextTail(maxUTF16Length: 6000) {
-            return KeystrokeBuffer.isTypedTextEchoed(typed, inVisibleTail: visibleTail)
-        }
+        !buffer.isTerminalApp || terminalDisplaysTypedLine(typed, onScreen: AccessibilityContext.focusedElementTextTail(maxUTF16Length: 6000))
+    }
+
+    private func terminalDisplaysTypedLine(_ typed: String, onScreen: String?) -> Bool {
+        if let onScreen { return KeystrokeBuffer.isTypedTextEchoed(typed, inVisibleTail: onScreen) }
         // This terminal does not expose its text: fall back to what was just run.
         learner.noteLineNotSeenOnScreen(buffer: buffer)
         return !buffer.mayPromptForSecret

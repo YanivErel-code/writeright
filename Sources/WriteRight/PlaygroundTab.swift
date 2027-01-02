@@ -211,19 +211,22 @@ struct PlaygroundTab: View {
         {
             let beforeDelim = String(newValue.dropLast())
             let dictionary = settings.personalDictionary
-            if let span = lastChar == "\n"
+            let latest = DispatchTime.now() + SecondLook.longestHold
+            let span = lastChar == "\n"
                 ? controller.corrector.fixBeforeReturn(in: beforeDelim, personalDictionary: dictionary)
                 : controller.corrector.correctTrailingSpan(in: beforeDelim, allowFieldStartCapitalization: true, personalDictionary: dictionary)
+            if let fix = span.map({ LiveFix($0) })
+                ?? controller.secondLookInThePlayground(at: beforeDelim, before: latest, beforeReturn: lastChar == "\n")
             {
-                let updated = String(beforeDelim.dropLast(span.oldLength)) + span.replacement + String(lastChar)
+                let updated = String(beforeDelim.dropLast(fix.original.count)) + fix.replacement + String(lastChar)
                 session.text = updated
                 controller.recordCorrection(
-                    original: span.original,
-                    corrected: span.replacement,
+                    original: fix.word,
+                    corrected: fix.meant,
                     kind: .liveTypo,
                     appName: "Playground"
                 )
-                session.status = "Typo fixed: \(span.original) → \(span.replacement)"
+                session.status = "Typo fixed: \(fix.word) → \(fix.meant)"
             }
         }
 

@@ -50,6 +50,12 @@ public final class FastTypoCorrector {
     /// The last sentence is somebody's text: it goes when checking is switched off.
     public func forgetLastSentence() {
         goneThrough = GoneThrough()
+        forgetUnknownWords()
+    }
+
+    /// These are words somebody typed too, and go as well when secure keyboard entry begins.
+    func forgetUnknownWords() {
+        unknownWords = [:]
     }
 
     /// What to do with a word that a judge would be asked about.
@@ -886,18 +892,24 @@ public final class FastTypoCorrector {
                 && (WordLists.shared.isInUse($0) || GrammarGuardData.contractionsWithoutApostrophe.values.contains($0))
         }
         for (k, american) in known.enumerated() {
-            guard let british = GrammarGuardData.british(american).first(where: {
+            guard let word = inTheEnglish(of: typed, american, isBritish: {
                 damerauLevenshteinDistance(typed, $0) <= 1 && !known.contains($0) && isBritish($0)
-            }) else { continue }
-            if cost(british) < cost(american) {
-                known[k] = british
-            } else if cost(british) < cost(american) + Slip.doubled {
-                return []
-            }
+            }) else { return [] }
+            known[k] = word
         }
         let near = known.filter(isNear)
         // Two slips in a long word, when it can only be this one
         return near.isEmpty && typed.count >= 7 && known.count == 1 && damerauLevenshteinDistance(typed, known[0]) == 2 ? known : near
+    }
+
+    /// An American word, in the English that was typed: its British way where that is nearer to the letters ("favourte"), and nil where they
+    /// do not say which of the two was meant ("neighbur", "centr"). Then nothing comes in, at the end of the word or later (`SecondLook`).
+    /// - Parameter others: more ways to write it than the rules have.
+    static func inTheEnglish(of typed: String, _ american: String, others: [String] = [], isBritish: (String) -> Bool) -> String? {
+        guard let british = (GrammarGuardData.british(american) + others).first(where: isBritish) else { return american }
+        let toBritish = Slip.cost(typed: typed, meant: british), toAmerican = Slip.cost(typed: typed, meant: american)
+        if toBritish < toAmerican { return british }
+        return toBritish < toAmerican + Slip.doubled ? nil : american
     }
 
     /// Lower-case ASCII letters and inner apostrophes only: one ordinary word, not a name, not
